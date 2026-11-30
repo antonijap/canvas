@@ -1,5 +1,5 @@
 import { cloudFileHooks } from "../cloud-files-runtime.ts";
-import { usesPageBackgrounds } from "../../cloud/protocol-files.ts";
+import { usesProtocol3Pages } from "../../cloud/protocol-files.ts";
 // The sidecar: a document's widgets live in widgets.json inside its package (foo.widgets.json beside a single
 // foo.canvas.json). The server is the only writer; the design file is never touched. Every change is a pure function
 // applied under a per-file lock, on top of whatever is on disk right now, and written by renaming a temp file into place.
@@ -264,8 +264,8 @@ export class Store {
         if (new Set(next.map((w) => w.id)).size !== next.length) throw new WidgetError(409, "id-exists", "A widget with that id already exists");
         const bytes = serialize(next, extra);
         // The write as one action of file ops (src/cloud-files-ops.ts); with checks on, an incomplete one is refused.
-        const fileOps = wantActions() ? envelopeEditAction({ widgets: before, extra: beforeExtra }, { widgets: next, extra }, bytes, serialize) : null;
-        if (fileOps && usesPageBackgrounds(fileOps)) {
+        const fileOps = wantActions() ? envelopeEditAction({ widgets: before, extra: beforeExtra }, { widgets: next, extra }, bytes, serialize, this.docFile) : null;
+        if (fileOps && usesProtocol3Pages(fileOps)) {
           const issue = cloudFileHooks.pageBackgroundIssue?.(this.docFile);
           if (issue) throw new WidgetError(409, "page-background-unavailable", issue);
         }

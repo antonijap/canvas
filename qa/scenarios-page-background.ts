@@ -103,6 +103,26 @@ sc("cloud page background", "legacy peers block colours and shared colours rende
     t.eq(await canvas.ev(peerColor), "#D4A55C", "undo preserves the peer colour");
     await canvas.a.post("/api/history/redo");
     await canvas.waitFor(`${background} === 'rgb(36, 104, 172)'`, "redo restores the shared colour");
+    await canvas.waitFor("window.canvasCloudFile?.pending === 0", "the host confirmed the redo");
+    const currentManifest = await (await fetch(`http://${endpoint}${route}/manifest`, { headers: versioned })).json() as { seq: number };
+    const renamed = await fetch(`http://${endpoint}${route}/sync`, {
+      method: "POST", headers: versioned, body: JSON.stringify({ type: "actions", epoch, actions: [{
+        id: randomUUID(), epoch, baseSeq: currentManifest.seq,
+        ops: [{ k: "page", id: first, value: { v: { name: "Peer name" } } }],
+      }] }),
+    });
+    const peerRename = await renamed.json() as { messages: { type: string }[] };
+    t.ok(peerRename.messages.some(m => m.type === "ack"), "the host accepted the peer rename");
+    const localName = `window.canvasHost.pages.find(p => p.id === ${JSON.stringify(first)})?.name`;
+    await canvas.waitFor(`${localName} === 'Peer name'`, "the peer rename arrived in the canvas");
+    try {
+      await canvas.a.post("/api/history/undo");
+      t.ok(false, "undo of rename and recolour must report the peer rename conflict");
+    } catch (e) {
+      t.eq((e as Error & { status?: number }).status, 409, "undo reports a conflict");
+    }
+    t.eq(await canvas.ev(localName), "Peer name", "undo preserves the peer name");
+    t.eq(await canvas.ev(background), "rgb(36, 104, 172)", "undo leaves the compound edit's colour intact");
     const legacyManifest = await fetch(`http://${endpoint}${route}/manifest`, { headers });
     t.eq(legacyManifest.status, 426, "the older reader gets an upgrade response");
     const evidence = "qa/out/evidence/issue-14";
@@ -116,7 +136,6 @@ sc("cloud page background", "legacy peers block colours and shared colours rende
     legacy?.close();
     await tab?.close();
     if (file) await t.a.post("/api/cloud/files/close", { file });
-    await t.a.post("/api/cloud/host/stop", { hostId: host.hostId });
     await t.a.post("/api/cloud/host/wipe", { hostId: host.hostId });
   }
 });

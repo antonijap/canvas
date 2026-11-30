@@ -136,18 +136,23 @@ export class Replica {
     return { type: "hello", protocol: hostProtocol === FILES_PROTOCOL ? FILES_PROTOCOL : LEGACY_FILES_PROTOCOL, capabilities: [WHITEBOARD, ...VOTE_CLIENT_CAPABILITIES], file, since: this.seq, epoch: this.epoch, pending: this.pending.slice(0, this.helloWindow).map((p) => ({ id: p.action.id, sha: p.sha })) };
   }
 
-  /** Actions to send now, in order, at most `maxOps` ops in all; they are marked sent. */
-  outgoing(maxOps = 100, canSend: (action: Action) => boolean = () => true): Action[] {
+  /** Actions to send now, in order. A held action blocks the queue until it is confirmed or refused. */
+  outgoing(maxOps = 100, canSend: (action: Action) => boolean = () => true, waitForConfirmation: (action: Action) => boolean = () => false): Action[] {
     if (!this.joined) return [];
     const out: Action[] = [];
     let n = 0;
     for (const p of this.pending) {
-      if (p.sent) continue;
+      const hold = waitForConfirmation(p.action);
+      if (p.sent) {
+        if (hold) break;
+        continue;
+      }
       if (!canSend(p.action)) break;
       if (n + p.action.ops.length > maxOps && out.length) break;
       p.sent = true;
       out.push(p.action);
       n += p.action.ops.length;
+      if (hold) break;
     }
     return out;
   }

@@ -6,6 +6,7 @@ import { checkBlobPath } from '../cloud/protocol-files.ts';
 import { openInPackage } from '../cloud/core/files/confine.ts';
 export const cloudFileHooks: {
     isCloud?: (file: string) => boolean;
+    pagesTyped?: (file: string) => boolean | undefined;
     assertEdit?: (file: string) => void;
     whiteboardIssue?: (file: string, nodes: unknown[]) => string | undefined;
     pageBackgroundIssue?: (file: string) => string | undefined;

@@ -8,7 +8,7 @@ import { fileStorageBytes, UPLOAD_LIMITS } from "./uploads.ts";
 // the dirty boards and the room's seq. A crash anywhere before the commit leaves no trace; a resend after the commit
 // is answered from the receipt and never applies twice.
 
-import { EXTENDED_BLOB_PATHS, FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, LEGACY_PAGE_BACKGROUND_PEER, PAGE_BACKGROUND_UPDATE, insertsWhiteboard, supportsWhiteboard, usesPageBackgrounds, WHITEBOARD, WHITEBOARD_UPDATE } from "../../protocol-files.ts";
+import { EXTENDED_BLOB_PATHS, FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, LEGACY_PAGE_BACKGROUND_PEER, PAGE_BACKGROUND_UPDATE, insertsWhiteboard, supportsWhiteboard, usesProtocol3Pages, WHITEBOARD, WHITEBOARD_UPDATE } from "../../protocol-files.ts";
 import type { SqlStore } from "../sql.ts";
 import { initFileRoomSchema } from "./room-schema.ts";
 import { SqlTree, BOARD_BYTES_CAP } from "./tree-sql.ts";
@@ -339,8 +339,8 @@ export class FileRoom {
     if (a.ops.length > ROOM_LIMITS.opsPerAction) throw new Refusal("invalid", `an action holds at most ${ROOM_LIMITS.opsPerAction} ops`);
     const shape = jsonShapeError(a, ROOM_LIMITS.jsonDepth, ROOM_LIMITS.jsonValues);
     if (shape) throw new Refusal("invalid", shape);
-    const backgrounds = usesPageBackgrounds(a.ops);
-    if (conn.protocol !== FILES_PROTOCOL && (backgrounds || this.requiresPageBackgroundProtocol()))
+    const protocol3Pages = usesProtocol3Pages(a.ops);
+    if (conn.protocol !== FILES_PROTOCOL && (protocol3Pages || this.requiresPageBackgroundProtocol()))
       throw new Refusal("invalid", PAGE_BACKGROUND_UPDATE.message);
     if (conn.whiteboard === false && (this.hasWhiteboard() || insertsWhiteboard(a.ops)))
       throw new Refusal("invalid", WHITEBOARD_UPDATE.message);
@@ -350,7 +350,7 @@ export class FileRoom {
       if (rec.sha === sha && rec.by_id === conn.author.id && rec.epoch === a.epoch) return { duplicate: true, first: rec.first, last: rec.last };
       throw new Refusal("invalid", "another action already has this id");
     }
-    if (backgrounds && conn.legacyPeer) throw new Refusal("legacy_peer", LEGACY_PAGE_BACKGROUND_PEER);
+    if (protocol3Pages && conn.legacyPeer) throw new Refusal("legacy_peer", LEGACY_PAGE_BACKGROUND_PEER);
     if (a.baseSeq < m.receiptFloor) throw new Refusal("expired", "this edit was made on a version older than the Cloud keeps; your version is kept as a copy");
     if (a.baseSeq > m.seq) throw new Refusal("invalid", "this action names a seq the file has not reached");
     if (actionBytes(a) > ROOM_LIMITS.actionBytes) throw new Refusal("invalid", "an action holds at most 1 MB");
@@ -383,7 +383,7 @@ export class FileRoom {
           pageLifeAfterBase: writer => (this.receipt(writer)?.last ?? 0) > a.baseSeq,
         });
         if (isReject(r)) throw new Refusal(r.reject, (r as Reject).message);
-        if (backgrounds) this.requirePageBackgroundProtocol();
+        if (protocol3Pages) this.requirePageBackgroundProtocol();
         this.uploadsFor(ops);
         this.faultAt("applied");
         const last = r.last;

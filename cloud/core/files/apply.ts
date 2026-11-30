@@ -320,6 +320,7 @@ class Run {
       case "widget": return this.widget(op);
       case "page": return this.page(op);
       case "pageBackground": return this.pageBackground(op);
+      case "pageList": return this.pageList(op);
       case "pageOf": return this.pageOf(op);
       case "meta": return this.metaOp(op);
       case "blob": return this.blob(op);
@@ -550,15 +551,23 @@ class Run {
   }
 
   private pagesNow(): PageRow[] {
-    const pages = this.tree.pages() ?? this.tree.meta("pages");
-    if (pages == null) return [];
-    if (!pageRows(pages)) this.fail("conflict", "This file's pages need a legacy page list edit");
-    return pages.map(pageRow);
+    return (this.tree.pages() ?? []).map(pageRow);
   }
 
-  private writePages(list: PageRow[]) {
-    if (!this.tree.pages()) this.tree.writeMeta("pages", undefined);
-    this.tree.writePages(list);
+  private pageLifetime(id: string) {
+    this.tree.setVer(`pl:${id}`, this.id);
+    if (this.tree.ver(`pb:${id}`)) this.tree.setVer(`pb:${id}`, this.id);
+  }
+
+  private pageListChanges(before: unknown, after: unknown) {
+    const rows = (list: unknown) => new Map(Array.isArray(list) ? list.flatMap(p =>
+      isObj(p) && typeof p.id === "string" ? [[p.id, p.background] as const] : []) : []);
+    const old = rows(before), next = rows(after);
+    for (const [id, colour] of old) {
+      if (!next.has(id)) this.pageLifetime(id);
+      else if (colour !== next.get(id) && this.tree.ver(`pb:${id}`)) this.tree.setVer(`pb:${id}`, this.id);
+    }
+    for (const id of next.keys()) if (!old.has(id)) this.pageLifetime(id);
   }
 
   private page(op: Extract<FileOp, { k: "page" }>): AppliedOp {
@@ -570,7 +579,6 @@ class Run {
       if (op.after !== undefined) this.fail("invalid", "page: a removal has no place");
       if (at < 0) return op;
       if (list.length === 1) this.fail("invalid", "page: a file keeps at least one page");
-      if (list[at].background !== undefined) this.tree.setVer(`pb:${op.id}`, this.id);
       list.splice(at, 1);
     } else {
       const v = op.value;
@@ -580,8 +588,9 @@ class Run {
       const index = op.after === undefined ? (at >= 0 ? at : list.length) : this.indexAfter(list.map((p) => p.id), op.after, "page");
       list.splice(index, 0, row);
     }
-    if (at < 0 || op.value === null) this.tree.setVer(`pl:${op.id}`, this.id);
-    this.writePages(list);
+    if (at < 0 || op.value === null) this.pageLifetime(op.id);
+    if (!this.tree.pages()) this.pageListChanges(this.tree.meta("pages"), []);
+    this.tree.writePages(list);
     this.tree.setVer(`p:${op.id}`, this.id);
     return op;
   }
@@ -591,7 +600,8 @@ class Run {
     if (op.value !== null && !validPageBackground(op.value)) this.fail("invalid", "pageBackground: value must be #RRGGBB or null");
     this.checkIf(`pb:${op.id}`, op.if);
     const life = this.tree.ver(`pl:${op.id}`);
-    if (life !== this.id && (op.life === undefined ? life && this.ctx.pageLifeAfterBase?.(life) : op.life !== life)) {
+    // An upgraded replica can resume from a protocol 2 cache that never tracked page lifetimes.
+    if (!this.ctx.replay && life !== this.id && (op.life === undefined ? life && this.ctx.pageLifeAfterBase?.(life) : op.life !== life)) {
       this.fail("conflict", `pageBackground: page "${op.id}" was replaced`);
     }
     const typed = this.tree.pages();
@@ -630,8 +640,8 @@ class Run {
       const index = op.after === undefined ? p.boards.length : this.indexAfter(p.boards, op.after, "pageOf");
       (p.boards as string[]).splice(index, 0, op.board);
     } else if (op.after !== undefined) this.fail("invalid", "pageOf: a board on no page has no place");
-    if (!list.length && op.page === null) return op;
-    this.writePages(list);
+    if (!this.tree.pages() && op.page === null) return op;
+    this.tree.writePages(list);
     this.tree.setVer(`po:${op.board}`, this.id);
     return op;
   }
@@ -640,33 +650,30 @@ class Run {
     if (!META_KEYS.includes(op.key)) this.fail(PROTO_KEYS.has(String(op.key)) ? "forbidden" : "invalid", `meta: "${op.key}" is not a key a file keeps beside its cards`);
     if (!isVal(op.value)) this.fail("invalid", "meta: value must be {v: value} or null");
     this.checkIf(`m:${op.key}`, op.if);
-    let value = op.value === null ? undefined : clone(op.value.v);
-    if (op.key === "pages") {
-      const current = this.tree.pages() ?? this.tree.meta("pages");
-      const backgrounds = new Map<string, string>();
-      const currentIds = new Set<string>(), nextIds = new Set<string>();
-      if (Array.isArray(current)) for (const p of current) {
-        if (!isObj(p) || typeof p.id !== "string") continue;
-        currentIds.add(p.id);
-        if (validPageBackground(p.background)) backgrounds.set(p.id, p.background);
-      }
-      if (Array.isArray(value)) value = value.map(p => {
-        if (!isObj(p)) return p;
-        const { background, pattern, ...page } = p;
-        if (typeof page.id !== "string") return page;
-        nextIds.add(page.id);
-        const color = backgrounds.get(page.id);
-        if (color === undefined) return page;
-        backgrounds.delete(page.id);
-        return { ...page, background: color };
-      });
-      for (const id of backgrounds.keys()) this.tree.setVer(`pb:${id}`, this.id);
-      for (const id of currentIds) if (!nextIds.has(id)) this.tree.setVer(`pl:${id}`, this.id);
-      for (const id of nextIds) if (!currentIds.has(id)) this.tree.setVer(`pl:${id}`, this.id);
-      this.tree.writePages(null);
-    }
+    const value = op.value === null ? undefined : clone(op.value.v);
+    if (op.key === "pages" && !this.tree.pages()) this.pageListChanges(this.tree.meta("pages"), value);
     this.tree.writeMeta(op.key, value);
     this.tree.setVer(`m:${op.key}`, this.id);
+    return op;
+  }
+
+  private pageList(op: Extract<FileOp, { k: "pageList" }>): AppliedOp {
+    if (!isVal(op.value)) this.fail("invalid", "pageList: value must be {v: value} or null");
+    this.checkIf("m:pages", op.if);
+    const before = this.tree.pages() ?? this.tree.meta("pages");
+    const colours = new Map(Array.isArray(before) ? before.flatMap(p =>
+      isObj(p) && typeof p.id === "string" && validPageBackground(p.background) ? [[p.id, p.background] as const] : []) : []);
+    let value = op.value === null ? undefined : clone(op.value.v);
+    if (Array.isArray(value)) value = value.map(p => {
+      if (!isObj(p)) return p;
+      const { background, ...page } = p;
+      const colour = typeof page.id === "string" ? colours.get(page.id) : undefined;
+      return colour === undefined ? page : { ...page, background: colour };
+    });
+    this.pageListChanges(before, value);
+    this.tree.writePages(null);
+    this.tree.writeMeta("pages", value);
+    this.tree.setVer("m:pages", this.id);
     return op;
   }
 

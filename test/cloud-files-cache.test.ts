@@ -17,15 +17,25 @@ import {writeJoined} from '../src/cloud-secrets.ts';
 import {genkey, serve} from '../src/cloud-tunnel.ts';
 import {CloudHost, newSecret} from '../cloud/adapters/mac/host.ts';
 import { updatePage } from '../src/pages.ts';
-import { LEGACY_FILES_PROTOCOL, UPDATE_PAGE_BACKGROUND_HOST } from '../cloud/protocol-files.ts';
+import { FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, UPDATE_PAGE_BACKGROUND_HOST, type Action } from '../cloud/protocol-files.ts';
 
-test('a current client edits pages on an older host but sends no colour operation', async t => {
+import { memoryRoom } from '../cloud/core/files/memory.ts';
+import { stateOf } from '../cloud/core/files/state.ts';
+import { applyProtocol2Pages } from './fixtures/protocol-2-pages.ts';
+
+test('a current client renames a legacy meta.pages list on an older host without losing pages', async t => {
     const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-old-colour-host-')));
     const cloud = 'http://127.0.0.1:9195', id = crypto.randomUUID();
     const pkg = path.join(home, 'Library', 'Application Support', 'Canvas', 'cloud-files', cloudKey(cloud), id + '.canvas');
     const author = { id: 'anna', name: 'Anna' };
-    const pages = [{ id: 'first', name: 'First', boards: [] }];
-    const sent: { type: string; protocol?: number; actions?: { ops: { k: string }[] }[] }[] = [];
+    const pages = [{ id: 'first', name: 'First', boards: [] }, { id: 'second', name: 'Second', boards: [] }];
+    const room = memoryRoom(id, { apply: applyProtocol2Pages });
+    room.seed({ children: [] });
+    const conn = { author, role: 'editor', protocol: LEGACY_FILES_PROTOCOL } as const;
+    room.submit(conn, { type: 'actions', epoch: 1, actions: [{
+        id: crypto.randomUUID(), epoch: 1, baseSeq: 0, at: new Date(0).toISOString(), ops: [{ k: 'meta', key: 'pages', value: { v: pages } }],
+    }] });
+    const sent: { type: string; protocol?: number; actions?: Action[] }[] = [];
     t.mock.method(os, 'homedir', () => home);
     t.mock.method(globalThis, 'fetch', async () => Response.json({ files: [{ id, name: 'Design' }], role: 'editor' }));
     class LegacySocket extends EventTarget {
@@ -34,9 +44,13 @@ test('a current client edits pages on an older host but sends no colour operatio
         send(text: string) {
             const message = JSON.parse(text);
             sent.push(message);
+            if (message.type === 'actions') {
+                room.submit(conn, message);
+                return;
+            }
             if (message.type !== 'hello' || message.protocol !== LEGACY_FILES_PROTOCOL) return;
             this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
-                type: 'welcome', protocol: LEGACY_FILES_PROTOCOL, role: 'editor', me: author, epoch: 1, seq: 0,
+                type: 'welcome', protocol: LEGACY_FILES_PROTOCOL, role: 'editor', me: author, epoch: 1, seq: room.meta().seq,
                 known: [], limits: { opsPerMessage: 100, actionBytes: 1024 * 1024 },
             }) }));
         }
@@ -48,8 +62,9 @@ test('a current client edits pages on an older host but sends no colour operatio
         resetCloudConfig();
         fs.rmSync(home, { recursive: true, force: true });
     });
-    const store = new FileStateStore(pkg, { cloud, file: id, name: 'Design', role: 'editor', author, state: stateFromFiles({ children: [] }, { pages }) });
+    const store = new FileStateStore(pkg, { cloud, file: id, name: 'Design', role: 'editor', author, state: stateOf(room.tree) });
     store.replica.epoch = 1;
+    store.replica.seq = room.meta().seq;
     store.commit();
     store.materialize();
     store.close();
@@ -65,7 +80,49 @@ test('a current client edits pages on an older host but sends no colour operatio
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(pkg, 'widgets.json'), 'utf8')).pages, pages);
     await updatePage(pkg, 'first', { name: 'Renamed' }, () => []);
     await session.chain;
-    assert.deepEqual(sent.flatMap(m => m.actions ?? []).flatMap(a => a.ops.map(op => op.k)), ['page']);
+    assert.deepEqual(JSON.parse(room.materialize().widgets).pages, [{ ...pages[0], name: 'Renamed' }, pages[1]]);
+    assert.deepEqual(sent.flatMap(m => m.actions ?? []).flatMap(a => a.ops.map(op => op.k)), ['meta']);
+    assert.equal(room.tree.pages(), null);
+});
+
+test('a raced older peer holds a compound colour edit and its later rename in order', async t => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-colour-order-')));
+    const cloud = 'http://127.0.0.1:9195', id = crypto.randomUUID();
+    const pkg = path.join(home, 'Library', 'Application Support', 'Canvas', 'cloud-files', cloudKey(cloud), id + '.canvas');
+    const author = { id: 'anna', name: 'Anna' };
+    const room = memoryRoom(id);
+    room.seed({ children: [] }, { pages: [{ id: 'first', name: 'First', boards: [] }] });
+    const store = new FileStateStore(pkg, { cloud, file: id, name: 'Design', role: 'editor', author, state: stateOf(room.tree) });
+    store.materialize();
+    store.close();
+    t.mock.method(os, 'homedir', () => home);
+    setCloudConfig({ clouds: [{ url: cloud, devEmail: 'anna@studio.test' }] });
+    t.after(() => { setCloudConfig({ clouds: [] }); resetCloudConfig(); fs.rmSync(home, { recursive: true, force: true }); });
+    const session = fileSession(pkg, false, true)!;
+    const sent: Action[] = [];
+    session.ws = { readyState: WebSocket.OPEN, send: (text: string) => {
+        const message = JSON.parse(text);
+        if (message.type === 'actions') sent.push(...message.actions);
+    }, close() {} } as unknown as WebSocket;
+    const { receive } = await import('../src/cloud-files.ts');
+    const conn = { author, role: 'editor', protocol: FILES_PROTOCOL } as const;
+    for (const msg of room.hello(conn, session.store.replica.hello(id, FILES_PROTOCOL))) await receive(session, msg);
+    await updatePage(pkg, 'first', { name: 'Colour name', background: '#123456' }, () => []);
+    await updatePage(pkg, 'first', { name: 'Later name' }, () => []);
+    await session.chain;
+    const [paint, rename] = session.store.replica.pending.map(p => p.action);
+    assert.deepEqual(sent.map(a => a.id), [paint.id]);
+    const submit = (action: Action, legacyPeer = false) => room.submit({ ...conn, legacyPeer }, { type: 'actions', epoch: 1, actions: [action] });
+    for (const msg of submit(paint, true).replies) await receive(session, msg);
+    assert.equal(fileInfo(pkg)?.waitingForHost, 'Edits are waiting for someone to update Canvas');
+    assert.deepEqual(sent.map(a => a.id), [paint.id]);
+    await receive(session, { type: 'file.protocol', legacyPeer: false });
+    assert.deepEqual(sent.map(a => a.id), [paint.id, paint.id]);
+    await receive(session, { type: 'applied', actions: submit(paint).applied });
+    assert.deepEqual(sent.map(a => a.id), [paint.id, paint.id, rename.id]);
+    await receive(session, { type: 'applied', actions: submit(rename).applied });
+    assert.equal(fileInfo(pkg)?.pending, 0);
+    assert.deepEqual(JSON.parse(room.materialize().widgets).pages, [{ id: 'first', name: 'Later name', boards: [], background: '#123456' }]);
 });
 
 test('a configured Cloud opens its local replica when the host is unreachable', async (t) => {
@@ -534,12 +591,14 @@ test('cache assets are installed relative to their verified parent', async t => 
     }
 });
 
-test('moving extended assets to a basic transfer host returns an update error before import', async t => {
+for (const fixture of ['extended assets', 'page colours']) test(`moving ${fixture} to a basic transfer host explains why before import`, async t => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-legacy-move-assets-')));
     const source = path.join(dir, 'Design.canvas'), cloud = 'http://127.0.0.1:9199';
     fs.mkdirSync(path.join(source, 'media', 'nested'), { recursive: true });
     fs.writeFileSync(path.join(source, 'document.json'), JSON.stringify({ version: '2.21', children: [] }));
-    fs.writeFileSync(path.join(source, 'media', 'nested', 'fixture.png'), 'image fixture');
+    if (fixture === 'extended assets') fs.writeFileSync(path.join(source, 'media', 'nested', 'fixture.png'), 'image fixture');
+    else fs.writeFileSync(path.join(source, 'widgets.json'), JSON.stringify({ widgets: [],
+        pages: [{ id: 'first', name: 'First', boards: [], background: '#123456' }] }));
     t.mock.method(os, 'homedir', () => dir);
     const request = t.mock.method(globalThis, 'fetch', async (input: string) => {
         if (new URL(input).pathname === '/v1/info') return Response.json({ capabilities: ['files', 'file-transfer-v1'] });
@@ -554,7 +613,8 @@ test('moving extended assets to a basic transfer host returns an update error be
     const url = new URL('http://127.0.0.1/api/cloud/files/move?file=' + encodeURIComponent(source));
     await handleCloudFiles(req as unknown as IncomingMessage, res as unknown as ServerResponse, url);
     assert.equal(status, 426, JSON.stringify(reply));
-    assert.match(reply.error, /Update Canvas on the Mac that hosts this Cloud/);
+    if (fixture === 'extended assets') assert.match(reply.error, /Update Canvas on the Mac that hosts this Cloud/);
+    else assert.deepEqual(reply, { code: 'update_move_host', error: "This Cloud's host needs to update Canvas to keep page colours" });
     assert.equal(request.mock.calls.length, 1);
     assert.equal(fs.existsSync(source), true);
 });

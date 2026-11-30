@@ -3,11 +3,13 @@ import { test } from "node:test";
 import { memoryRoom } from "../cloud/core/files/memory.ts";
 import { Replica } from "../cloud/core/files/replica.ts";
 import { buildSnapshot, compact } from "../cloud/core/files/snapshots.ts";
-import { stateOf } from "../cloud/core/files/state.ts";
+import { envelopeOf, stateOf } from "../cloud/core/files/state.ts";
 
 import { FILES_PROTOCOL, type Action, type FileOp } from "../cloud/protocol-files.ts";
 import { FileRoom, type Conn } from "../cloud/core/files/room.ts";
 import { envelopeFileOps } from "../src/cloud-files-ops.ts";
+import { DocTree } from "../src/cloud-files-tree.ts";
+import { applyProtocol2Pages } from "./fixtures/protocol-2-pages.ts";
 
 const file = "00000000-0000-4000-8000-000000000001";
 const anna: Conn = { author: { id: "anna" }, role: "editor", protocol: 3 };
@@ -28,15 +30,79 @@ const apply = (...args: Parameters<typeof edit>) => {
   return result.applied[0];
 };
 
+test("a current Mac replays a protocol 2 meta edit followed by a typed rename", async () => {
+  const room = memoryRoom(file, { apply: applyProtocol2Pages });
+  room.seed({ children: [] }, { pages });
+  const replica = new Replica(anna.author, stateOf(room.tree), 0, 1, { tree: DocTree.fromState });
+  const legacy = { ...ben, protocol: 2 };
+  const ignored = [pages[0], { ...pages[1], note: "Legacy field" }];
+  const actions = [
+    apply(room, legacy, [{ k: "meta", key: "pages", value: { v: ignored } }]),
+    apply(room, legacy, [rename]),
+  ];
+  for (const msg of hello(room, 3).filter(m => m.type === "welcome")) await replica.receive(msg, room.objects);
+  await replica.receive({ type: "applied", actions }, room.objects);
+  assert.equal(replica.seq, room.meta().seq);
+  assert.deepEqual(replica.tree.state(), stateOf(room.tree));
+});
+
+test("protocol 2 and current replicas agree on page and pageOf operations from a legacy list", async () => {
+  const room = memoryRoom(file);
+  room.seed({ children: [] });
+  const legacy = { ...ben, protocol: 2 };
+  const starting = [{ ...pages[0], boards: ["board"] }, pages[1]];
+  apply(room, legacy, [{ k: "meta", key: "pages", value: { v: starting } }]);
+  const seq = room.meta().seq;
+  const initial = stateOf(room.tree);
+  const old = new Replica(legacy.author, initial, seq, 1, { apply: applyProtocol2Pages });
+  const current = new Replica(anna.author, initial, seq, 1, { tree: DocTree.fromState });
+  for (const [replica, protocol] of [[old, 2], [current, 3]] as const) {
+    for (const msg of hello(room, protocol, seq)) await replica.receive(msg, room.objects);
+  }
+
+  const move: FileOp = { k: "pageOf", board: "board", page: "two" };
+  const refused = edit(room, anna, [move]);
+  assert.equal(refused.replies[0].type === "reject" && refused.replies[0].code, "conflict");
+  const made = apply(room, anna, [{ k: "page", id: "third", value: { v: { name: "Third" } } }]);
+  const placed = apply(room, legacy, [{ ...move, page: "third" }]);
+  for (const replica of [old, current]) {
+    await replica.receive({ type: "applied", actions: [made, placed] }, room.objects);
+    assert.deepEqual(envelopeOf(replica.tree), envelopeOf(room.tree));
+    assert.deepEqual(replica.tree.state().meta.pages, starting);
+  }
+  assert.deepEqual(read(room), [{ id: "third", name: "Third", boards: ["board"] }]);
+  assert.equal(hello(room, 2, seq)[0].type, "welcome");
+});
+
+for (const storage of ["typed", "meta"] as const) test(`undoing a cleared colour rejects a replacement page in ${storage} storage`, () => {
+  const room = memoryRoom(file);
+  room.seed({ children: [] }, storage === "typed" ? { pages } : {});
+  const list = (value: typeof pages): FileOp => ({ k: "meta", key: "pages", value: { v: value } });
+  if (storage === "meta") apply(room, ben, [list(pages)]);
+  apply(room, anna, [color("one", "#123456")]);
+  const clear = apply(room, anna, [color("one", null)]);
+  if (storage === "typed") {
+    apply(room, ben, [{ k: "page", id: "one", value: null }, rename]);
+  } else {
+    apply(room, ben, [list([pages[1]])]);
+    apply(room, ben, [list(pages)]);
+  }
+  const undo = edit(room, anna, [{ ...color("one", "#123456"), if: clear.id } as FileOp]);
+  assert.equal(undo.replies[0].type === "reject" && undo.replies[0].code, "conflict");
+  assert.equal(read(room).find((p: { id: string }) => p.id === "one").background, undefined);
+});
+
 test("a legacy meta.pages room keeps every page through a rename and a colour", () => {
   const room = memoryRoom(file);
   room.seed({ children: [] });
   apply(room, anna, [{ k: "meta", key: "pages", value: { v: pages } }]);
   assert.equal(room.tree.pages(), null);
   const updated = [{ ...pages[0], name: "Renamed", background: "#123456" }, pages[1]];
-  const ops = envelopeFileOps(envelope(pages), envelope(updated));
-  assert.deepEqual(ops, [rename, color("one", "#123456")]);
+  const ops = envelopeFileOps(envelope(pages), envelope(updated), false);
+  assert.deepEqual(ops, [{ k: "meta", key: "pages", value: { v: [{ ...pages[0], name: "Renamed" }, pages[1]] } },
+    color("one", "#123456")]);
   apply(room, anna, ops);
+  assert.equal(room.tree.pages(), null);
   assert.deepEqual(read(room), updated);
 });
 
@@ -75,7 +141,7 @@ test("file replica negotiates version 2 on an older host and version 3 on a curr
   assert.equal(replica.hello(file, FILES_PROTOCOL).protocol, 3);
 });
 
-test("concurrent page colours merge across pages and the last write wins on one page", () => {
+test("concurrent colours on different pages merge and a newer colour blocks stale undo", () => {
   const room = memoryRoom(file);
   room.seed({ children: [] }, { pages });
   const a = apply(room, anna, [color("one", "#123456")], 0);
@@ -95,9 +161,27 @@ test("page deletion and reuse clear the colour, including for meta.pages replace
   assert.deepEqual(read(room), [pages[1], { ...pages[0], name: "Renamed" }]);
 
   apply(room, anna, [color("one", "#ABCDEF")]);
-  apply(room, ben, [{ k: "meta", key: "pages", value: { v: [pages[1]] } }]);
+  apply(room, ben, [{ k: "pageList", value: { v: [pages[1]] } }]);
   apply(room, ben, [{ k: "meta", key: "pages", value: { v: pages } }]);
+  assert.equal(room.tree.pages(), null);
   assert.deepEqual(read(room), pages);
+});
+
+test("switching a typed list to meta is gated on protocol 3 and preserves peer colours", () => {
+  const room = memoryRoom(file);
+  room.seed({ children: [] }, { pages });
+  const next = [{ ...pages[0], note: "Keep" }, pages[1]];
+  const ops = envelopeFileOps(envelope(pages), envelope(next), true);
+  assert.deepEqual(ops, [{ k: "pageList", value: { v: next } }]);
+  const legacy = { ...ben, protocol: 2 };
+  assert.equal(edit(room, legacy, ops).applied.length, 0);
+  assert.equal(hello(room, 2)[0].type, "welcome");
+  apply(room, anna, ops);
+  assert.equal(hello(room, 2)[0].type, "error");
+  assert.deepEqual(read(room), next);
+  apply(room, ben, [color("two", "#123456")]);
+  apply(room, anna, [{ k: "pageList", value: { v: [{ ...next[0], name: "Renamed" }, next[1]] } }]);
+  assert.deepEqual(read(room), [{ ...next[0], name: "Renamed" }, { ...next[1], background: "#123456" }]);
 });
 
 test("a delayed colour cannot paint a page created with the same id", () => {
@@ -125,6 +209,28 @@ test("a colour can follow a local page creation before the room has confirmed it
     assert.equal(sent.replies[0].type, "ack", JSON.stringify(sent.replies[0]));
   }
   assert.equal(read(room)[2].background, "#123456");
+});
+
+test("an upgraded reader can replay a confirmed colour from a protocol 2 cache without lifetime markers", async () => {
+  const room = memoryRoom(file);
+  room.seed({ children: [] }, { pages });
+  const replica = new Replica(anna.author, stateOf(room.tree), 0, 1);
+  const created = replica.propose([{ k: "page", id: "third", value: { v: { name: "Third" } } }]);
+  const painted = replica.propose([color("third", "#123456")]);
+  assert.ok(!("reject" in created) && !("reject" in painted));
+  assert.equal(painted.ops[0].k === "pageBackground" && painted.ops[0].life, created.id);
+
+  const old = new Replica(ben.author, stateOf(room.tree), 0, 1, { apply: applyProtocol2Pages });
+  const [made] = room.submit(anna, { type: "actions", epoch: 1, actions: [created] }).applied;
+  assert.equal(old.confirm([made]), "ok");
+  assert.equal(old.tree.ver("pl:third"), 0);
+  const upgraded = new Replica(ben.author, old.tree.state(), old.seq, 1, { tree: DocTree.fromState });
+
+  const submitted = room.submit(anna, { type: "actions", epoch: 1, actions: [painted] });
+  assert.equal(submitted.replies[0].type, "ack");
+  for (const msg of hello(room, 3, old.seq)) await upgraded.receive(msg, room.objects);
+  assert.equal(upgraded.seq, room.meta().seq);
+  assert.deepEqual(envelopeOf(upgraded.tree), envelopeOf(room.tree));
 });
 
 test("a version 2 reader gets an upgrade error before any version 3 log replay or snapshot", async () => {

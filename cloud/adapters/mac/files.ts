@@ -21,7 +21,7 @@ import { LIMITS, supportsPrivateVoteViews, type OpEnvelope } from "../../protoco
 import { voteDesignForTree } from "../../core/votes.ts";
 import { Operations, type OpResult } from "../../core/operations.ts";
 import type { Me } from "./host.ts";
-import { blobTypeOf, checkBlobPath, FILE_CAPABILITIES_HEADER, FILE_PROTOCOL_HEADER, FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, PAGE_BACKGROUND_UPDATE, type Action, type FileOp, insertsWhiteboard, supportsWhiteboard, usesPageBackgrounds, WHITEBOARD_UPDATE, type AppliedAction, type FileClientMessage, type Role } from "../../protocol-files.ts";
+import { blobTypeOf, checkBlobPath, FILE_CAPABILITIES_HEADER, FILE_PROTOCOL_HEADER, FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, PAGE_BACKGROUND_UPDATE, type Action, type FileOp, insertsWhiteboard, supportsWhiteboard, usesProtocol3Pages, WHITEBOARD_UPDATE, type AppliedAction, type FileClientMessage, type Role } from "../../protocol-files.ts";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{64}$/;
 const GB = 1024 ** 3;
@@ -362,12 +362,12 @@ export class MacFiles {
     private broadcastActions(r: Room, actions: AppliedAction[]) {
         this.recheck();
         const whiteboard = [...r.ready.values()].some(p => !p.whiteboard) && (actions.some(a => insertsWhiteboard(a.ops)) || r.core.hasWhiteboard());
-        const backgrounds = actions.some(a => usesPageBackgrounds(a.ops));
+        const protocol3Pages = actions.some(a => usesProtocol3Pages(a.ops));
         const message = JSON.stringify({ type: 'applied', actions });
         for (const ws of r.sockets.keys()) {
             const peer = r.ready.get(ws);
             if (!peer) continue;
-            const update = backgrounds && peer.protocol !== FILES_PROTOCOL ? PAGE_BACKGROUND_UPDATE :
+            const update = protocol3Pages && peer.protocol !== FILES_PROTOCOL ? PAGE_BACKGROUND_UPDATE :
                 whiteboard && !peer.whiteboard ? WHITEBOARD_UPDATE : undefined;
             if (update) {
                 this.setReady(r, ws);

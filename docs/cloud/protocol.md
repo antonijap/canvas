@@ -68,8 +68,10 @@ A legacy client can still edit files without stickies or stickers. A file that n
 
 The Mac host advertises file protocol 3 as `filesProtocol` in `GET /v1/info` and `GET /v1/files`. Clients use protocol 2 with older hosts. The file protocol is separate from the comments protocol.
 
-Protocol 3 adds `pageBackground`, which sets or clears the colour for one page. Edits to different pages merge. The latest room sequence wins on the same page. Undo checks the colour's last writer independently of page names and order. Deleting a page clears its colour.
+Protocol 3 adds `pageBackground`, which sets or clears the colour for one page. Edits to different pages merge. The latest room sequence wins on the same page. Undo checks the colour's last writer independently of page names and order. Deleting or replacing a page clears its colour and invalidates earlier colour undo.
 
-The host accepts protocol 2 peers until the first colour action commits. While any protocol 2 socket is ready in the file, the host tells protocol 3 clients to disable the colour control. A colour action that races with a legacy connection stays queued as a whole and retries when the last legacy peer leaves.
+Protocol 2 operations keep their original meaning. Typed page operations use the typed list. A `meta:pages` write updates the legacy list, which is visible when there is no typed list. Ordinary edits to an uncoloured legacy list use `meta:pages`. Protocol 3 adds `pageList` for explicitly replacing the visible list in legacy storage while keeping colours for surviving pages.
 
-The first colour action records the file's minimum protocol in the same transaction as the log. This requirement remains after reset, compaction, or version restore, so a protocol 2 client gets an upgrade message before receiving a log or snapshot it cannot read. HTTP file requests identify protocol 3 with `x-canvas-files-protocol: 3`. Blueprint patterns stay in local packages.
+The host accepts protocol 2 peers until the first protocol 3 page action commits. While any protocol 2 socket is ready in the file, the host tells protocol 3 clients to disable the colour control. A protocol 3 page action that races with a legacy connection stays queued as a whole. Later edits wait behind it, and the queue resumes when the last legacy peer leaves.
+
+The first protocol 3 page action records the file's minimum protocol in the same transaction as the log. This requirement remains after reset, compaction, or version restore, so a protocol 2 client gets an upgrade message before receiving a log or snapshot it cannot read. HTTP file requests identify protocol 3 with `x-canvas-files-protocol: 3`. Blueprint patterns stay in local packages.

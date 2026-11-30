@@ -16,8 +16,8 @@ export const PAGE_BACKGROUND_UPDATE = { type: "error", code: "update", message: 
 export const UPDATE_PAGE_BACKGROUND_HOST = "Update Canvas on the Cloud host to edit page colours.";
 export const LEGACY_PAGE_BACKGROUND_PEER = "Someone in this file needs to update Canvas to edit page colours.";
 
-export function usesPageBackgrounds(ops: readonly FileOp[]): boolean {
-  return ops.some(op => op?.k === "pageBackground");
+export function usesProtocol3Pages(ops: readonly FileOp[]): boolean {
+  return ops.some(op => op?.k === "pageBackground" || op?.k === "pageList");
 }
 export const WHITEBOARD = "whiteboard";
 export const EXTENDED_BLOB_PATHS = "extended-blob-paths";
@@ -80,6 +80,8 @@ export type FileOp =
   | { k: "page"; id: string; value: { v: { name: string } } | null; after?: string | null; if?: Uuid | 0 }
   /** One page's colour. Null restores the theme colour. Its writer is independent of page names and positions. */
   | { k: "pageBackground"; id: string; value: string | null; if?: Uuid | 0; life?: Uuid }
+  /** Replace the visible page list in meta storage, preserving colours for surviving IDs. */
+  | { k: "pageList"; value: Val; if?: Uuid | 0 }
   /** The page a board is listed on (null: none), and where among that page's boards (undefined: last). */
   | { k: "pageOf"; board: string; page: string | null; after?: string | null; if?: Uuid | 0 }
   | { k: "meta"; key: MetaKey; value: Val; if?: Uuid | 0 }

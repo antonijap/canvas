@@ -29,11 +29,14 @@ export class DocTree implements TreeAccess {
   private owned = new WeakSet<object>();
   private envOwned = false;
   private undo: Undo[] | null = null;
-  private saved: { doc: DocLike; envelope: Envelope } | null = null;
+  private typedPages: boolean;
+  private hiddenMetaPages: Json | undefined;
+  private saved: { doc: DocLike; envelope: Envelope; typedPages: boolean; hiddenMetaPages: Json | undefined } | null = null;
 
-  constructor(doc: DocLike, envelope: Envelope = { widgets: [], extra: {} }, blobs: Iterable<[string, BlobRow]> = [], vers: Iterable<[string, string]> = []) {
+  constructor(doc: DocLike, envelope: Envelope = { widgets: [], extra: {} }, blobs: Iterable<[string, BlobRow]> = [], vers: Iterable<[string, string]> = [], typedPages = pageRows(envelope.extra.pages)) {
     this.doc = doc;
     this.envelope = envelope;
+    this.typedPages = typedPages;
     this.blobs = new Map(blobs);
     this.vers = new Map(vers);
     const index = (n: DocNode, parent: string | null) => {
@@ -54,7 +57,10 @@ export class DocTree implements TreeAccess {
     for(const [k,v] of Object.entries(state.doc)) doc[k] = v;
     const extra: Record<string, unknown> = { ...state.meta };
     if(state.pages) extra.pages = state.pages;
-    return new DocTree(doc, {widgets:state.widgets as Record<string,unknown>[],extra},Object.entries(state.blobs),Object.entries(state.vers));
+    const tree = new DocTree(doc, { widgets: state.widgets as Record<string, unknown>[], extra },
+      Object.entries(state.blobs), Object.entries(state.vers), state.pages !== null);
+    if (tree.typedPages) tree.hiddenMetaPages = state.meta.pages;
+    return tree;
   }
   copy(): DocTree {
     const tree = Object.create(DocTree.prototype) as DocTree;
@@ -82,7 +88,7 @@ export class DocTree implements TreeAccess {
   }
   begin(): void {
     this.undo = [];
-    this.saved = { doc: this.doc, envelope: this.envelope };
+    this.saved = { doc: this.doc, envelope: this.envelope, typedPages: this.typedPages, hiddenMetaPages: this.hiddenMetaPages };
     this.owned = new WeakSet();
     this.envOwned = false;
   }
@@ -92,7 +98,7 @@ export class DocTree implements TreeAccess {
   }
   rollback(): void {
     for (const f of (this.undo ?? []).reverse()) f();
-    if (this.saved) ({ doc: this.doc, envelope: this.envelope } = this.saved);
+    if (this.saved) Object.assign(this, this.saved);
     this.undo = null;
     this.saved = null;
     this.owned = new WeakSet();
@@ -136,11 +142,10 @@ export class DocTree implements TreeAccess {
     return this.envelope.widgets.find((w) => w.id === id) as Json | undefined;
   }
   pages(): readonly PageRow[] | null {
-    const p = this.envelope.extra.pages;
-    return pageRows(p) ? p : null;
+    return this.typedPages ? this.envelope.extra.pages as PageRow[] : null;
   }
   meta(key: string): Json | undefined {
-    if (key === "pages" && this.pages()) return undefined;
+    if (key === "pages" && this.typedPages) return this.hiddenMetaPages;
     return this.envelope.extra[key] as Json | undefined;
   }
   blob(path: string): BlobRow | null {
@@ -273,10 +278,22 @@ export class DocTree implements TreeAccess {
   }
   writePages(list: PageRow[] | null): void {
     const env = this.ownEnvelope();
-    if (list === null) delete env.extra.pages;
-    else env.extra.pages = list.map(pageRow);
+    if (list === null) {
+      if (!this.typedPages) return;
+      if (this.hiddenMetaPages === undefined) delete env.extra.pages;
+      else env.extra.pages = this.hiddenMetaPages;
+      this.hiddenMetaPages = undefined;
+    } else {
+      if (!this.typedPages) this.hiddenMetaPages = env.extra.pages as Json | undefined;
+      env.extra.pages = list.map(pageRow);
+    }
+    this.typedPages = list !== null;
   }
   writeMeta(key: string, value: Json | undefined): void {
+    if (key === "pages" && this.typedPages) {
+      this.hiddenMetaPages = value;
+      return;
+    }
     const env = this.ownEnvelope();
     if (value === undefined) delete env.extra[key];
     else env.extra[key] = value;

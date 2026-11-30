@@ -13,11 +13,12 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { applyAction, isReject, mediaRefsOfFonts, mediaRefsOfNode, mediaRefsOfWidget, nextProps, opRunner, pageRows, validPageBackground } from "../cloud/core/files/apply.ts";
-import { stripPagePattern } from "../cloud/core/files/state.ts";
+import { hasPageBackgrounds, stripPagePattern } from "../cloud/core/files/state.ts";
 import { DESCENDANTS_PREFIX, type DocNode, type Json } from "../cloud/core/schema.ts";
 import { actionBytes, blobTypeOf, checkBlobPath, needsExtendedBlobPaths, FILE_LIMITS, META_KEYS, type Action, type BlobPath, type FileOp, type MetaKey, type Val } from "../cloud/protocol-files.ts";
 import { DocTree, type DocLike, type Envelope } from "./cloud-files-tree.ts";
 import type { Op } from "./history.ts";
+import { cloudFileHooks } from "./cloud-files-runtime.ts";
 
 export class ActionCheckError extends Error {
   constructor(message: string) {
@@ -97,7 +98,7 @@ function release(file: string, slot: Delivery, action?: Action) {
   if (!queue.length) deliveries.delete(file);
 }
 
-type Scope = { slot?: Delivery; id: string; versions: [string, string][]; closed?: boolean; docFile: string; ops: FileOp[]; agent?: string; before?: DocLike; after?: DocLike; envelopeBefore?: Envelope; envelopeAfter?: Envelope };
+type Scope = { slot?: Delivery; id: string; versions: [string, string][]; closed?: boolean; docFile: string; ops: FileOp[]; agent?: string; before?: DocLike; after?: DocLike; envelopeBefore?: Envelope; envelopeAfter?: Envelope; envelopeBeforeTyped?: boolean; envelopeAfterTyped?: boolean };
 const scopes = new AsyncLocalStorage<Scope>();
 const agents = new AsyncLocalStorage<string | undefined>();
 export function withActionAgent<T>(label:string|undefined,fn:()=>T):T { return agents.run(label?.replace(/[^\p{L}\p{N} ._-]/gu,' ').trim().slice(0,80),fn); }
@@ -158,9 +159,9 @@ function publishScope(scope: Scope, writers?: Writers) {
       return;
     }
     const action = { ...makeAction(scope.ops, agent), id: scope.id };
-    if (writers) action.ops = withPreconditions(action.ops, writers, action.id, new DocTree(scope.before ?? { children: [] }, scope.envelopeBefore, [], scope.versions));
+    if (writers) action.ops = withPreconditions(action.ops, writers, action.id, new DocTree(scope.before ?? { children: [] }, scope.envelopeBefore, [], scope.versions, scope.envelopeBeforeTyped));
     if (actionChecks.enabled) {
-      const tree = new DocTree(scope.before ?? { children: [] }, scope.envelopeBefore, [], scope.versions);
+      const tree = new DocTree(scope.before ?? { children: [] }, scope.envelopeBefore, [], scope.versions, scope.envelopeBeforeTyped);
       const r = applyAction(tree, action, { limits: null });
       const difference = isReject(r) ? r.message : firstDifference(tree.doc, scope.after ?? tree.doc) ?? firstDifference(tree.envelope, scope.envelopeAfter ?? tree.envelope);
       if (difference) throw new ActionCheckError(`The combined action is incomplete: ${difference}`);
@@ -210,6 +211,7 @@ function withPreconditions(ops: FileOp[], writers: Writers, id: string, tree: Do
       case "pageBackground": return { ...op, if: want(`pb:${op.id}`) };
       case "pageOf": return { ...op, if: want(`po:${op.board}`) };
       case "meta": return { ...op, if: want(`m:${op.key}`) };
+      case "pageList": return { ...op, if: want("m:pages") };
       case "move": return { ...op, if: want(`t:${op.id}`) };
       case "remove": return { ...op, if: want(tree.ver(`s:${op.id}`) !== 0 ? `s:${op.id}` : `t:${op.id}`) };
       default: return op;
@@ -399,12 +401,12 @@ function withoutPageBackgrounds(value: unknown): unknown {
 }
 
 /** The file ops that take the sidecar from `before` to `after`: cards, pages and the other kept keys. */
-export function envelopeFileOps(before: Envelope, after: Envelope): FileOp[] {
-  return diffEnvelope(cloudEnvelope(before), cloudEnvelope(after));
+export function envelopeFileOps(before: Envelope, after: Envelope, typedPages?: boolean): FileOp[] {
+  return diffEnvelope(cloudEnvelope(before), cloudEnvelope(after), typedPages);
 }
 
-function diffEnvelope(before: Envelope, after: Envelope): FileOp[] {
-  const tree = new DocTree({ children: [] }, before);
+function diffEnvelope(before: Envelope, after: Envelope, typedPages?: boolean): FileOp[] {
+  const tree = new DocTree({ children: [] }, before, [], [], typedPages);
   const { out, push } = stepper(tree);
   // Cards: gone ones go, then each one placed (or changed in place) in the order `after` has them.
   const ids = after.widgets.map((w) => String(w.id));
@@ -420,7 +422,7 @@ function diffEnvelope(before: Envelope, after: Envelope): FileOp[] {
   // Pages.
   const bp = withoutPageBackgrounds(before.extra.pages), ap = withoutPageBackgrounds(after.extra.pages);
   if (!same(bp, ap)) {
-    if ((bp == null || pageRows(bp)) && pageRows(ap) && ap.length) {
+    if ((bp == null || tree.pages()) && pageRows(ap) && ap.length) {
       // New and moved pages first, gone ones last: a file is never without a page on the way.
       const pm = new Map(placements((tree.pages() ?? []).map((p) => p.id), ap.map((p) => p.id)).map((p) => [p.id, p.after]));
       for (const p of ap) {
@@ -434,7 +436,9 @@ function diffEnvelope(before: Envelope, after: Envelope): FileOp[] {
         const now = (tree.pages() ?? []).find((x) => x.id === p.id)!.boards;
         for (const m of placements(now, p.boards)) push({ k: "pageOf", board: m.id, page: p.id, after: m.after });
       }
-      for (const p of bp ?? []) if (!ap.some((q) => q.id === p.id)) push({ k: "page", id: p.id, value: null });
+      if (pageRows(bp)) for (const p of bp) if (!ap.some((q) => q.id === p.id)) push({ k: "page", id: p.id, value: null });
+    } else if (tree.pages() || hasPageBackgrounds(before.extra.pages)) {
+      push({ k: "pageList", value: val(ap) });
     } else push({ k: "meta", key: "pages", value: val(ap) });
   }
   const currentPages = tree.envelope.extra.pages;
@@ -639,26 +643,34 @@ export function docEditAction(docFile: string, before: DocLike, after: DocLike, 
   publish();
 }
 
+function pagesTyped(docFile: string | undefined) {
+  if (!docFile) return;
+  const scope = activeScope();
+  if (scope?.docFile === docFile && scope.envelopeAfterTyped !== undefined) return scope.envelopeAfterTyped;
+  return cloudFileHooks.pagesTyped?.(docFile);
+}
+
 /**
  * The sidecar edit counterpart of docEditAction: `bytes` is what the store is about to write, `serialize` how it
  * writes. Returns the ops for deliverOps once the write landed (the store may retry on newer bytes), or null.
  */
-export function envelopeEditAction(before: Envelope, after: Envelope, bytes: string, serialize: (widgets: never[], extra: Record<string, unknown>) => string): FileOp[] | null {
+export function envelopeEditAction(before: Envelope, after: Envelope, bytes: string, serialize: (widgets: never[], extra: Record<string, unknown>) => string, docFile?: string): FileOp[] | null {
   if (!wantActions()) return null;
   const cloudBefore = cloudEnvelope(before), cloudAfter = cloudEnvelope(after);
+  const typed = pagesTyped(docFile);
   const fail = (msg: string) => {
     console.error(`[canvas] action check (cards and pages): ${msg}`);
     throw new ActionCheckError(`The edit's action is incomplete: ${msg}`);
   };
   let fileOps: FileOp[];
   try {
-    fileOps = diffEnvelope(cloudBefore, cloudAfter);
+    fileOps = diffEnvelope(cloudBefore, cloudAfter, typed);
   } catch (e) {
     if (!actionChecks.enabled) return null;
     return fail((e as Error).message);
   }
   if (actionChecks.enabled) {
-    const tree = new DocTree({ children: [] }, cloudBefore);
+    const tree = new DocTree({ children: [] }, cloudBefore, [], [], typed);
     const r = applyAction(tree, makeAction(fileOps), { limits: null });
     if (isReject(r)) return fail(`the shared apply refused it: ${r.message}`);
     const got = serialize(tree.envelope.widgets as never[], tree.envelope.extra);
@@ -674,16 +686,21 @@ export function deliverOps(docFile: string, ops: FileOp[] | null, before?: Envel
   if (before) before = cloudEnvelope(before);
   if (after) after = cloudEnvelope(after);
   const scope = activeScope();
+  const typed = pagesTyped(docFile) ?? pageRows(before?.extra.pages);
   if (scope?.docFile === docFile && before && after) {
     scope.envelopeBefore ??= before;
+    scope.envelopeBeforeTyped ??= typed;
     scope.envelopeAfter = after;
   }
   if (ops) {
     const id = scope?.docFile === docFile ? scope.id : randomUUID();
     if (before) {
-      const tree = new DocTree({ children: [] }, before, [], versionEntries(docFile));
+      const tree = new DocTree({ children: [] }, before, [], versionEntries(docFile), typed);
       const r = applyAction(tree, { ...makeAction(ops), id }, { limits: null });
-      if (!isReject(r)) remember(docFile, tree, id);
+      if (!isReject(r)) {
+        remember(docFile, tree, id);
+        if (scope?.docFile === docFile) scope.envelopeAfterTyped = tree.pages() !== null;
+      }
     }
     deliver(docFile, ops, id);
   }

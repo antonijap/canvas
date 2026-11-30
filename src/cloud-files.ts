@@ -18,7 +18,7 @@ import { loadManifest, type Manifest } from '../cloud/core/files/snapshots.ts';
 import { type ObjectStore, fromUtf8 } from '../cloud/core/files/objects.ts';
 import { FILE_TRANSFER, FILE_TRANSFER_PARTS, TRANSFER_HEADER_BYTES, TRANSFER_PART_BYTES, blobBatches } from '../cloud/file-transfer.ts';
 import { O_NOFOLLOW_ANY, openInPackage } from '../cloud/core/files/confine.ts';
-import { type Action, type FileServerMessage, type FileOp, type Role, CAN_EDIT, checkBlobPath, EXTENDED_BLOB_PATHS, FILE_CAPABILITIES_HEADER, FILE_PROTOCOL_HEADER, FILES_PROTOCOL, LEGACY_PAGE_BACKGROUND_PEER, hasWhiteboard, insertsWhiteboard, safeBlobPath, supportsWhiteboard, UPDATE_BLOB_PATHS_HOST, UPDATE_PAGE_BACKGROUND_HOST, UPDATE_WHITEBOARD_HOST, usesPageBackgrounds, WHITEBOARD } from '../cloud/protocol-files.ts';
+import { type Action, type FileServerMessage, type FileOp, type Role, CAN_EDIT, checkBlobPath, EXTENDED_BLOB_PATHS, FILE_CAPABILITIES_HEADER, FILE_PROTOCOL_HEADER, FILES_PROTOCOL, LEGACY_PAGE_BACKGROUND_PEER, hasWhiteboard, insertsWhiteboard, safeBlobPath, supportsWhiteboard, UPDATE_BLOB_PATHS_HOST, UPDATE_PAGE_BACKGROUND_HOST, UPDATE_WHITEBOARD_HOST, usesProtocol3Pages, WHITEBOARD } from '../cloud/protocol-files.ts';
 import { createPackage, targetPath } from './docpath.ts';
 import { type BlobRow } from '../cloud/core/files/seam.ts';
 import { readBodyText } from './body.ts';
@@ -189,6 +189,13 @@ export function fileSession(file: string, importing = false, deferConnect = fals
     return s;
 }
 cloudFileHooks.isCloud = f => !!fileSession(f);
+cloudFileHooks.pagesTyped = file => {
+    const s = fileSession(file);
+    if (!s) return;
+    const replica = s.store.replica;
+    const tree = replica.pending.length ? replica.view() : replica.tree;
+    return tree.pages() !== null;
+};
 cloudFileHooks.info = fileInfo;
 cloudFileHooks.undoConflict = (file, writers) => {
     const s=fileSession(file); if(!s)return;
@@ -225,10 +232,12 @@ cloudFileHooks.pageBackgroundIssue = file => {
     return s && pageBackgroundIssue(s);
 };
 function waitingForHost(s: Session) {
+    if (s.legacyPeer && s.store.replica.pending.some(({ action }) => usesProtocol3Pages(action.ops)))
+        return 'Edits are waiting for someone to update Canvas';
     return s.store.replica.pending.some(({ action }) =>
         (s.whiteboard === false && insertsWhiteboard(action.ops)) ||
         (s.extendedBlobPaths === false && usesExtendedBlobPaths(action.ops)) ||
-        (s.filesProtocol !== undefined && s.filesProtocol !== FILES_PROTOCOL && usesPageBackgrounds(action.ops)))
+        (s.filesProtocol !== undefined && s.filesProtocol !== FILES_PROTOCOL && usesProtocol3Pages(action.ops)))
         ? 'Edits are waiting for the Cloud host to update Canvas.' : undefined;
 }
 export function fileInfo(file: string, open = true) { const s = open ? fileSession(file) : sessions.get(docFile(file)); return s ? { author: s.store.meta.author, name: s.store.meta.name, cloud: s.store.meta.cloud, key: cloudKey(s.store.meta.cloud), file: s.store.meta.file, role: s.store.meta.role, status: s.status, whiteboard: s.whiteboard === true, pageBackgroundIssue: pageBackgroundIssue(s) ?? null, voting: s.voting, serverTime: voteServerTime(s.voteClock), leasedConclusions: s.leasedConclusions, updateMessage: s.updateMessage, assetNotice: s.assetNotice, waitingForHost: waitingForHost(s), pending: s.store.replica.pending.length, refused: s.store.replica.refused.map(r => ({ id: r.action.id, code: r.code, message: r.message })) } : null; }
@@ -614,7 +623,7 @@ export async function receive(s: Session, m: any) {
     render(s);
     if (result === 'hello' || result === 'gap')
         s.ws?.send(JSON.stringify(s.store.replica.hello(s.store.meta.file, s.hostFilesProtocol)));
-    else if (m.type === 'welcome' || m.type === 'applied' || m.type === 'ack')
+    else if (m.type === 'welcome' || m.type === 'applied' || m.type === 'ack' || pendingRejection)
         await send(s);
 }
 function sendComments(s: Session) {
@@ -635,7 +644,8 @@ async function send(s: Session) {
         return;
     const actions = s.store.replica.outgoing(100, ({ ops }) =>
         (s.whiteboard === true || !insertsWhiteboard(ops)) && (s.extendedBlobPaths === true || !usesExtendedBlobPaths(ops)) &&
-        (s.filesProtocol === FILES_PROTOCOL && !s.legacyPeer || !usesPageBackgrounds(ops)));
+        (s.filesProtocol === FILES_PROTOCOL && !s.legacyPeer || !usesProtocol3Pages(ops)),
+        ({ ops }) => usesProtocol3Pages(ops));
     s.store.commit();
     for (const a of actions) {
         for (const op of a.ops)
@@ -1131,8 +1141,8 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
                     const ops: FileOp[] = [...blobs.map(v => v.op), ...importDocument(doc),
                         ...envelopeFileOps({ widgets: [], extra: {} }, { widgets: env.widgets as Record<string, unknown>[] ?? [],
                             extra: Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'widgets' && k !== 'version')) })];
-                    if (info.filesProtocol !== FILES_PROTOCOL && usesPageBackgrounds(ops))
-                        fail(426, 'update_host', UPDATE_PAGE_BACKGROUND_HOST);
+                    if (info.filesProtocol !== FILES_PROTOCOL && usesProtocol3Pages(ops))
+                        fail(426, 'update_move_host', "This Cloud's host needs to update Canvas to keep page colours");
                     if (!info.capabilities?.includes(EXTENDED_BLOB_PATHS) && usesExtendedBlobPaths(ops))
                         fail(426, 'update_host', UPDATE_BLOB_PATHS_HOST);
                     if (!info.capabilities?.includes(FILE_TRANSFER_PARTS) && blobs.some(blob => blob.bytes.length > IMPORT_BATCH_PAYLOAD))
