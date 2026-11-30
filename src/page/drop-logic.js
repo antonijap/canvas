@@ -94,6 +94,12 @@ export function sideBySide(sizes, at, gap = 20) {
   });
 }
 
+/** Image layers around a world point, in canvas or parent coordinates. */
+export function imageDropSpots(images, at, parentRect = null) {
+  const origin = parentRect ?? { x: 0, y: 0 };
+  return sideBySide(images.map(({ width, height }) => imageLayerSize(width, height)), { x: at.x - origin.x, y: at.y - origin.y });
+}
+
 /**
  * The frame a plain drop puts new layers in: the deepest frame under the pointer that is a stored layer (not a layer
  * drawn inside a component instance, nor the instance itself). `info(id)` gives {type, instance}. Null: the canvas.

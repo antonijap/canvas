@@ -15,7 +15,8 @@
 //   over an instance outlines it, and the drop swaps that instance (a nested one too) to the component.
 // - Space held ("keep the parent when adding"): a drop, a pasted or placed image does not go into a frame.
 // Every drop is one write, so one undo step. Image bytes go into the document's media folder first (src/images.ts).
-import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageFill, imageLayerSize, isImageFile, shaderFill, sideBySide, swapTarget, tileTarget, withFill } from "./drop-logic.js";
+import { layoutOf } from "./autolayout-logic.js";
+import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageDropSpots, imageFill, isImageFile, shaderFill, swapTarget, tileTarget, withFill } from "./drop-logic.js";
 
 const host = window.canvasHost;
 if (host) {
@@ -112,22 +113,26 @@ if (host) {
   }
 
   /** Image layers for `imgs` around world point `at`, in frame `parent` (null: the canvas). One write. */
-  async function addImageLayers(imgs, at, parent) {
-    const spots = sideBySide(imgs.map((m) => imageLayerSize(m.width, m.height)), at);
+  async function addImageLayers(imgs, at, parent, { page = host.page, absolute = false } = {}) {
     const pr = parent ? host.worldRectOf(parent) : null;
+    const spots = imageDropSpots(imgs, at, pr);
     const nodes = imgs.map((m, i) => ({
-      type: "rectangle", name: m.name, x: spots[i].x - (pr ? pr.x : 0), y: spots[i].y - (pr ? pr.y : 0), width: spots[i].w, height: spots[i].h, fill: imageFill(m.url),
+      type: "rectangle", name: m.name, x: spots[i].x, y: spots[i].y, width: spots[i].w, height: spots[i].h, fill: imageFill(m.url),
+      ...(absolute ? { layoutPosition: "absolute" } : {}),
     }));
-    const r = await post("/api/structure", { file: host.file, page: host.page || undefined, op: "add", nodes, place: { parent: parent || null } });
-    if (Array.isArray(r.select) && r.select.length) host.setSelection(r.select);
+    const r = await post("/api/structure", { file: host.file, page: page || undefined, op: "add", nodes, place: { parent: parent || null } });
+    if (host.page === page && Array.isArray(r.select) && r.select.length) host.setSelection(r.select);
     return r;
   }
 
   async function dropFiles(files, cx, cy, cmd) {
+    if (!host.file || !host.cam) return;
     const images = files.filter(isImageFile);
     if (!images.length) { toast(files.length ? "Only images (PNG, JPEG, GIF, WebP, SVG) can be dropped on the canvas" : "Nothing to drop"); return; }
     const target = cmd ? targetAt(cx, cy) : null;
-    const chain = target ? null : chainAt(cx, cy);
+    const parent = target ? null : dropParent(chainAt(cx, cy), infoOf, !!host.hand);
+    const absolute = !!parent && layoutOf(drawnFrame(parent)) !== "none";
+    const page = host.page;
     const at = toWorld(cx, cy);
     return track((async () => {
       const imgs = await upload(target ? images.slice(0, 1) : images);
@@ -136,7 +141,7 @@ if (host) {
         await applyFill(target, imageFill(imgs[0].url));
         return;
       }
-      await addImageLayers(imgs, at, dropParent(chain, infoOf, !!host.hand));
+      await addImageLayers(imgs, at, parent, { page, absolute });
     })()).catch((err) => toast("Could not add the image: " + err.message));
   }
 
@@ -360,10 +365,12 @@ if (host) {
     pasteImage(img, img.name);
   }, true);
   host.on("cmd", (c) => {
-    if (c.cmd === "placeImages" && Array.isArray(c.files)) {
+    if ((c.cmd === "placeImages" || c.cmd === "dropImages") && Array.isArray(c.files)) {
       try {
-        placeImages(c.files.filter((f) => f && typeof f.data === "string").map((f) => new File([b64bytes(f.data)], f.name || "Image.png", { type: f.type || "image/png" })), "place");
-      } catch (err) { toast("Could not place the image: " + err.message); }
+        const files = c.files.filter((f) => f && typeof f.data === "string").map((f) => new File([b64bytes(f.data)], f.name || "Image.png", { type: f.type || "image/png" }));
+        if (c.cmd === "placeImages") placeImages(files, "place");
+        else if (Number.isFinite(c.at?.x) && Number.isFinite(c.at?.y)) dropFiles(files, c.at.x, c.at.y, false);
+      } catch (err) { toast("Could not add the image: " + err.message); }
       return;
     }
     if (c.cmd !== "pasteImage" || typeof c.data !== "string") return;

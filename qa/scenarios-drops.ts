@@ -222,6 +222,37 @@ function tmpPng(name: string, w: number, h: number) {
   return f;
 }
 
+async function dropEvidence(t: T, issue: number, name: string) {
+  const dir = path.join(OUT, "evidence", `issue-${issue}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, name + ".png"), await t.shot());
+}
+
+const shellImage = (name: string, w: number, h: number) => ({ name, type: "image/png", data: gradientPng(w, h).toString("base64") });
+const shellCommand = (t: T, command: object) => t.ev(`window.canvasCmd(${JSON.stringify(command)})`);
+
+sc("drops", "Finder handoff places image layers inside the frame in one undo step", { covers: ["image-drop:in-frame", "image-drop:many"], skip: { visual: "saves the dropped images before undo to the issue evidence folder" } }, async (t: T) => {
+  await t.focus("lay_auto");
+  const at = await t.center("fr_plain");
+  const before = (t.node("fr_plain")!.children ?? []).length;
+  const files = [shellImage("Sunset.png", 60, 40), shellImage("Second shot.png", 40, 30)];
+  await shellCommand(t, { cmd: "dropImages", at, files });
+  await t.waitFor(`window.canvasHost.selection().length === 2`, "both Finder images selected");
+  await t.flush();
+  const kids = t.node("fr_plain")!.children!.slice(before);
+  t.eq(kids.map((n) => [n.name, n.width, n.height, n.fill.type]), [["Sunset", 60, 40, "image"], ["Second shot", 40, 30, "image"]], "image layers in the frame");
+  const rect = await t.rect("fr_plain");
+  t.near((kids[0].x + kids[1].x + kids[1].width) / 2, rect.w / 2, 1, "the row is centered horizontally");
+  t.near(kids[0].y + kids[0].height / 2, rect.h / 2, 1, "the row is centered vertically");
+  await t.waitFor("window.canvasHost.engineView.imagesPending() === 0", "the dropped images to decode");
+  await dropEvidence(t, 2, "image-layers");
+  await t.undo();
+  t.eq(t.node("fr_plain")!.children!.length, before, "one undo removes both layers");
+  await t.redo();
+  t.eq(t.node("fr_plain")!.children!.length, before + 2, "one redo restores both layers");
+  t.subject = ["lay_auto"];
+});
+
 sc("drops", "image files dropped from Finder: layers side by side in the frame under the pointer", { covers: ["image-drop:frame", "image-drop:in-frame", "image-drop:many", "image-drop:mouse"] }, async (t: T) => {
   await t.focus("lay_auto");
   const r = await t.rect("fr_plain");

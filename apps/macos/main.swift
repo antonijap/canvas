@@ -573,14 +573,21 @@ func pasteboardImage() -> (data: Data, name: String, type: String)? {
 /// QA builds: the files Place Image takes instead of showing the open panel (QA.swift qa.choose). Nil: the panel.
 nonisolated(unsafe) var qaChosenFiles: [String]? = nil
 
-/// The page command that places image files (Place Image): at most 20 images of at most 50 MB each, as base64.
-func placeImagesCommand(_ urls: [URL]) -> String? {
-  var parts: [String] = []
-  for u in urls.prefix(20) where PasteImage.imageExtensions.contains(u.pathExtension.lowercased()) {
-    guard let d = try? Data(contentsOf: u), !d.isEmpty, d.count <= 50 * 1024 * 1024 else { continue }
-    parts.append("{name:\(jsString(u.lastPathComponent)),type:\(jsString(PasteImage.mime(u.pathExtension))),data:'\(d.base64EncodedString())'}")
+/// Finder and Place Image hand the page bytes and names, without local paths.
+func imageFileArguments(_ urls: [URL]) -> String? {
+  let max = 50 * 1024 * 1024
+  let parts = PasteImage.imageFiles(urls).compactMap { u -> String? in
+    guard let values = try? u.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
+          let size = values.fileSize, size > 0, size <= max,
+          let d = try? Data(contentsOf: u), !d.isEmpty, d.count <= max else { return nil }
+    return "{name:\(jsString(u.lastPathComponent)),type:\(jsString(PasteImage.mime(u.pathExtension))),data:'\(d.base64EncodedString())'}"
   }
-  return parts.isEmpty ? nil : "{cmd:'placeImages',files:[\(parts.joined(separator: ","))]}"
+  return parts.isEmpty ? nil : "[\(parts.joined(separator: ","))]"
+}
+
+/// Place Image offers at most 20 images at a time.
+func placeImagesCommand(_ urls: [URL]) -> String? {
+  imageFileArguments(Array(urls.prefix(20))).map { "{cmd:'placeImages',files:\($0)}" }
 }
 
 final class StructureActions: NSObject, NSMenuItemValidation {

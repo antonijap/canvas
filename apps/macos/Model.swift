@@ -112,18 +112,58 @@ func parseColor(_ s: String) -> Color? {
     return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
 }
 
-/// The canvas's web view: every drag update over it tells the page whether Command is held (main.swift
-/// syncDragCommand), so a Cmd-drop can fill the layer under the pointer.
+/// Finder file URLs reach AppKit. Hand the images directly to the document page.
 final class CanvasWebView: WKWebView {
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { syncDragCommand(); return super.draggingEntered(sender) }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { syncDragCommand(); return super.draggingUpdated(sender) }
+    private var draggedImages: [URL] = []
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        if !registeredDraggedTypes.contains(.fileURL) { registerForDraggedTypes(registeredDraggedTypes + [.fileURL]) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("CanvasWebView is created in code") }
+
+    private var canDropImages: Bool { DocURL.isDocumentPage(url, base: base) }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if sender.draggingSource == nil, canDropImages {
+            let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            draggedImages = PasteImage.imageFiles(urls)
+        } else { draggedImages = [] }
+        if !draggedImages.isEmpty { return .copy }
+        syncDragCommand()
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if !draggedImages.isEmpty { return .copy }
+        syncDragCommand()
+        return super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !draggedImages.isEmpty { return canDropImages }
+        return super.prepareForDragOperation(sender)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !draggedImages.isEmpty {
+            defer { draggedImages = [] }
+            guard canDropImages, let files = imageFileArguments(draggedImages) else { return false }
+            let point = PasteImage.dropPoint(convert(sender.draggingLocation, from: nil), in: bounds, flipped: isFlipped)
+            evaluateJavaScript("window.canvasCmd?.({cmd:'dropImages',at:{x:\(point.x),y:\(point.y)},files:\(files)})")
+            return true
+        }
         syncDragCommand()
         let done = super.performDragOperation(sender)
         endDragCommand()
         return done
     }
-    override func draggingExited(_ sender: NSDraggingInfo?) { super.draggingExited(sender); endDragCommand() }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if !draggedImages.isEmpty { draggedImages = []; return }
+        super.draggingExited(sender)
+        endDragCommand()
+    }
 }
 
 final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
