@@ -324,6 +324,7 @@ function start(host) {
     const bottom = Math.min(area.y + area.h, colors.offsetTop - 8);
     const below = s.y + r.h * host.cam.z + 10;
     const height = hint.offsetHeight;
+    if (hint.style.getPropertyValue("--pill-height") !== String(height)) hint.style.setProperty("--pill-height", String(height));
     const y = below + height <= bottom ? below : s.y - height - 10;
     at(hint, clamp(s.x, area.x + 4, area.x + area.w - hint.offsetWidth - 4),
       clamp(y, area.y, bottom - height));

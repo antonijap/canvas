@@ -116,7 +116,7 @@
 .ch-tr:not(.ch-th) .ch-td.num { font-weight: 500; }
 
 /* ---------- tooltip ---------- */
-.ch-tip { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; padding: 6px 10px; border-radius: 8px; background: var(--ch-tip); border: 1px solid var(--c-stroke); box-shadow: 0 1px 2px #0000000f, 0 6px 16px #0000001f; white-space: nowrap; }
+.ch-tip { --pill-height: 30; --pill-base: 10; --pill-corner: 8; position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; padding-block: 6px; border-radius: 8px; background: var(--ch-tip); box-shadow: var(--pill-shadow); white-space: nowrap; }
 .ch-tip-val { font-size: var(--wd-text); line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ch-tip-label { font-size: var(--wd-small); line-height: 14px; color: var(--c-muted-fg); }
 .ch-tip-rows { display: flex; flex-direction: column; gap: 2px; margin: 2px 0; }
@@ -133,7 +133,7 @@
 .ch[data-state=needs-approval] .ch-msg-title { overflow-wrap: anywhere; }
 .ch[data-state=loading] .ch-msg-title { font-weight: 500; animation: ch-breathe 1.6s ease-in-out infinite; }
 @keyframes ch-breathe { 50% { opacity: .45; } }
-.wd .ch-btn { margin-top: 8px; height: 24px; padding: 0 12px; border: 0; border-radius: 999px; font: 500 12px/24px var(--c-font-sans); background: var(--c-primary); color: var(--c-primary-fg); cursor: pointer; }
+.wd .ch-btn { --pill-height: 24; --pill-base: 12; margin-top: 8px; height: 24px; padding: 0 var(--pill-text); border: 0; border-radius: 999px; font: 500 12px/24px var(--c-font-sans); background: var(--c-primary); color: var(--c-primary-fg); cursor: pointer; }
 .wd .ch-btn:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .ch *, .ch-tip { transition: none !important; animation: none !important; } }
 

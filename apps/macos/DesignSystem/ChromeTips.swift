@@ -162,20 +162,44 @@ struct TipLabel: View {
     var shortcut: String? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(text)
-                .font(Typography.micro)
-                .foregroundStyle(Palette.fg)
-                .lineLimit(4)
-            if let shortcut { Keycaps(keys: [shortcut]) }
-        }
+        TooltipInsets(radius: 5, base: 7, trailingIcon: shortcut == nil ? nil : Keycaps.height) {
+            HStack(spacing: 6) {
+                Text(text)
+                    .font(Typography.micro)
+                    .foregroundStyle(Palette.fg)
+                    .lineLimit(4)
+                if let shortcut { Keycaps(keys: [shortcut]).fixedSize() }
+            }
             .frame(maxWidth: 280, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.popover))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.stroke, lineWidth: 1))
-            // The panel comes out taller than the bubble (64 pt for a one-line tip): pinned to its top, the bubble
-            // hangs 6 pt under the control instead of about 25 pt, centred in the extra height.
-            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.popover))
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Measure the content first so a wrapped tooltip uses its actual height for the end insets.
+struct TooltipInsets: Layout {
+    let radius: CGFloat
+    let base: CGFloat
+    var trailingIcon: CGFloat? = nil
+    private let vertical: CGFloat = 4
+
+    private func insets(height: CGFloat) -> (leading: CGFloat, trailing: CGFloat) {
+        let text = PillPadding.text(height: height, radius: radius, base: base)
+        return (text, trailingIcon.map { PillPadding.icon(height: height, icon: $0) } ?? text)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = subviews[0].sizeThatFits(.unspecified)
+        let content = subviews[0].sizeThatFits(ProposedViewSize(width: natural.width, height: nil))
+        let height = content.height + 2 * vertical
+        let (leading, trailing) = insets(height: height)
+        return CGSize(width: content.width + leading + trailing, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (leading, trailing) = insets(height: bounds.height)
+        subviews[0].place(at: CGPoint(x: bounds.minX + leading, y: bounds.minY + vertical), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: bounds.width - leading - trailing, height: nil))
     }
 }

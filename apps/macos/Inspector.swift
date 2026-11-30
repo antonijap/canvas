@@ -898,7 +898,7 @@ struct FontPicker: View {
         let list = shown
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").glyph(12).foregroundStyle(Palette.mutedFg)
+                Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
                 TextField("Search \(fonts.families.count) fonts", text: $query)
                     .textFieldStyle(.plain).font(Typography.body).focused($searchFocused)
                     .onSubmit(choose)
@@ -906,7 +906,8 @@ struct FontPicker: View {
                     .onKeyPress(.upArrow) { move(-1); return .handled }
                     .onKeyPress(.escape) { close(); return .handled }
             }
-            .padding(.horizontal, 12).frame(height: Metric.control)
+            .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
+            .padding(.trailing, PillPadding.text(height: Metric.control, base: 12)).frame(height: Metric.control)
             .background(Capsule().fill(Palette.hover))
             ScrollViewReader { proxy in
                 ScrollView {

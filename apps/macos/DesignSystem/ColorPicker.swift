@@ -580,7 +580,7 @@ struct ContrastBadge: View {
     var body: some View {
         Text(text).font(.system(size: 10, weight: .semibold)).monospacedDigit()
             .foregroundStyle(pass ? Palette.ok : Palette.warn)
-            .padding(.horizontal, 5).frame(height: 16)
+            .padding(.horizontal, PillPadding.text(height: 16, base: 5)).frame(height: 16)
             .background(Capsule().fill((pass ? Palette.ok : Palette.warn).opacity(0.14)))
             .lineLimit(1).fixedSize()
     }

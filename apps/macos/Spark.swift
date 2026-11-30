@@ -169,19 +169,20 @@ private struct SparkTip: ViewModifier {
 
     /// The design's dark tooltip: single-line labels, keycaps for the shortcut (Symbols centred in their caps).
     private func tooltip(_ tipItem: SparkItem) -> some View {
-        HStack(spacing: 8) {
-            Text(tipItem.tip).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).lineLimit(1)
-            if tipItem.kind == "ring" {
-                if !tipItem.count.isEmpty { Text(tipItem.count).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1) }
-            } else {
-                HStack(spacing: 2) {
-                    keycap("command")
-                    keycap("return")
+        TooltipInsets(radius: 6, base: 8, trailingIcon: tipItem.kind == "ring" ? nil : 18) {
+            HStack(spacing: 8) {
+                Text(tipItem.tip).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).lineLimit(1)
+                if tipItem.kind == "ring" {
+                    if !tipItem.count.isEmpty { Text(tipItem.count).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1) }
+                } else {
+                    HStack(spacing: 2) {
+                        keycap("command")
+                        keycap("return")
+                    }
                 }
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.tooltip))
+        .glassBar(in: RoundedRectangle(cornerRadius: 6, style: .continuous), fill: Palette.tooltip)
     }
 
     private func keycap(_ symbol: String) -> some View {

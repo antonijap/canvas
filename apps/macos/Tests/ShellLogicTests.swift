@@ -20,9 +20,17 @@ struct ShellLogicTests {
         numericExpr(); mixedKeys(); snapLimits(); secrets(); undoRouting(); throttle(); availableWeights(); overrideLabels(); pageDrag()
         fieldMath(); mixedEach(); menuSpec(); drawToolPalette(); panelMemory(); tabPool(); sidebarPeek(); repeatHint(); exportNaming(); pasteImage(); canvasLink(); toastActions(); firstRun(); exportSettings(); copyAsAndZoom()
         bottomBars(); sidebarResize(); powerScrubAspect(); layoutGuides(); timelineMenu(); typeDetails(); fieldResets(); aboutInfo(); arrangeActions()
-        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); recentlyClosedTabs()
+        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); recentlyClosedTabs(); pillPadding()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    static func pillPadding() {
+        check(abs(PillPadding.text(height: 22, base: 8) - 10.3606202026) < 0.000001, "text in a capsule accounts for the semicircular ends")
+        check(abs(PillPadding.text(height: 20, radius: 5, base: 7) - 7.5365045915) < 0.000001, "text in a rounded rectangle uses its own radius")
+        check(PillPadding.text(height: 20, radius: 0, base: 7) == 7, "square ends retain the base inset")
+        check(PillPadding.icon(height: 22, icon: 6) == 8, "a leading dot is centred in the end circle")
+        check(PillPadding.icon(height: 28, icon: 20) == 4, "a square close target is centred in a tab end")
     }
 
     static func sidebarPeek() {

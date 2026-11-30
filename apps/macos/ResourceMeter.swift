@@ -331,7 +331,7 @@ struct ResourceReadout: View {
             // value each side can show.
             HStack(spacing: 9) {
                 HStack(spacing: 4) {
-                    Image(systemName: "memorychip").glyph(GlyphSize.field).opacity(0.8)
+                    Image(systemName: "memorychip").glyph(GlyphSize.field).frame(width: GlyphSize.field).opacity(0.8)
                     ZStack(alignment: .trailing) {
                         Text("000 MB").hidden()
                         Text("00.0 GB").hidden()
@@ -351,7 +351,8 @@ struct ResourceReadout: View {
             .animation(reduceMotion ? nil : Motion.fast, value: memory + cpu)
             .animation(Motion.island, value: meter.level)
             .lineLimit(1)
-            .padding(.horizontal, 8)
+            .padding(.leading, PillPadding.icon(height: Metric.toolbarControl, icon: GlyphSize.field))
+            .padding(.trailing, PillPadding.text(height: Metric.toolbarControl, radius: Metric.toolbarRadius, base: 8))
         }
         .buttonStyle(ToolbarButtonStyle(active: open, width: nil, tint: meter.level.tint, topBarSymbol: "resources"))
         .fixedSize()

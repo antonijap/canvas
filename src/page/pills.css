@@ -1,0 +1,24 @@
+/* Geometry is in px. Text gets back the area lost to the two rounded corners. */
+:where(.wd .st-btn, .wd .ch-btn, .wc-btn, .wd-size, .ch-tip, .sk-tip, .sk-cap, .ac-tag,
+       .cm-key, .cm-hint,
+       .whiteboard-hint, .whiteboard-key, .sticker-choice-tip, .sticker-count, .vote-count,
+       #sidebar-menu kbd, #scaleBadge, #msg, #msg button, #wtoast, #wtoast button, [data-bottom-toast]) {
+  --pill-corner: calc(var(--pill-height) / 2);
+  --pill-radius: min(var(--pill-corner), var(--pill-height) / 2);
+  --pill-text: calc((var(--pill-base) + 2 * var(--pill-radius) * var(--pill-radius) * (1 - pi / 4) / var(--pill-height)) * 1px);
+  --pill-start-icon: initial;
+  --pill-end-icon: initial;
+  --pill-icon-start: calc((var(--pill-height) - var(--pill-start-icon)) * .5px);
+  --pill-icon-end: calc((var(--pill-height) - var(--pill-end-icon)) * .5px);
+  padding-inline: var(--pill-icon-start, var(--pill-text)) var(--pill-icon-end, var(--pill-text));
+}
+
+:root {
+  --pill-shadow: 0 0 .5px rgb(0 0 0 / 6%), 0 1px 1.5px rgb(0 0 0 / 8%), 0 12px 16px rgb(0 0 0 / 18%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pill-shadow: 0 0 .5px rgb(0 0 0 / 30%), 0 1px 1.5px rgb(0 0 0 / 24%), 0 12px 16px rgb(0 0 0 / 36%);
+  }
+}

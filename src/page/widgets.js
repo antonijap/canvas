@@ -63,6 +63,7 @@ function start(host) {
       toastEl.append(b);
     }
     toastEl.style.display = "flex";
+    toastEl.style.setProperty("--pill-height", String(toastEl.offsetHeight));
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hideToast, undo ? 10000 : ms);
   }

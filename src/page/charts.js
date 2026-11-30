@@ -321,7 +321,9 @@ export function chartCard(ctx) {
     setText(tipLabel, label || "");
     tipLabel.hidden = !label;
     tip.hidden = false;
-    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    const th = tip.offsetHeight;
+    tip.style.setProperty("--pill-height", String(th));
+    const tw = tip.offsetWidth;
     let left = x - tw / 2;
     left = Math.max(8, Math.min(size.W - tw - 8, left));
     let top = y - th - 12;

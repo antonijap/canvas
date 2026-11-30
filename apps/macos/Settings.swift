@@ -805,6 +805,8 @@ struct FieldButton: View {
 
 /// A shortcut as tight keycaps: one cap per key, SF Symbols for modifiers, Return and arrows.
 struct Keycaps: View {
+    static let height: CGFloat = 20
+    private static let radius: CGFloat = 5
     let keys: [String]
     var body: some View {
         HStack(spacing: 3) {
@@ -817,9 +819,11 @@ struct Keycaps: View {
                     }
                 }
                 .foregroundStyle(Palette.fg)
-                .frame(minWidth: 20, minHeight: 20)
-                .padding(.horizontal, k.count > 1 ? 5 : 0)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.active))
+                .frame(minWidth: k.count > 1 ? Self.height : nil)
+                .padding(.horizontal, ShortcutCatalog.symbols[k] == nil
+                         ? PillPadding.text(height: Self.height, radius: Self.radius, base: k.count > 1 ? 5 : 0) : 0)
+                .frame(minWidth: Self.height, minHeight: Self.height)
+                .background(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(Palette.active))
             }
         }
         .accessibilityElement(children: .ignore)

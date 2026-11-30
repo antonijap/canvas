@@ -969,6 +969,7 @@ private struct SidebarSectionMenu: View {
 
     private func keycap(_ key: String) -> some View {
         Text(key).font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, PillPadding.text(height: 16, radius: 4, base: 0))
             .frame(width: 16, height: 16)
             .background(SidebarStyle.selection, in: RoundedRectangle(cornerRadius: 4))
             .accessibilityHidden(true)
@@ -1299,16 +1300,17 @@ private struct ToolPalette: View {
                     HStack(spacing: 6) {
                         Text(item.title)
                         Text(item.keycap)
-                            .padding(.horizontal, 3)
+                            .padding(.horizontal, PillPadding.text(height: 18, radius: 4, base: 3))
                             .frame(minWidth: 18, minHeight: 18, maxHeight: 18)
                             .background(Palette.fg.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                     }
                     .font(Typography.label)
                     .foregroundStyle(Palette.fg)
-                    .padding(.horizontal, 7)
+                    .padding(.leading, PillPadding.text(height: 28, radius: 8, base: 7))
+                    .padding(.trailing, PillPadding.icon(height: 28, icon: 18))
                     .frame(height: 28)
                     .fixedSize()
-                    .background(Palette.popover, in: RoundedRectangle(cornerRadius: 8))
+                    .glassBar(in: RoundedRectangle(cornerRadius: 8))
                     .qaID("tool-tooltip", label: item.title)
                     .offset(y: -tooltipOffset)
                     .allowsHitTesting(false)

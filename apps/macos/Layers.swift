@@ -768,7 +768,8 @@ private struct BatchRenamePanel: View {
                             .lineLimit(1).fixedSize()
                         TextField("1", text: $start).textFieldStyle(.plain).font(Typography.label).focused($focus, equals: .start)
                             .onSubmit(apply).onExitCommand { close() }.accessibilityLabel("Number to start from")
-                            .padding(.horizontal, 8).frame(width: 48, height: Self.pill)
+                            .padding(.horizontal, PillPadding.text(height: Self.pill, base: 8))
+                            .frame(width: 48, height: Self.pill)
                             .background(RoundedRectangle(cornerRadius: Self.pill / 2, style: .continuous).fill(Palette.field))
                     }
                     Button { toggleMatch() } label: {
@@ -838,7 +839,7 @@ private struct InsertPill: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(Typography.label).foregroundStyle(Palette.fg).lineLimit(1)
-                .padding(.horizontal, 10).frame(height: 24)
+                .padding(.horizontal, PillPadding.text(height: 24, base: 10)).frame(height: 24)
                 .background(Capsule().fill(hovering ? Palette.field : Palette.active))
                 .contentShape(Capsule())
         }

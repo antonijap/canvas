@@ -93,7 +93,7 @@ struct CanvasOnlyTag: View {
     let what: String
     var body: some View {
         Text("Canvas only").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.mutedFg)
-            .padding(.horizontal, 6).frame(height: 16)
+            .padding(.horizontal, PillPadding.text(height: 16, base: 6)).frame(height: 16)
             .background(Capsule().fill(Palette.hover))
             .fixedSize()
             .help("other apps draw this without \(what)")

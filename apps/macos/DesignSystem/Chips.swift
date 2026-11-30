@@ -8,13 +8,15 @@ struct ChipLabel: View {
     var dot: Color? = nil
 
     var body: some View {
+        let textInset = PillPadding.text(height: ChipMetric.height, radius: ChipMetric.cornerRadius, base: ChipMetric.horizontalPadding)
         HStack(spacing: ChipMetric.dotGap) {
             if let dot { Circle().fill(dot).frame(width: ChipMetric.dotSize, height: ChipMetric.dotSize) }
             Text(text).font(Typography.chip).foregroundStyle(ink).lineLimit(1)
                 // A single line occupies 100% of the font size; the chip supplies the outer spacing.
                 .frame(height: ChipMetric.fontSize)
         }
-        .padding(.horizontal, ChipMetric.horizontalPadding)
+        .padding(.leading, dot == nil ? textInset : PillPadding.icon(height: ChipMetric.height, icon: ChipMetric.dotSize))
+        .padding(.trailing, textInset)
         .frame(height: ChipMetric.height)
         .background(RoundedRectangle(cornerRadius: ChipMetric.cornerRadius).fill(fill))
         .fixedSize()

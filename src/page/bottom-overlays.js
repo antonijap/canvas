@@ -16,6 +16,7 @@ export function bottomOverlayArea(width, height, insets = {}, zoom = null, pill 
 export function installBottomOverlays(host) {
   let zoom = null, nativeToast = false, bottomClearance = 0, timeline = 0, frame = 0, sent = '';
   const selectors = ['#msg', '#webhint', '[data-bottom-toast]', '#scaleBadge', '.cm-hint.on'];
+  const measuredNotices = new WeakMap();
   const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
   function place() {
     frame = 0;
@@ -44,7 +45,16 @@ export function installBottomOverlays(host) {
       set('left', (area.x + (fixed ? vr.left : 0)) + 'px');
       set('right', 'auto'); set('bottom', 'auto');
       set('translate', '-50% -50%'); set('transform', 'none');
-      const h = el.getBoundingClientRect().height;
+      let h = el.getBoundingClientRect().height;
+      if (selector === '#msg' || selector === '[data-bottom-toast]' || selector === '.cm-hint.on') {
+        // An inset change can move the line break. Measure once per width and message.
+        const key = JSON.stringify([area.width, el.textContent, el.childElementCount]);
+        if (measuredNotices.get(el) !== key) {
+          measuredNotices.set(el, key);
+          el.style.setProperty('--pill-height', String(h));
+          h = el.getBoundingClientRect().height;
+        }
+      }
       const lift = area.aboveZoom ? Math.max(0, h - pill) / 2 : 0;
       set('top', (area.y - offset - lift + (fixed ? vr.top : 0)) + 'px');
       offset += h + 10;

@@ -115,11 +115,17 @@ struct TokenBadge: View {
     var title: String? = nil
 
     var body: some View {
+        let textInset = PillPadding.text(height: 20, radius: 6, base: 5)
+        let swatchSize: CGFloat = 12
         HStack(spacing: 5) {
-            if kind == .color { ColorChip(color: model.tokenLiteral(name).flatMap(parseColor) ?? .gray).scaleEffect(0.86) }
+            if kind == .color {
+                ColorChip(color: model.tokenLiteral(name).flatMap(parseColor) ?? .gray)
+                    .scaleEffect(swatchSize / 14).frame(width: swatchSize, height: swatchSize)
+            }
             Text(title ?? name).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle)
         }
-        .padding(.leading, kind == .color ? 3 : 5).padding(.trailing, 5).frame(height: 20)
+        .padding(.leading, kind == .color ? PillPadding.icon(height: 20, icon: swatchSize) : textInset)
+        .padding(.trailing, textInset).frame(height: 20)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Palette.active.opacity(1.6) : Palette.active))
     }
 }
@@ -316,7 +322,7 @@ struct TokenPicker: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").glyph(12).foregroundStyle(Palette.mutedFg)
+                Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
                 TextField("Search \(kind.noun) tokens", text: $query)
                     .textFieldStyle(.plain).font(Typography.body).focused($searchFocused)
                     .onSubmit(choose)
@@ -324,7 +330,8 @@ struct TokenPicker: View {
                     .onKeyPress(.upArrow) { move(-1); return .handled }
                     .onKeyPress(.escape) { close(); return .handled }
             }
-            .padding(.horizontal, 12).frame(height: Metric.control)
+            .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
+            .padding(.trailing, PillPadding.text(height: Metric.control, base: 12)).frame(height: Metric.control)
             .background(Capsule().fill(Palette.hover))
             if themed {
                 HStack(spacing: 4) {
@@ -498,7 +505,7 @@ struct TrackingField: View {
                     // The caption's size, so the two share a baseline; off is a grey fill, not an outline.
                     Text("Auto").font(Typography.section)
                         .foregroundStyle(auto ? Palette.sel : Palette.mutedFg)
-                        .padding(.horizontal, 5).frame(height: 16)
+                        .padding(.horizontal, PillPadding.text(height: 16, base: 5)).frame(height: 16)
                         .background(Capsule().fill(auto ? Palette.sel.opacity(0.14) : Palette.hover))
                         .contentShape(Capsule())
                         .fixedSize()

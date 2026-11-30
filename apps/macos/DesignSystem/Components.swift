@@ -60,12 +60,13 @@ struct StatusDot: View {
 private struct GlassBar<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     let shape: S
+    let fill: Color
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
         content.background {
             shape
-                .fill(Palette.popover)
+                .fill(fill)
                 .shadow(color: .black.opacity(dark ? 0.30 : 0.06), radius: 0.5)
                 .shadow(color: .black.opacity(dark ? 0.24 : 0.08), radius: 1.5, y: 1)
                 .shadow(color: .black.opacity(dark ? 0.36 : 0.18), radius: 16, y: 12)
@@ -88,7 +89,7 @@ private struct SidebarMaterial: NSViewRepresentable {
 }
 
 extension View {
-    func glassBar<S: Shape>(in shape: S) -> some View { modifier(GlassBar(shape: shape)) }
+    func glassBar<S: Shape>(in shape: S, fill: Color = Palette.popover) -> some View { modifier(GlassBar(shape: shape, fill: fill)) }
 
     /// The content side of the top bar: opaque, with a hairline under it. `leading` leaves the sidebar's part clear.
     func topBarSurface(leading: CGFloat = 0) -> some View {
@@ -292,7 +293,7 @@ struct PillButton: View {
             Text(title)
                 .font(Typography.label)
                 .foregroundStyle(style == .primary ? Palette.primaryFg : style == .destructive ? Palette.danger : Palette.fg)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PillPadding.text(height: Metric.control, base: 14))
                 .frame(height: Metric.control)
                 .background(Capsule().fill(style == .primary ? Palette.primary.opacity(hovering ? 0.88 : 1)
                     : style == .destructive ? Palette.danger.opacity(hovering ? 0.18 : 0.1) : (hovering ? Palette.hover : .clear)))
@@ -306,12 +307,12 @@ struct PillButton: View {
 // MARK: Tabs
 
 struct TabChip: View {
-    private static let leadingInset: CGFloat = 12
     private static let glyphWidth: CGFloat = 13
+    private static let leadingInset = PillPadding.icon(height: Metric.toolbarControl, icon: glyphWidth)
     private static let glyphGap: CGFloat = 6
     private static let titleInset: CGFloat = 4
     private static let closeSize: CGFloat = 20
-    private static let closeInset: CGFloat = 4
+    private static let closeInset = PillPadding.icon(height: Metric.toolbarControl, icon: closeSize)
     static let chromeWidth = leadingInset + glyphWidth + glyphGap + titleInset + closeSize + closeInset
 
     static func closeFrame(in bounds: CGRect) -> CGRect {
@@ -499,7 +500,7 @@ struct KeyValueRow: View {
 // MARK: Compound islands
 
 enum BottomBarStyle {
-    static let padding = Metric.pillPad
+    static let padding = PillPadding.icon(height: Metric.toolbarControl + 2 * Metric.pillPad, icon: Metric.toolbarControl)
     static let spacing = ToolbarButtonStyle.chipGap
     static let rowSpacing = Metric.toolbarControl + spacing
     static let iconFont = Font.system(size: 16, weight: .medium)
@@ -521,7 +522,9 @@ extension View {
 }
 
 struct ZoomPill: View {
-    private static let percentWidth: CGFloat = 52
+    private static let percentBaseWidth: CGFloat = 52
+    private static let percentInset = PillPadding.text(height: Metric.toolbarControl, radius: Metric.toolbarRadius, base: 0)
+    private static let percentWidth = percentBaseWidth + 2 * percentInset
     static let width = 2 * Metric.toolbarControl + percentWidth + 2 * (BottomBarStyle.padding + BottomBarStyle.spacing)
 
     let percent: Int
@@ -541,7 +544,7 @@ struct ZoomPill: View {
             zoomButton("minus", help: "Zoom out", shortcut: "\u{21E7}\u{2212}", action: zoomOut)
             // The percentage opens a zoom field (type 150 and Return) over the zoom choices.
             Button { open.toggle() } label: {
-                Text("\(percent)%").font(Typography.label).monospacedDigit()
+                Text("\(percent)%").font(Typography.label).monospacedDigit().padding(.horizontal, Self.percentInset)
             }
             .buttonStyle(ToolbarButtonStyle(active: open, width: Self.percentWidth, tint: Palette.fg))
             .help("Zoom: type a percentage, or pick a zoom")
@@ -683,21 +686,33 @@ struct Toast: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GlassIsland(radius: Metric.control / 2 + Metric.pillPad, padding: 0) {
-            HStack(spacing: 8) {
-                Button { onCopy?() } label: { label.contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .allowsHitTesting(onCopy != nil)
-                    .chromeHelp(onCopy == nil ? "" : "Click to copy")
-                    .accessibilityAddTraits(onCopy == nil ? [] : .isButton)
-                    .accessibilityHint(onCopy == nil ? "" : "Copies it")
-                    .background(ToastFrames.track("text"))
-                ForEach(actions) { a in ToastButton(action: a).background(ToastFrames.track(a.label)) }
-            }
-            .padding(.leading, 16).padding(.trailing, actions.isEmpty ? 16 : Metric.pillPad)
-            .frame(minHeight: Metric.control + 2 * Metric.pillPad)
+        let height = Metric.control + 2 * Metric.pillPad
+        let textInset = PillPadding.text(height: height, base: 16)
+        let leading = leadingIconSize.map { PillPadding.icon(height: height, icon: $0) } ?? textInset
+        let trailing = !actions.isEmpty ? PillPadding.icon(height: height, icon: Metric.control)
+            : onCopy == nil ? textInset : PillPadding.icon(height: height, icon: 11)
+        HStack(spacing: 8) {
+            Button { onCopy?() } label: { label.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .allowsHitTesting(onCopy != nil)
+                .chromeHelp(onCopy == nil ? "" : "Click to copy")
+                .accessibilityAddTraits(onCopy == nil ? [] : .isButton)
+                .accessibilityHint(onCopy == nil ? "" : "Copies it")
+                .background(ToastFrames.track("text"))
+            ForEach(actions) { a in ToastButton(action: a).background(ToastFrames.track(a.label)) }
         }
+        .padding(.leading, leading).padding(.trailing, trailing)
+        .frame(height: height)
+        .glassBar(in: Capsule())
         .onHover { h in hovering = h; onHover(h) }
+    }
+
+    private var leadingIconSize: CGFloat? {
+        switch kind {
+        case .plain: nil
+        case .success, .link: 12
+        case .waiting: Metric.icon
+        }
     }
 
     private var label: some View {
@@ -708,14 +723,17 @@ struct Toast: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.fg)
                         .symbolEffect(.drawOn, isActive: !drawn && !reduceMotion)
+                        .frame(width: leadingIconSize)
                         .onAppear { drawn = true }
                 case .waiting:
                     Image(systemName: "hourglass").symbolRenderingMode(.hierarchical)
                         .font(.system(size: Metric.icon, weight: .medium)).foregroundStyle(Palette.mutedFg)
                         .symbolEffect(.pulse, isActive: !reduceMotion)
+                        .frame(width: leadingIconSize)
                 case .link:
                     // Copy Link: the link symbol at the label's size, in the text colour.
                     Image(systemName: "link").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.fg)
+                        .frame(width: leadingIconSize)
                 case .plain: EmptyView()
                 }
                 // One line: a long error is cut in the middle, and a click copies all of it.
@@ -723,6 +741,7 @@ struct Toast: View {
                 if onCopy != nil {
                     // The copy glyph shows while the pointer is on a toast that copies.
                     Image(systemName: "doc.on.doc").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.fg)
+                        .frame(width: 11)
                         .opacity(hovering ? 1 : 0).accessibilityHidden(true)
                 }
             }
@@ -734,13 +753,15 @@ private struct ToastButton: View {
     let action: ToastAction
     @State private var hovering = false
     var body: some View {
+        let textInset = PillPadding.text(height: Metric.control, base: 12)
         Button(action: action.run) {
             HStack(spacing: 5) {
-                if let s = action.symbol { Image(systemName: s).font(.system(size: 12, weight: .semibold)) }
+                if let s = action.symbol { Image(systemName: s).font(.system(size: 12, weight: .semibold)).frame(width: 12) }
                 Text(action.label).font(Typography.label.weight(.semibold)).lineLimit(1)
             }
             .foregroundStyle(Palette.fg)
-            .padding(.horizontal, 12).frame(height: Metric.control)
+            .padding(.leading, action.symbol == nil ? textInset : PillPadding.icon(height: Metric.control, icon: 12))
+            .padding(.trailing, textInset).frame(height: Metric.control)
             // Never cut: the toast's text gives way first (Restart to Update was cut to "Restart to Upd...").
             .fixedSize(horizontal: true, vertical: false)
             .background(Capsule().fill(hovering ? Palette.active : Palette.hover))
@@ -773,7 +794,7 @@ struct MissingTag: View {
     var body: some View {
         Text("Missing").font(.system(size: 10, weight: .semibold))
             .foregroundStyle(Color(light: 0x854D0E, dark: 0xF59E0B))
-            .padding(.horizontal, 6).frame(height: 16)
+            .padding(.horizontal, PillPadding.text(height: 16, base: 6)).frame(height: 16)
             .background(Capsule().fill(Palette.warn.opacity(0.16)))
             .help("Not installed on this Mac. Canvas draws it with a fallback font.")
     }
@@ -784,10 +805,11 @@ struct SearchField: View {
     @Binding var text: String
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").glyph(12).foregroundStyle(Palette.mutedFg)
+            Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
             TextField(prompt, text: $text).textFieldStyle(.plain).font(Typography.body).qaText(prompt)
         }
-        .padding(.horizontal, 12).frame(height: Metric.control)
+        .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
+        .padding(.trailing, PillPadding.text(height: Metric.control, base: 12)).frame(height: Metric.control)
         .background(Capsule().fill(Palette.hover))
     }
 }

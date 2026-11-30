@@ -5,6 +5,19 @@ import Foundation
 import CoreGraphics
 import CryptoKit
 
+enum PillPadding {
+    /// Restores the area removed by the two rounded corners at a text end.
+    static func text(height: CGFloat, radius: CGFloat? = nil, base: CGFloat) -> CGFloat {
+        guard height > 0 else { return base }
+        let r = min(radius ?? height / 2, height / 2)
+        return base + 2 * r * r * (1 - .pi / 4) / height
+    }
+
+    static func icon(height: CGFloat, icon: CGFloat) -> CGFloat {
+        (height - icon) / 2
+    }
+}
+
 /// One field instance may finish only its own live editing session.
 struct TabRenameSession {
     private var finished = false

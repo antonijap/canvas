@@ -964,6 +964,9 @@ sc("zoom-buttons", "Zoom island uses the toolbar button size and both buttons zo
   const padding = METRICS.pillPad;
   const size = METRICS.toolbarControl;
   t.near(island.h, size + 2 * padding, 0.5, "zoom island wraps 28 pt controls with equal insets");
+  const textInset = 2 * METRICS.toolbarRadius ** 2 * (1 - Math.PI / 4) / size;
+  const percentage = await t.mark({ id: "zoom-pill" });
+  t.near(percentage.w, 52 + 2 * textInset, 0.5, "the percentage chip includes both rounded text insets");
   const before = (await t.state()).zoom;
   const minus = { x: island.x + padding + 3, y: island.y + padding + 3 };
   const plus = { x: island.x + island.w - padding - size + 3, y: minus.y };

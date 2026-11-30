@@ -91,6 +91,13 @@ sc("sticker", "Sticker strip and toolbar popovers stay clear of comments and pla
         const { x, y, width: w, height: h } = chosen[1].rect;
         await t.io.move(x + w / 2, y + h / 2);
         await t.waitFor(visible('[data-kind="love"] .sticker-choice-tip'), "hover tooltip");
+        const tip = await t.ev<{ padding: number; border: string; shadow: string }>(`(() => {
+          const style = getComputedStyle(document.querySelector('[data-kind="love"] .sticker-choice-tip'));
+          return { padding: parseFloat(style.paddingInlineStart), border: style.borderInlineStartWidth, shadow: style.boxShadow };
+        })()`);
+        t.near(tip.padding, 8 + 2 * 8 ** 2 * (1 - Math.PI / 4) / 30, 0.01, "rounding allowance on the tooltip's text end");
+        t.eq(tip.border, "0px", "the tooltip has no border");
+        t.ok(tip.shadow !== "none", "the tooltip has a shadow");
         t.eq(await inspect("hover"), chosen, "hover leaves seal geometry unchanged");
         report(!(await t.ev<boolean>(visible(stickerGhost))), `${width}px: sticker ghost remains while hovering the strip`);
         await shot("sticker-hover");
@@ -214,6 +221,13 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
   t.eq(t.disk(), original, "casting and removing dots leave the design unchanged");
   await click("[data-vote-end]");
   await t.waitFor('document.querySelector("[data-vote-count]")?.textContent === "1"', "result badge");
+  const badge = await t.ev<{ height: number; inset: number; icon: number; border: string }>(`(() => {
+    const badge = document.querySelector('[data-vote-count]'), css = getComputedStyle(badge);
+    return { height: badge.getBoundingClientRect().height, inset: parseFloat(css.paddingInlineStart),
+      icon: badge.querySelector('svg').getBoundingClientRect().width, border: css.borderInlineStartWidth };
+  })()`);
+  t.near(badge.inset, (badge.height - badge.icon) / 2, 0.05, "the vote icon is centered in the round end");
+  t.eq(badge.border, "0px", "the result badge has no border");
   await t.waitFor('document.querySelector("[data-vote-results]:not([hidden])")?.textContent.includes("Results")', "results panel");
   await t.waitFor('document.querySelector(".vote-avatar")?.title === "Anna"', "the name from Settings");
   fs.writeFileSync("qa/out/vote-reveal.png", await t.shot());
