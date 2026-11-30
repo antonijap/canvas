@@ -21,10 +21,13 @@
   .br { right:40px; bottom:40px; border-right-width:2px; border-bottom-width:2px; }
   .mono { font-family:"JetBrainsMono Nerd Font",monospace; font-size:20px; letter-spacing:.22em; color:var(--sub); text-transform:uppercase; }
   #fig { position:absolute; left:120px; bottom:58px; }
-  #url { position:absolute; right:120px; bottom:58px; }
+  /* 28 pt: +0.38 */
+  #url { position:absolute; left:0; right:0; bottom:26px; margin:0; text-align:center; font-size:28px; font-weight:500; line-height:1; letter-spacing:.0136em; color:var(--sub); }
   /* SF Pro tracking from Apple's chart: pt / size in em. 56 pt: +0.30 */
   #title { position:absolute; left:0; right:0; top:530px; margin:0; text-align:center; font-size:56px; font-weight:700; line-height:1; letter-spacing:.0054em; }
   #title span { color:var(--blue); }
+  /* 26 pt: +0.22 */
+  #site { position:absolute; left:0; right:0; top:1028px; margin:0; text-align:center; font-size:26px; font-weight:500; line-height:1; letter-spacing:.0085em; color:var(--sub); }
 
   .strip { display:none; height:110px; align-items:center; padding-left:0; white-space:nowrap; }
   .seq { display:flex; gap:18px; padding-right:18px; }
@@ -39,7 +42,7 @@
 <body>
 <div id="bg" class="page">
 </div>
-<div id="head" class="page"><h1 id="title">Canvas <span>0.2.2</span></h1></div>
+<div id="head" class="page"><h1 id="title">Canvas <span>0.2.2</span></h1><p id="site">getcanvas.cc</p></div>
 <script>
   const P = 'fill="none" stroke="#0A6CFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
   const ic = {
