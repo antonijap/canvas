@@ -309,11 +309,10 @@ struct PillButton: View {
 struct TabChip: View {
     private static let glyphWidth: CGFloat = 13
     private static let leadingInset = PillPadding.icon(height: Metric.toolbarControl, icon: glyphWidth)
-    private static let glyphGap: CGFloat = 6
-    private static let titleInset: CGFloat = 4
+    private static let labelGap = PillPadding.gap(height: Metric.toolbarControl, horizontal: 12, font: Typography.labelFont)
     private static let closeSize: CGFloat = 20
     private static let closeInset = PillPadding.icon(height: Metric.toolbarControl, icon: closeSize)
-    static let chromeWidth = leadingInset + glyphWidth + glyphGap + titleInset + closeSize + closeInset
+    static let chromeWidth = leadingInset + glyphWidth + 2 * labelGap + closeSize + closeInset
 
     static func closeFrame(in bounds: CGRect) -> CGRect {
         CGRect(x: bounds.maxX - closeInset - closeSize, y: bounds.midY - closeSize / 2,
@@ -335,7 +334,7 @@ struct TabChip: View {
         let showClose = active || hovering
         HStack(spacing: 0) {
             Button(action: action) {
-                HStack(spacing: Self.glyphGap) {
+                HStack(spacing: Self.labelGap) {
                     Image(systemName: symbol).glyph(12)
                         .frame(width: Self.glyphWidth)
                     Text(title).font(Typography.label).lineLimit(1).truncationMode(.middle)
@@ -343,7 +342,7 @@ struct TabChip: View {
                         .qaID("tab-title", label: title)
                 }
                 .foregroundStyle(active ? Palette.fg : Palette.mutedFg)
-                .padding(.leading, Self.leadingInset).padding(.trailing, Self.titleInset)
+                .padding(.leading, Self.leadingInset).padding(.trailing, Self.labelGap)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: Metric.toolbarControl)
                 .contentShape(Rectangle())
@@ -674,6 +673,8 @@ struct ToastAction: Identifiable {
 }
 
 struct Toast: View {
+    private static let base: CGFloat = 16
+    private static let labelGap = PillPadding.gap(vertical: Metric.pillPad, horizontal: base, font: Typography.labelFont)
     enum Kind { case plain, success, waiting, link }
     let text: String
     var kind: Kind = .plain
@@ -687,11 +688,11 @@ struct Toast: View {
 
     var body: some View {
         let height = Metric.control + 2 * Metric.pillPad
-        let textInset = PillPadding.text(height: height, base: 16)
+        let textInset = PillPadding.text(height: height, base: Self.base)
         let leading = leadingIconSize.map { PillPadding.icon(height: height, icon: $0) } ?? textInset
         let trailing = !actions.isEmpty ? PillPadding.icon(height: height, icon: Metric.control)
             : onCopy == nil ? textInset : PillPadding.icon(height: height, icon: 11)
-        HStack(spacing: 8) {
+        HStack(spacing: Self.labelGap) {
             Button { onCopy?() } label: { label.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .allowsHitTesting(onCopy != nil)
@@ -699,7 +700,11 @@ struct Toast: View {
                 .accessibilityAddTraits(onCopy == nil ? [] : .isButton)
                 .accessibilityHint(onCopy == nil ? "" : "Copies it")
                 .background(ToastFrames.track("text"))
-            ForEach(actions) { a in ToastButton(action: a).background(ToastFrames.track(a.label)) }
+            if !actions.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(actions) { a in ToastButton(action: a).background(ToastFrames.track(a.label)) }
+                }
+            }
         }
         .padding(.leading, leading).padding(.trailing, trailing)
         .frame(height: height)
@@ -716,7 +721,7 @@ struct Toast: View {
     }
 
     private var label: some View {
-            HStack(spacing: 8) {
+            HStack(spacing: Self.labelGap) {
                 switch kind {
                 case .success:
                     // A checkmark at the label's size in the text colour: a green one vanished on the light glass.
@@ -750,12 +755,14 @@ struct Toast: View {
 
 /// Undo or Ask agent on a toast: grey, at the control height, concentric with the pill, text-colour label (agent controls are grey).
 private struct ToastButton: View {
+    private static let base: CGFloat = 12
+    private static let labelGap = PillPadding.gap(height: Metric.control, horizontal: base, font: Typography.labelSemiboldFont)
     let action: ToastAction
     @State private var hovering = false
     var body: some View {
-        let textInset = PillPadding.text(height: Metric.control, base: 12)
+        let textInset = PillPadding.text(height: Metric.control, base: Self.base)
         Button(action: action.run) {
-            HStack(spacing: 5) {
+            HStack(spacing: Self.labelGap) {
                 if let s = action.symbol { Image(systemName: s).font(.system(size: 12, weight: .semibold)).frame(width: 12) }
                 Text(action.label).font(Typography.label.weight(.semibold)).lineLimit(1)
             }
@@ -801,15 +808,17 @@ struct MissingTag: View {
 }
 
 struct SearchField: View {
+    static let base: CGFloat = 12
+    static let labelGap = PillPadding.gap(height: Metric.control, horizontal: base, font: Typography.bodyFont)
     let prompt: String
     @Binding var text: String
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.labelGap) {
             Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
             TextField(prompt, text: $text).textFieldStyle(.plain).font(Typography.body).qaText(prompt)
         }
         .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
-        .padding(.trailing, PillPadding.text(height: Metric.control, base: 12)).frame(height: Metric.control)
+        .padding(.trailing, PillPadding.text(height: Metric.control, base: Self.base)).frame(height: Metric.control)
         .background(Capsule().fill(Palette.hover))
     }
 }

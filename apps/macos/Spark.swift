@@ -169,9 +169,11 @@ private struct SparkTip: ViewModifier {
 
     /// The design's dark tooltip: single-line labels, keycaps for the shortcut (Symbols centred in their caps).
     private func tooltip(_ tipItem: SparkItem) -> some View {
-        TooltipInsets(radius: 6, base: 8, trailingIcon: tipItem.kind == "ring" ? nil : 18) {
-            HStack(spacing: 8) {
-                Text(tipItem.tip).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).lineLimit(1)
+        let base: CGFloat = 8
+        let gap = PillPadding.gap(vertical: TooltipInsets.vertical, horizontal: base, font: Typography.labelFont)
+        return TooltipInsets(radius: 6, base: base, trailingIcon: tipItem.kind == "ring" ? nil : 18) {
+            HStack(spacing: tipItem.kind == "ring" ? 8 : gap) {
+                Text(tipItem.tip).font(Typography.label).foregroundStyle(.white).lineLimit(1)
                 if tipItem.kind == "ring" {
                     if !tipItem.count.isEmpty { Text(tipItem.count).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1) }
                 } else {

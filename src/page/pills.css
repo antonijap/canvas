@@ -1,16 +1,20 @@
-/* Geometry is in px. Text gets back the area lost to the two rounded corners. */
+/* Text gets back the area lost to the two rounded corners. */
 :where(.wd .st-btn, .wd .ch-btn, .wc-btn, .wd-size, .ch-tip, .sk-tip, .sk-cap, .ac-tag,
        .cm-key, .cm-hint,
        .whiteboard-hint, .whiteboard-key, .sticker-choice-tip, .sticker-count, .vote-count,
        #sidebar-menu kbd, #scaleBadge, #msg, #msg button, #wtoast, #wtoast button, [data-bottom-toast]) {
-  --pill-corner: calc(var(--pill-height) / 2);
-  --pill-radius: min(var(--pill-corner), var(--pill-height) / 2);
-  --pill-text: calc((var(--pill-base) + 2 * var(--pill-radius) * var(--pill-radius) * (1 - pi / 4) / var(--pill-height)) * 1px);
+  --pill-corner: 999px;
+  --pill-radius: min(var(--pill-corner), var(--pill-height) * .5px);
+  --pill-text: round(nearest, var(--pill-base) * 1px + 2 * (var(--pill-radius) / 1px) * var(--pill-radius) * (1 - pi / 4) / var(--pill-height), .5px);
   --pill-start-icon: initial;
   --pill-end-icon: initial;
-  --pill-icon-start: calc((var(--pill-height) - var(--pill-start-icon)) * .5px);
-  --pill-icon-end: calc((var(--pill-height) - var(--pill-end-icon)) * .5px);
+  --pill-icon-start: round(nearest, (var(--pill-height) - var(--pill-start-icon)) * .5px, .5px);
+  --pill-icon-end: round(nearest, (var(--pill-height) - var(--pill-end-icon)) * .5px, .5px);
   padding-inline: var(--pill-icon-start, var(--pill-text)) var(--pill-icon-end, var(--pill-text));
+}
+
+:where(.ch-tip-row, .sk-tip, .cm-hint, .sticker-choice-tip, .vote-count, #sidebar-menu button, #msg, #wtoast) {
+  --pill-gap: round(nearest, max(var(--pill-py) * 1px, var(--pill-base) * 1px - (1lh - 1cap) / 2), .5px);
 }
 
 :root {

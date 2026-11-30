@@ -326,11 +326,13 @@ struct ResourceReadout: View {
     }
 
     private var readout: some View {
-        Button { meter.popoverOpen.toggle() } label: {
+        let base: CGFloat = 8
+        let gap = PillPadding.gap(height: Metric.toolbarControl, horizontal: base, font: Typography.labelFont)
+        return Button { meter.popoverOpen.toggle() } label: {
             // Two values, each after its own glyph; spacing separates them. Hidden templates reserve the widest
             // value each side can show.
             HStack(spacing: 9) {
-                HStack(spacing: 4) {
+                HStack(spacing: gap) {
                     Image(systemName: "memorychip").glyph(GlyphSize.field).frame(width: GlyphSize.field).opacity(0.8)
                     ZStack(alignment: .trailing) {
                         Text("000 MB").hidden()
@@ -338,7 +340,7 @@ struct ResourceReadout: View {
                         Text(memory).contentTransition(reduceMotion ? .identity : .numericText())
                     }
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: gap) {
                     Image(systemName: "cpu").glyph(GlyphSize.field).opacity(0.8)
                     ZStack(alignment: .trailing) {
                         Text("000%").hidden()
@@ -352,7 +354,7 @@ struct ResourceReadout: View {
             .animation(Motion.island, value: meter.level)
             .lineLimit(1)
             .padding(.leading, PillPadding.icon(height: Metric.toolbarControl, icon: GlyphSize.field))
-            .padding(.trailing, PillPadding.text(height: Metric.toolbarControl, radius: Metric.toolbarRadius, base: 8))
+            .padding(.trailing, PillPadding.text(height: Metric.toolbarControl, radius: Metric.toolbarRadius, base: base))
         }
         .buttonStyle(ToolbarButtonStyle(active: open, width: nil, tint: meter.level.tint, topBarSymbol: "resources"))
         .fixedSize()

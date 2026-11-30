@@ -1291,7 +1291,7 @@ const sidebarSectionItems = browserSidebarSections.map((title, i) => {
   return `<button type="button" id="${id}" role="menuitemradio" aria-checked="${i === 0}" aria-controls="${id}-panel"
     aria-keyshortcuts="Alt+${i + 1}" data-title="${title}" tabindex="-1">
     <span class="check" aria-hidden="true">✓</span><span class="name">${title}</span>
-    <kbd aria-hidden="true">⌥</kbd><kbd aria-hidden="true">${i + 1}</kbd>
+    <span class="keys" aria-hidden="true"><kbd>⌥</kbd><kbd>${i + 1}</kbd></span>
   </button>`;
 }).join("");
 
@@ -1390,13 +1390,13 @@ html{--cmp-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg
 .opening-capture :is(#hov,#sel,#marquee,#guides){visibility:hidden}
 #cloud-wait,#load-status{position:fixed;z-index:20;top:46px;left:12px;max-width:min(325px,calc(100% - 24px));padding:8px 12px;border-radius:var(--c-radius-island);background:var(--c-island);color:var(--c-fg);font-size:var(--c-size-xs);text-align:center}
 .native :is(#cloud-wait,#load-status){top:12px}
-#msg,#wtoast{--pill-base:14;--pill-corner:22;position:fixed;left:50%;transform:translateX(-50%);display:none;background:var(--c-island);border:0;border-radius:var(--c-radius-island);font-size:var(--c-size-xs);box-shadow:var(--pill-shadow)}
-#msg{--pill-height:30;bottom:14px;padding-block:9px;line-height:100%;z-index:20}
-#wtoast{--pill-height:27.4;bottom:48px;align-items:center;gap:10px;padding-block:5px;z-index:30}
+#msg,#wtoast{--pill-base:14;--pill-corner:var(--c-radius-island);position:fixed;left:50%;transform:translateX(-50%);display:none;align-items:center;column-gap:var(--pill-gap);background:var(--c-island);border:0;border-radius:var(--pill-corner);font-size:var(--c-size-xs);box-shadow:var(--pill-shadow)}
+#msg{--pill-height:30;--pill-py:9;bottom:14px;flex-wrap:wrap;row-gap:4px;padding-block:calc(var(--pill-py) * 1px);line-height:100%;z-index:20}
+#wtoast{--pill-height:27.4;--pill-py:5;bottom:48px;padding-block:calc(var(--pill-py) * 1px);z-index:30}
 #msg:has(button){--pill-height:34;--pill-end-icon:16}
 #wtoast:has(button){--pill-height:32;--pill-end-icon:22}
 #msg button,#wtoast button{--pill-base:10;padding-inline:var(--pill-text);border-radius:999px}
-#msg button{--pill-height:16;margin-inline-start:10px;padding-block:2px;background:var(--c-muted);color:inherit;font:inherit;font-weight:600}
+#msg button{--pill-height:16;padding-block:2px;background:var(--c-muted);color:inherit;font:inherit;font-weight:600}
 #wtoast button{--pill-height:22;padding-block:5px;line-height:12px}
 /* The browser page says what it is: the engine build missing, and that the Mac app is the main way (src/onboarding.ts). */
 #webhint{position:fixed;left:calc(var(--sidebar-space) + var(--c-inset));bottom:14px;display:flex;align-items:flex-start;gap:10px;max-width:min(560px,calc(100vw - var(--c-sidebar-width) - var(--c-props-width) - 48px));background:var(--c-island);border-radius:var(--c-radius-island);padding:9px 8px 9px 14px;font-size:var(--c-size-xs);line-height:100%;z-index:20;box-shadow:0 0 0 .5px #0000001a,0 1px 2px #00000014,0 6px 16px #0000001a}
@@ -4359,7 +4359,7 @@ host.toast = (text, o = {}) => {
     b.onclick = () => { msg.style.display = "none"; const f = toastRuns.get(a.id); toastRuns.clear(); if (f) f(); };
     msg.append(b);
   }
-  msg.style.display = "block";
+  msg.style.display = "flex";
   clearTimeout(msgT);
   msgT = setTimeout(() => { msg.style.display = "none"; }, acts.length ? 6000 : 4000);
 };

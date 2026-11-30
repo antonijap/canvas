@@ -204,7 +204,7 @@ function toast(a) {
   if (!toastEl) {
     toastEl = document.createElement("div");
     toastEl.dataset.bottomToast = "";
-    toastEl.style.cssText = "--pill-height:27;--pill-base:14;--pill-corner:12;position:fixed;left:50%;bottom:48px;transform:translateX(-50%);display:none;background:var(--c-island,#fff);color:var(--c-fg,#111);border:0;border-radius:12px;padding-block:7px;font:13px/100% system-ui,sans-serif;z-index:40;box-shadow:var(--pill-shadow);max-width:70vw";
+    toastEl.style.cssText = "--pill-height:27;--pill-base:14;--pill-corner:12px;position:fixed;left:50%;bottom:48px;transform:translateX(-50%);display:none;background:var(--c-island,#fff);color:var(--c-fg,#111);border:0;border-radius:var(--pill-corner);padding-block:7px;font:13px/100% system-ui,sans-serif;z-index:40;box-shadow:var(--pill-shadow);max-width:70vw";
     document.body.appendChild(toastEl);
   }
   clearTimeout(toastTimer);

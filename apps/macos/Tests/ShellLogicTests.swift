@@ -4,6 +4,7 @@
 //   swiftc -parse-as-library ShellLogic.swift Tests/ShellLogicTests.swift -o /tmp/shell-tests && /tmp/shell-tests
 
 import Foundation
+import AppKit
 
 @main
 struct ShellLogicTests {
@@ -26,11 +27,18 @@ struct ShellLogicTests {
     }
 
     static func pillPadding() {
-        check(abs(PillPadding.text(height: 22, base: 8) - 10.3606202026) < 0.000001, "text in a capsule accounts for the semicircular ends")
-        check(abs(PillPadding.text(height: 20, radius: 5, base: 7) - 7.5365045915) < 0.000001, "text in a rounded rectangle uses its own radius")
+        check(PillPadding.text(height: 22, base: 8) == 10.5, "capsule text inset rounds to the nearest half point")
+        check(PillPadding.text(height: 20, radius: 5, base: 7) == 7.5, "a rounded rectangle uses its own radius")
         check(PillPadding.text(height: 20, radius: 0, base: 7) == 7, "square ends retain the base inset")
         check(PillPadding.icon(height: 22, icon: 6) == 8, "a leading dot is centred in the end circle")
         check(PillPadding.icon(height: 28, icon: 20) == 4, "a square close target is centred in a tab end")
+        check(PillPadding.icon(height: 20, icon: 11.6) == 4, "fractional icon insets round to the nearest half point")
+        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let lineHeight = font.ascender - font.descender + font.leading
+        let horizontal = (lineHeight - font.capHeight) / 2
+        check(PillPadding.gap(vertical: 5.3, horizontal: 5, font: font) == 5.5, "the vertical inset is the rounded minimum gap")
+        check(PillPadding.gap(vertical: 4, horizontal: horizontal + 7.24, font: font) == 7, "font metrics reduce the gap before rounding down")
+        check(PillPadding.gap(vertical: 4, horizontal: horizontal + 7.26, font: font) == 7.5, "font metrics reduce the gap before rounding up")
     }
 
     static func sidebarPeek() {

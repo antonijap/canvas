@@ -116,13 +116,13 @@
 .ch-tr:not(.ch-th) .ch-td.num { font-weight: 500; }
 
 /* ---------- tooltip ---------- */
-.ch-tip { --pill-height: 30; --pill-base: 10; --pill-corner: 8; position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; padding-block: 6px; border-radius: 8px; background: var(--ch-tip); box-shadow: var(--pill-shadow); white-space: nowrap; }
+.ch-tip { --pill-height: 30; --pill-base: 10; --pill-corner: 8px; --pill-py: 6; position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; padding-block: calc(var(--pill-py) * 1px); border-radius: var(--pill-corner); background: var(--ch-tip); box-shadow: var(--pill-shadow); white-space: nowrap; }
 .ch-tip-val { font-size: var(--wd-text); line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ch-tip-label { font-size: var(--wd-small); line-height: 14px; color: var(--c-muted-fg); }
 .ch-tip-rows { display: flex; flex-direction: column; gap: 2px; margin: 2px 0; }
-.ch-tip-row { display: flex; align-items: center; gap: 6px; font-size: var(--wd-small); line-height: 16px; }
-.ch-tip-name { flex: 1; color: var(--c-muted-fg); }
-.ch-tip-row b { font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 10px; }
+.ch-tip-row { display: flex; align-items: center; font-size: var(--wd-small); line-height: 16px; }
+.ch-tip-name { flex: 1; margin-inline-start: var(--pill-gap); color: var(--c-muted-fg); }
+.ch-tip-row b { font-weight: 600; font-variant-numeric: tabular-nums; margin-inline-start: 16px; }
 
 /* ---------- states ---------- */
 .ch-msg { position: absolute; left: var(--wd-pad); right: var(--wd-pad); bottom: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; }

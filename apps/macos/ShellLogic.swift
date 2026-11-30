@@ -1,20 +1,38 @@
-// Pure helpers for the native shell: no SwiftUI, no AppKit, so Tests/ShellLogicTests.swift can run them on
+// Helpers for the native shell: no SwiftUI, so Tests/ShellLogicTests.swift can run them on
 // their own (swiftc -parse-as-library ShellLogic.swift Tests/ShellLogicTests.swift).
 
 import Foundation
+import AppKit
 import CoreGraphics
 import CryptoKit
 
 enum PillPadding {
     /// Restores the area removed by the two rounded corners at a text end.
     static func text(height: CGFloat, radius: CGFloat? = nil, base: CGFloat) -> CGFloat {
-        guard height > 0 else { return base }
+        guard height > 0 else { return halfPoint(base) }
         let r = min(radius ?? height / 2, height / 2)
-        return base + 2 * r * r * (1 - .pi / 4) / height
+        return halfPoint(base + 2 * r * r * (1 - .pi / 4) / height)
     }
 
     static func icon(height: CGFloat, icon: CGFloat) -> CGFloat {
-        (height - icon) / 2
+        halfPoint((height - icon) / 2)
+    }
+
+    static func gap(vertical: CGFloat, horizontal: CGFloat, font: NSFont) -> CGFloat {
+        halfPoint(max(vertical, horizontal - (lineHeight(font) - font.capHeight) / 2))
+    }
+
+    /// A fixed-height label control gets its vertical inset from the font's line box.
+    static func gap(height: CGFloat, horizontal: CGFloat, font: NSFont) -> CGFloat {
+        gap(vertical: (height - lineHeight(font)) / 2, horizontal: horizontal, font: font)
+    }
+
+    private static func lineHeight(_ font: NSFont) -> CGFloat {
+        font.ascender - font.descender + font.leading
+    }
+
+    private static func halfPoint(_ value: CGFloat) -> CGFloat {
+        (value * 2).rounded(.toNearestOrAwayFromZero) / 2
     }
 }
 

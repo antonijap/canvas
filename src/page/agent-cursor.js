@@ -35,7 +35,7 @@ function start(host) {
 .ac-layer *{pointer-events:none;box-sizing:border-box}
 .ac-cur{position:absolute;left:0;top:0;will-change:transform}
 .ac-cur svg{display:block;overflow:visible;filter:drop-shadow(0 1px 1px #00000040) drop-shadow(0 3px 8px #00000026)}
-.ac-tag{--pill-height:19;--pill-corner:7;--pill-base:7;position:absolute;left:13px;top:18px;padding-block:4px;border-radius:7px;background:var(--c-primary);color:var(--c-primary-fg);font-size:11px;line-height:1;font-weight:600;white-space:nowrap;box-shadow:var(--pill-shadow)}
+.ac-tag{--pill-height:19;--pill-corner:7px;--pill-base:7;position:absolute;left:13px;top:18px;padding-block:4px;border-radius:var(--pill-corner);background:var(--c-primary);color:var(--c-primary-fg);font-size:11px;line-height:1;font-weight:600;white-space:nowrap;box-shadow:var(--pill-shadow)}
 .ac-ring{position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:#18181b2e;box-shadow:0 0 0 1px #ffffffb3;display:none}
 .ac-box{position:absolute;left:0;top:0;outline:1.5px solid #18181bb3;outline-offset:0;box-shadow:0 0 0 3px #ffffffa6;background:#18181b0d;display:none}
 .ac-caret{position:absolute;left:0;top:0;width:2px;border-radius:1px;background:#18181b;box-shadow:0 0 0 1px #ffffffcc;display:none}`;

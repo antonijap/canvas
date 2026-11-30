@@ -19,10 +19,15 @@ extension Color {
 
 /// Sized for comfortable reading at arm's length: 11 for captions, 12 for labels, 13 for rows.
 enum Typography {
-    static let chip = Font.system(size: ChipMetric.fontSize, weight: .medium)
-    static let micro = Font.system(size: 11, weight: .regular)
-    static let label = Font.system(size: 12, weight: .medium)
-    static let body = Font.system(size: 13)
+    static let chipFont = NSFont.systemFont(ofSize: ChipMetric.fontSize, weight: .medium)
+    static let microFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+    static let labelFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    static let bodyFont = NSFont.systemFont(ofSize: 13)
+    static let labelSemiboldFont = NSFont.systemFont(ofSize: labelFont.pointSize, weight: .semibold)
+    static let chip = Font.system(size: chipFont.pointSize, weight: .medium)
+    static let micro = Font.system(size: microFont.pointSize, weight: .regular)
+    static let label = Font.system(size: labelFont.pointSize, weight: .medium)
+    static let body = Font.system(size: bodyFont.pointSize)
     static let title = Font.system(size: 14, weight: .semibold)
     static let mono = Font.system(size: 11, design: .monospaced)
     static let numeric = Font.system(size: 12, weight: .medium, design: .monospaced)
@@ -85,5 +90,5 @@ enum ChipMetric {
     static let cornerRadius: CGFloat = 11
     static let fontSize: CGFloat = 12
     static let dotSize: CGFloat = 6
-    static let dotGap: CGFloat = 5
+    static let dotGap = PillPadding.gap(vertical: (height - fontSize) / 2, horizontal: horizontalPadding, font: Typography.chipFont)
 }

@@ -158,12 +158,14 @@ private struct TipAnchor: NSViewRepresentable {
 
 /// The tip itself: AppKit's tooltip look, in the shell's palette.
 struct TipLabel: View {
+    private static let base: CGFloat = 7
+    private static let labelGap = PillPadding.gap(vertical: TooltipInsets.vertical, horizontal: base, font: Typography.microFont)
     let text: String
     var shortcut: String? = nil
 
     var body: some View {
-        TooltipInsets(radius: 5, base: 7, trailingIcon: shortcut == nil ? nil : Keycaps.height) {
-            HStack(spacing: 6) {
+        TooltipInsets(radius: 5, base: Self.base, trailingIcon: shortcut == nil ? nil : Keycaps.height) {
+            HStack(spacing: Self.labelGap) {
                 Text(text)
                     .font(Typography.micro)
                     .foregroundStyle(Palette.fg)
@@ -182,7 +184,7 @@ struct TooltipInsets: Layout {
     let radius: CGFloat
     let base: CGFloat
     var trailingIcon: CGFloat? = nil
-    private let vertical: CGFloat = 4
+    static let vertical: CGFloat = 4
 
     private func insets(height: CGFloat) -> (leading: CGFloat, trailing: CGFloat) {
         let text = PillPadding.text(height: height, radius: radius, base: base)
@@ -192,14 +194,14 @@ struct TooltipInsets: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let natural = subviews[0].sizeThatFits(.unspecified)
         let content = subviews[0].sizeThatFits(ProposedViewSize(width: natural.width, height: nil))
-        let height = content.height + 2 * vertical
+        let height = content.height + 2 * Self.vertical
         let (leading, trailing) = insets(height: height)
         return CGSize(width: content.width + leading + trailing, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (leading, trailing) = insets(height: bounds.height)
-        subviews[0].place(at: CGPoint(x: bounds.minX + leading, y: bounds.minY + vertical), anchor: .topLeading,
+        subviews[0].place(at: CGPoint(x: bounds.minX + leading, y: bounds.minY + Self.vertical), anchor: .topLeading,
                           proposal: ProposedViewSize(width: bounds.width - leading - trailing, height: nil))
     }
 }

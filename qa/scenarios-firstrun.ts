@@ -143,7 +143,20 @@ sc("toasts", "deleting a board shows Undo, and Undo brings it back", { covers: [
   await t.focus("lay_clip");
   await t.select(["lay_clip"]);
   await t.io.key("Backspace");
-  await t.waitFor("(() => { const m = document.getElementById('msg'); return m.style.display === 'block' && m.textContent.startsWith('Deleted Clip'); })()", "the Deleted Clip toast");
+  await t.waitFor("(() => { const m = document.getElementById('msg'); return m.offsetWidth > 0 && m.textContent.startsWith('Deleted Clip'); })()", "the Deleted Clip toast");
+  const spacing = await t.ev<{ gap: number; line: number; cap: number }>(`(() => {
+    const toast = document.getElementById("msg");
+    const probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;width:1lh;height:1cap";
+    toast.append(probe);
+    const { width: line, height: cap } = probe.getBoundingClientRect();
+    probe.remove();
+    const label = document.createRange();
+    label.selectNode(toast.firstChild);
+    return { gap: toast.querySelector("button").getBoundingClientRect().left - label.getBoundingClientRect().right, line, cap };
+  })()`);
+  t.near(spacing.gap, Math.round(2 * Math.max(9, 14 - (spacing.line - spacing.cap) / 2)) / 2, 0.05,
+    "the action button uses the rounded gap from the message font");
   await t.flush();
   t.eq(t.node("lay_clip"), null, "the board is deleted on disk");
   const m = await rectOf(t, "#msg");
@@ -157,7 +170,7 @@ sc("toasts", "deleting a board shows Undo, and Undo brings it back", { covers: [
   await t.io.key("Backspace");
   // The first toast's button stays in the hidden #msg: wait for the new toast to show (the delete answered, its page
   // list written), not for any button.
-  await t.waitFor("(() => { const m = document.getElementById('msg'); return m.style.display === 'block' && m.textContent.startsWith('Deleted Clip') && !!m.querySelector('button'); })()", "the second toast");
+  await t.waitFor("(() => { const m = document.getElementById('msg'); return m.offsetWidth > 0 && m.textContent.startsWith('Deleted Clip') && !!m.querySelector('button'); })()", "the second toast");
   await t.a.post("/api/update", { file: t.file, id: "lay_nest", props: { name: "Renamed meanwhile" } });
   await t.waitFor("window.canvasHost.history().undo !== 'Delete'", "the rename on top of the history");
   await clickOn(t, "#msg button");

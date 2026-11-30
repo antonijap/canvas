@@ -377,7 +377,7 @@ struct TopBar: View {
         return max(0, barWidth - actionsWidth - leadingGroupWidth - tabsLead - fixedWidth - Self.minimumDragWidth)
     }
     private func fittedWidths(for files: [String]) -> [CGFloat] {
-        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let font = Typography.labelFont
         let natural: [CGFloat] = files.map { file in
             let titleWidth = (model.name(of: file) as NSString).size(withAttributes: [.font: font]).width
             return ceil(titleWidth) + TabChip.chromeWidth
@@ -915,6 +915,7 @@ struct LeftColumn: View {
 }
 
 private struct SidebarSectionMenu: View {
+    private static let labelGap = PillPadding.gap(vertical: 0, horizontal: 6, font: Typography.bodyFont)
     let selection: SidebarSection
     let select: (SidebarSection) -> Void
     @State private var hovered: SidebarSection?
@@ -925,13 +926,15 @@ private struct SidebarSectionMenu: View {
         VStack(spacing: 0) {
             ForEach(SidebarSection.allCases) { item in
                 Button { select(item) } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Self.labelGap) {
                         Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold))
                             .frame(width: 12).opacity(selection == item ? 1 : 0).accessibilityHidden(true)
                         Text(item.rawValue).font(SidebarStyle.text)
                         Spacer(minLength: 12)
-                        keycap("\u{2325}")
-                        keycap(item.shortcut)
+                        HStack(spacing: 6) {
+                            keycap("\u{2325}")
+                            keycap(item.shortcut)
+                        }
                     }
                     .padding(.horizontal, 6)
                     .frame(height: 24)
@@ -1272,6 +1275,11 @@ private struct ToolPalette: View {
     }
 
     private struct ToolButton: View {
+        private static let tooltipHeight: CGFloat = 28
+        private static let keycapHeight: CGFloat = 18
+        private static let tooltipBase: CGFloat = 7
+        private static let tooltipGap = PillPadding.gap(vertical: (tooltipHeight - keycapHeight) / 2,
+                                                       horizontal: tooltipBase, font: Typography.labelFont)
         let item: Item
         let tooltipOffset: CGFloat
         let selected: Bool
@@ -1297,18 +1305,18 @@ private struct ToolPalette: View {
             .onHover { hovering = $0 }
             .overlay(alignment: .bottom) {
                 if showsTooltip {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Self.tooltipGap) {
                         Text(item.title)
                         Text(item.keycap)
-                            .padding(.horizontal, PillPadding.text(height: 18, radius: 4, base: 3))
-                            .frame(minWidth: 18, minHeight: 18, maxHeight: 18)
+                            .padding(.horizontal, PillPadding.text(height: Self.keycapHeight, radius: 4, base: 3))
+                            .frame(minWidth: Self.keycapHeight, minHeight: Self.keycapHeight, maxHeight: Self.keycapHeight)
                             .background(Palette.fg.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                     }
                     .font(Typography.label)
                     .foregroundStyle(Palette.fg)
-                    .padding(.leading, PillPadding.text(height: 28, radius: 8, base: 7))
-                    .padding(.trailing, PillPadding.icon(height: 28, icon: 18))
-                    .frame(height: 28)
+                    .padding(.leading, PillPadding.text(height: Self.tooltipHeight, radius: 8, base: Self.tooltipBase))
+                    .padding(.trailing, PillPadding.icon(height: Self.tooltipHeight, icon: Self.keycapHeight))
+                    .frame(height: Self.tooltipHeight)
                     .fixedSize()
                     .glassBar(in: RoundedRectangle(cornerRadius: 8))
                     .qaID("tool-tooltip", label: item.title)

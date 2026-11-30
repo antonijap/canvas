@@ -91,11 +91,20 @@ sc("sticker", "Sticker strip and toolbar popovers stay clear of comments and pla
         const { x, y, width: w, height: h } = chosen[1].rect;
         await t.io.move(x + w / 2, y + h / 2);
         await t.waitFor(visible('[data-kind="love"] .sticker-choice-tip'), "hover tooltip");
-        const tip = await t.ev<{ padding: number; border: string; shadow: string }>(`(() => {
-          const style = getComputedStyle(document.querySelector('[data-kind="love"] .sticker-choice-tip'));
-          return { padding: parseFloat(style.paddingInlineStart), border: style.borderInlineStartWidth, shadow: style.boxShadow };
+        const tip = await t.ev<{ padding: number; gap: number; line: number; cap: number; border: string; shadow: string }>(`(() => {
+          const tip = document.querySelector('[data-kind="love"] .sticker-choice-tip');
+          const probe = document.createElement("span");
+          probe.style.cssText = "position:absolute;width:1lh;height:1cap";
+          tip.append(probe);
+          const { width: line, height: cap } = probe.getBoundingClientRect();
+          probe.remove();
+          const style = getComputedStyle(tip);
+          return { padding: parseFloat(style.paddingInlineStart), gap: parseFloat(style.columnGap), line, cap,
+            border: style.borderInlineStartWidth, shadow: style.boxShadow };
         })()`);
-        t.near(tip.padding, 8 + 2 * 8 ** 2 * (1 - Math.PI / 4) / 30, 0.01, "rounding allowance on the tooltip's text end");
+        t.eq(tip.padding, 9, "tooltip text inset uses its 8px corner and rounds to half pixels");
+        t.eq(tip.gap, Math.round(2 * Math.max(5, 8 - (tip.line - tip.cap) / 2)) / 2,
+          "tooltip label and keycap use the label font to set their gap");
         t.eq(tip.border, "0px", "the tooltip has no border");
         t.ok(tip.shadow !== "none", "the tooltip has a shadow");
         t.eq(await inspect("hover"), chosen, "hover leaves seal geometry unchanged");
@@ -226,7 +235,7 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
     return { height: badge.getBoundingClientRect().height, inset: parseFloat(css.paddingInlineStart),
       icon: badge.querySelector('svg').getBoundingClientRect().width, border: css.borderInlineStartWidth };
   })()`);
-  t.near(badge.inset, (badge.height - badge.icon) / 2, 0.05, "the vote icon is centered in the round end");
+  t.near(badge.inset, Math.round(badge.height - badge.icon) / 2, 0.05, "the vote icon inset rounds to half pixels");
   t.eq(badge.border, "0px", "the result badge has no border");
   await t.waitFor('document.querySelector("[data-vote-results]:not([hidden])")?.textContent.includes("Results")', "results panel");
   await t.waitFor('document.querySelector(".vote-avatar")?.title === "Anna"', "the name from Settings");

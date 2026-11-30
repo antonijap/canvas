@@ -108,6 +108,10 @@ struct TokenChip: View {
 
 /// The token's name on a quiet capsule, with its colour first when it is one.
 struct TokenBadge: View {
+    private static let base: CGFloat = 5
+    private static let height: CGFloat = 20
+    private static let font = NSFont.systemFont(ofSize: 12)
+    private static let labelGap = PillPadding.gap(height: height, horizontal: base, font: font)
     @ObservedObject var model: CanvasModel
     let name: String
     let kind: TokenKind
@@ -115,17 +119,17 @@ struct TokenBadge: View {
     var title: String? = nil
 
     var body: some View {
-        let textInset = PillPadding.text(height: 20, radius: 6, base: 5)
+        let textInset = PillPadding.text(height: Self.height, radius: 6, base: Self.base)
         let swatchSize: CGFloat = 12
-        HStack(spacing: 5) {
+        HStack(spacing: Self.labelGap) {
             if kind == .color {
                 ColorChip(color: model.tokenLiteral(name).flatMap(parseColor) ?? .gray)
                     .scaleEffect(swatchSize / 14).frame(width: swatchSize, height: swatchSize)
             }
-            Text(title ?? name).font(.system(size: 12)).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle)
+            Text(title ?? name).font(.system(size: Self.font.pointSize)).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle)
         }
-        .padding(.leading, kind == .color ? PillPadding.icon(height: 20, icon: swatchSize) : textInset)
-        .padding(.trailing, textInset).frame(height: 20)
+        .padding(.leading, kind == .color ? PillPadding.icon(height: Self.height, icon: swatchSize) : textInset)
+        .padding(.trailing, textInset).frame(height: Self.height)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Palette.active.opacity(1.6) : Palette.active))
     }
 }
@@ -321,7 +325,7 @@ struct TokenPicker: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: SearchField.labelGap) {
                 Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
                 TextField("Search \(kind.noun) tokens", text: $query)
                     .textFieldStyle(.plain).font(Typography.body).focused($searchFocused)
@@ -331,7 +335,7 @@ struct TokenPicker: View {
                     .onKeyPress(.escape) { close(); return .handled }
             }
             .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
-            .padding(.trailing, PillPadding.text(height: Metric.control, base: 12)).frame(height: Metric.control)
+            .padding(.trailing, PillPadding.text(height: Metric.control, base: SearchField.base)).frame(height: Metric.control)
             .background(Capsule().fill(Palette.hover))
             if themed {
                 HStack(spacing: 4) {
