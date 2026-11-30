@@ -1331,16 +1331,24 @@ final class AddCloudPanel {
         route.step = step
         if sheet != nil { return }
         guard let parent = window ?? model.webView.window else { return }
-        let host = ControlHostingController(rootView: AddCloudSheet(model: model, route: route) { [weak self] in self?.close() })
-        host.sizingOptions = [.preferredContentSize]
-        let w = NSWindow(contentViewController: host)
-        w.styleMask = [.titled]
-        w.title = AddCloudPanel.title
-        w.isReleasedWhenClosed = false
+        let w = Self.makeWindow(AddCloudSheet(model: model, route: route) { [weak self] in self?.close() })
         sheet = w
         self.parent = parent
         Task { await CloudAccount.shared.refreshHost(model) }
         parent.beginSheet(w)
+    }
+
+    static func makeWindow(_ root: AddCloudSheet) -> NSWindow {
+        let host = ControlHostingController(rootView: root)
+        host.sizingOptions = [.preferredContentSize]
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled]
+        window.title = title
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = NSColor(Palette.popover)
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     func close() {
@@ -1350,18 +1358,28 @@ final class AddCloudPanel {
     }
 }
 
+struct AddCloudDraft {
+    var link = ""
+    var cloudName = ""
+    var address = ""
+    var devEmail = ""
+    var working = false
+    var problem: String?
+}
+
 struct AddCloudSheet: View {
     @ObservedObject var model: CanvasModel
     @ObservedObject var route: AddCloudPanel.Route
     let close: () -> Void
     @ObservedObject private var account = CloudAccount.shared
+    @State private var draft: AddCloudDraft
 
-    @State private var link = ""
-    @State private var cloudName = ""
-    @State private var address = ""
-    @State private var devEmail = ""
-    @State private var working = false
-    @State private var problem: String?
+    init(model: CanvasModel, route: AddCloudPanel.Route, draft: AddCloudDraft = .init(), close: @escaping () -> Void) {
+        self.model = model
+        self.route = route
+        self.close = close
+        _draft = State(initialValue: draft)
+    }
 
     static let width: CGFloat = 412
 
@@ -1377,7 +1395,8 @@ struct AddCloudSheet: View {
         .padding(20)
         .frame(width: AddCloudSheet.width, alignment: .leading)
         .background(Palette.popover)
-        .onChange(of: route.step) { problem = nil; working = false }
+        .tint(Palette.sel)
+        .onChange(of: route.step) { draft.problem = nil; draft.working = false }
         .onExitCommand { close() }
     }
 
@@ -1402,7 +1421,7 @@ struct AddCloudSheet: View {
                 Text("Run your own Cloud on").font(Typography.micro).foregroundStyle(Palette.mutedFg)
                     .padding(.leading, 10).padding(.top, 10).padding(.bottom, 2).qaText("Run your own Cloud on")
                 AddCloudOption(symbol: "laptopcomputer", title: "This Mac", detail: hostBlocked ?? "Free, no account. Live while this Mac is awake", id: "add-cloud-host", enabled: hostBlocked == nil) {
-                    cloudName = ""; route.step = .host
+                    draft.cloudName = ""; route.step = .host
                 }
                 AddCloudOption(symbol: "cloud", title: "Cloudflare", detail: "Always on, on your Cloudflare account", id: "add-cloud-server", alpha: true) { route.step = .server }
             }
@@ -1419,25 +1438,33 @@ struct AddCloudSheet: View {
     }
 
     private func buttons(_ primary: String, enabled: Bool, id: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
+        let canSubmit = enabled && !draft.working
+        return HStack(spacing: 8) {
             Spacer()
             FieldButton(title: "Cancel", symbol: nil) { close() }.qaID("add-cloud-cancel", label: "Cancel")
-            FieldButton(title: working ? "\(primary)\u{2026}" : primary, symbol: nil, prominent: true) { if enabled && !working { action() } }
-                .disabled(!enabled || working).opacity(enabled ? 1 : 0.5)
+            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, prominent: canSubmit, action: action)
+                .disabled(!canSubmit)
                 .qaID(id, label: primary)
         }
     }
 
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Palette.placeholder))
+            .textFieldStyle(.plain)
+            .font(Typography.body)
+            .foregroundStyle(Palette.fg)
+    }
+
     private func problemLine() -> some View {
         Group {
-            if let problem { Text(problem).font(Typography.micro).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true).qaText(problem) }
+            if let problem = draft.problem { Text(problem).font(Typography.micro).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true).qaText(problem) }
         }
     }
 
     // MARK: Join
 
     @ViewBuilder private func join(_ fromLink: CloudInvite?) -> some View {
-        let invite = fromLink ?? CloudInvite.parse(link)
+        let invite = fromLink ?? CloudInvite.parse(draft.link)
         let check = invite.map { CloudInvite.check($0, list: model.prefs.clouds, hostedIds: account.hostedIds(model)) }
         header("Join with an invite")
         FieldBox {
@@ -1445,10 +1472,9 @@ struct AddCloudSheet: View {
             if fromLink != nil || invite != nil {
                 // An invite opened from a link: the link is a secret, so the field only says where it came from.
                 Text(fromLink != nil ? "Invite from a link" : "Invite ready").font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1)
-                if fromLink == nil { Spacer(); MiniButton(symbol: "xmark", help: "Use another invite") { link = "" } }
+                if fromLink == nil { Spacer(); MiniButton(symbol: "xmark", help: "Use another invite") { draft.link = "" } }
             } else {
-                TextField("Paste an invite link", text: Binding(get: { link }, set: { link = String($0.prefix(8192)); problem = nil }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field("Paste an invite link", text: Binding(get: { draft.link }, set: { draft.link = String($0.prefix(8192)); draft.problem = nil }))
                     .accessibilityLabel("Invite link").qaID("add-cloud-link")
             }
         }
@@ -1463,7 +1489,7 @@ struct AddCloudSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.muted))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.hover))
             VStack(alignment: .leading, spacing: 4) {
                 switch check {
                 case .already(let id)?:
@@ -1479,17 +1505,17 @@ struct AddCloudSheet: View {
                 }
             }
             .qaID("add-cloud-disclosure")
-        } else if !link.trimmingCharacters(in: .whitespaces).isEmpty {
-            Text("That is not a Canvas invite link").font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText("That is not a Canvas invite link")
+        } else if !draft.link.trimmingCharacters(in: .whitespaces).isEmpty {
+            Text("That is not a Canvas invite link").font(Typography.micro).foregroundStyle(Palette.danger).qaText("That is not a Canvas invite link")
         }
         problemLine()
         buttons(invite.map { "Join \($0.name)" } ?? "Join", enabled: invite != nil && check == .ok, id: "add-cloud-join-go") {
             guard let invite else { return }
-            working = true
+            draft.working = true
             Task {
                 let why = await account.join(model, invite)
-                working = false
-                if let why { problem = why } else { link = ""; close() }
+                draft.working = false
+                if let why { draft.problem = why } else { draft.link = ""; close() }
             }
         }
     }
@@ -1501,8 +1527,7 @@ struct AddCloudSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Name").font(Typography.label).foregroundStyle(Palette.mutedFg)
             FieldBox {
-                TextField("Studio", text: Binding(get: { cloudName }, set: { cloudName = String($0.prefix(SettingsLimits.serverName)) }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field("Studio", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }))
                     .accessibilityLabel("Cloud name").qaID("add-cloud-name")
             }
         }
@@ -1511,15 +1536,15 @@ struct AddCloudSheet: View {
             fact("moon", "When this Mac sleeps, teammates see Cloud down")
             fact("tray", "Comments stay on this Mac")
         }
-        if let why = hostBlocked { Text(why).font(Typography.micro).foregroundStyle(Palette.fg).qaText(why) }
+        if let why = hostBlocked { Text(why).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(why) }
         problemLine()
         buttons("Start hosting", enabled: hostBlocked == nil, id: "add-cloud-host-go") {
-            working = true
-            let name = cloudName.trimmingCharacters(in: .whitespaces)
+            draft.working = true
+            let name = draft.cloudName.trimmingCharacters(in: .whitespaces)
             Task {
                 let why = await account.startHosting(model, name: name.isEmpty ? "Cloud" : name)
-                working = false
-                if let why { problem = why; return }
+                draft.working = false
+                if let why { draft.problem = why; return }
                 close()
                 if let e = account.entry(model, id: account.lastStarted) {
                     HomeStore.shared.section = .cloud(e.id)
@@ -1540,25 +1565,23 @@ struct AddCloudSheet: View {
     // MARK: Server
 
     @ViewBuilder private var server: some View {
-        let next = CloudSetup.next(address, devEmail: devEmail)
-        let local = CloudURL.isLocal(address)
-        let exists = CloudURL.clean(address).flatMap { u in model.prefs.clouds.first { $0.url == u } }
+        let next = CloudSetup.next(draft.address, devEmail: draft.devEmail)
+        let local = CloudURL.isLocal(draft.address)
+        let exists = CloudURL.clean(draft.address).flatMap { u in model.prefs.clouds.first { $0.url == u } }
         header("Cloudflare")
         VStack(alignment: .leading, spacing: 6) {
             Text("Address").font(Typography.label).foregroundStyle(Palette.mutedFg)
             FieldBox {
-                TextField(CloudSetup.placeholder, text: Binding(get: { address }, set: { address = String($0.prefix(200)); problem = nil }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field(CloudSetup.placeholder, text: Binding(get: { draft.address }, set: { draft.address = String($0.prefix(200)); draft.problem = nil }))
                     .accessibilityLabel("Server address").qaID("cloud-url")
             }
-            if let hint = CloudSetup.hint(address) { Text(hint).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(hint) }
+            if let hint = CloudSetup.hint(draft.address) { Text(hint).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(hint) }
             if let exists { Text("Already added as \(HomeLogic.cloudName(exists))").font(Typography.micro).foregroundStyle(Palette.fg).qaText("Already added") }
         }
         VStack(alignment: .leading, spacing: 6) {
             Text("Name").font(Typography.label).foregroundStyle(Palette.mutedFg)
             FieldBox {
-                TextField("Optional", text: Binding(get: { cloudName }, set: { cloudName = String($0.prefix(SettingsLimits.serverName)) }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field("Optional", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }))
                     .accessibilityLabel("Cloud name").qaID("add-cloud-server-name")
             }
         }
@@ -1566,8 +1589,7 @@ struct AddCloudSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Development email").font(Typography.label).foregroundStyle(Palette.mutedFg)
                 FieldBox {
-                    TextField(String("anna@studio.test"), text: Binding(get: { devEmail }, set: { devEmail = String($0.prefix(120)) }))
-                        .textFieldStyle(.plain).font(Typography.body)
+                    field("anna@studio.test", text: Binding(get: { draft.devEmail }, set: { draft.devEmail = String($0.prefix(120)) }))
                         .accessibilityLabel("Development email").qaID("add-cloud-dev-email")
                 }
                 Text("For a local server in DEV mode").font(Typography.micro).foregroundStyle(Palette.mutedFg)
@@ -1575,7 +1597,7 @@ struct AddCloudSheet: View {
         }
         problemLine()
         buttons("Connect", enabled: next == .signIn && exists == nil, id: "add-cloud-server-go") {
-            let name = cloudName, url = address, email = devEmail
+            let name = draft.cloudName, url = draft.address, email = draft.devEmail
             close()
             account.connectServer(model, url: url, name: name, devEmail: email)
         }
@@ -1596,23 +1618,22 @@ private struct AddCloudOption: View {
     var body: some View {
         Button(action: { if enabled { action() } }) {
             HStack(spacing: 12) {
-                AddCloudGlyph(symbol: symbol)
+                AddCloudGlyph(symbol: symbol, enabled: enabled)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(title).font(Typography.body).fontWeight(.semibold).foregroundStyle(Palette.fg).lineLimit(1).qaText(title)
-                        if alpha { Badge(text: "Alpha").qaID("add-cloud-alpha", label: "Alpha") }
+                        Text(title).font(Typography.body).fontWeight(.semibold).foregroundStyle(enabled ? Palette.fg : Palette.mutedFg).lineLimit(1).qaText(title)
+                        if alpha { ChipLabel(text: "Alpha", fill: Palette.warn.opacity(0.17), ink: Palette.fg).qaID("add-cloud-alpha", label: "Alpha") }
                     }
-                    Text(detail).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(detail)
+                    Text(detail).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(enabled ? 1 : 2).qaText(detail)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").glyph(GlyphSize.caption).foregroundStyle(Palette.mutedFg)
+                Image(systemName: "chevron.right").glyph(GlyphSize.caption).foregroundStyle(enabled ? Palette.mutedFg : Palette.disabled)
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovering && enabled ? Palette.hover : .clear))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .opacity(enabled ? 1 : 0.5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AddCloudOptionStyle())
         .disabled(!enabled)
         .accessibilityLabel(title)
         .qaID(id, label: title)
@@ -1620,11 +1641,18 @@ private struct AddCloudOption: View {
     }
 }
 
+private struct AddCloudOptionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.88 : 1)
+    }
+}
+
 private struct AddCloudGlyph: View {
     let symbol: String
+    var enabled = true
     var body: some View {
-        Image(systemName: symbol).glyph(GlyphSize.row).foregroundStyle(Palette.fg)
+        Image(systemName: symbol).glyph(GlyphSize.row).foregroundStyle(enabled ? Palette.fg : Palette.mutedFg)
             .frame(width: 30, height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.active))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(enabled ? Palette.active : Palette.hover))
     }
 }
