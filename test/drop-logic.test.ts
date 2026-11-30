@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 // @ts-ignore: a browser module without types
-import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageDropSpots, imageFill, imageLayerSize, isImageFile, shaderFill, sideBySide, swapTarget, tileTarget, withFill } from "../src/page/drop-logic.js";
+import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageDropSpots, imageDropTarget, imageFill, imageLayerSize, isImageFile, shaderFill, sideBySide, swapTarget, tileTarget, withFill } from "../src/page/drop-logic.js";
 
 const types: Record<string, string> = { B: "frame", card: "frame", label: "text", icon: "icon", g: "group", r: "rectangle", e: "ellipse", "I": "frame", "I/bg": "rectangle", "I/t": "text" };
 const typeOf = (id: string) => types[id] ?? null;
@@ -63,6 +63,13 @@ describe("withFill", () => {
     assert.deepEqual(shaderFill("mesh-gradient/Ink"), { type: "shader", shader: "mesh-gradient", preset: "Ink" });
     assert.deepEqual(imageFill("media/x.png"), { type: "image", url: "media/x.png", mode: "fill" });
   });
+});
+
+test("only a Cmd image drop targets the deepest layer that can display the image", () => {
+  assert.equal(imageDropTarget(["B", "card", "r"], typeOf, true), "r");
+  assert.equal(imageDropTarget(["B", "card", "label"], typeOf, true), "card");
+  assert.equal(imageDropTarget(["B", "card", "r"], typeOf, false), null);
+  assert.equal(imageDropTarget([], typeOf, true), null);
 });
 
 describe("image layers from a plain drop", () => {

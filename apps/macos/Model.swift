@@ -125,18 +125,29 @@ final class CanvasWebView: WKWebView {
 
     private var canDropImages: Bool { DocURL.isDocumentPage(url, base: base) }
 
+    private func imageDragPoint(_ sender: NSDraggingInfo) -> CGPoint {
+        PasteImage.dropPoint(convert(sender.draggingLocation, from: nil), in: bounds, flipped: isFlipped)
+    }
+
+    private func updateImageDrag(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let point = imageDragPoint(sender)
+        let meta = NSEvent.modifierFlags.contains(.command)
+        evaluateJavaScript("window.canvasCmd?.({cmd:'imageDrag',at:{x:\(point.x),y:\(point.y)},meta:\(meta)})")
+        return .copy
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         if sender.draggingSource == nil, canDropImages {
             let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
             draggedImages = PasteImage.imageFiles(urls)
         } else { draggedImages = [] }
-        if !draggedImages.isEmpty { return .copy }
+        if !draggedImages.isEmpty { return updateImageDrag(sender) }
         syncDragCommand()
         return super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if !draggedImages.isEmpty { return .copy }
+        if !draggedImages.isEmpty { return updateImageDrag(sender) }
         syncDragCommand()
         return super.draggingUpdated(sender)
     }
@@ -149,9 +160,13 @@ final class CanvasWebView: WKWebView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         if !draggedImages.isEmpty {
             defer { draggedImages = [] }
-            guard canDropImages, let files = imageFileArguments(draggedImages) else { return false }
-            let point = PasteImage.dropPoint(convert(sender.draggingLocation, from: nil), in: bounds, flipped: isFlipped)
-            evaluateJavaScript("window.canvasCmd?.({cmd:'dropImages',at:{x:\(point.x),y:\(point.y)},files:\(files)})")
+            let meta = NSEvent.modifierFlags.contains(.command)
+            let point = imageDragPoint(sender)
+            guard canDropImages, let files = imageFileArguments(draggedImages) else {
+                clearImageDrag()
+                return false
+            }
+            evaluateJavaScript("window.canvasCmd?.({cmd:'dropImages',at:{x:\(point.x),y:\(point.y)},meta:\(meta),files:\(files)})")
             return true
         }
         syncDragCommand()
@@ -160,10 +175,12 @@ final class CanvasWebView: WKWebView {
         return done
     }
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        if !draggedImages.isEmpty { draggedImages = []; return }
+        if !draggedImages.isEmpty { draggedImages = []; clearImageDrag(); return }
         super.draggingExited(sender)
         endDragCommand()
     }
+
+    private func clearImageDrag() { evaluateJavaScript("window.canvasCmd?.({cmd:'imageDrag'})") }
 }
 
 final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {

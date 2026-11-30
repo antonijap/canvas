@@ -23,6 +23,9 @@ export function fillTarget(chain, typeOf, selected) {
   return null;
 }
 
+/** An image targets the deepest layer that can display it, regardless of which layer is selected. */
+export const imageDropTarget = (chain, typeOf, cmd) => (cmd ? fillTarget(chain, typeOf, null) : null);
+
 /**
  * The layer a shader tile dropped at the pointer fills, or null for a card: the fillable layer under the pointer
  * (fillTarget), none over empty canvas. Option held places a card even over a layer.

@@ -9,6 +9,7 @@ import { sc, type T } from "./harness.ts";
 import { ROOT, gradientPng, sleep } from "./lib.ts";
 
 const OUT = path.join(ROOT, "qa", "out");
+const dropOutline = (t: T) => t.ev<{ x: number; y: number; w: number; h: number } | null>(`(() => { const e = document.getElementById("droptarget"); if (!e || e.style.display === "none") return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
 
 /** Chrome's drag and drop at (x, y): enter, a few moves, the drop. `files`: paths on disk. Cmd with `meta`, Option with `alt`. */
 async function dragDrop(t: T, x: number, y: number, o: { files?: string[]; meta?: boolean; alt?: boolean; text?: string; midShot?: string }) {
@@ -17,7 +18,7 @@ async function dragDrop(t: T, x: number, y: number, o: { files?: string[]; meta?
   await t.page.send("Input.dispatchDragEvent", { type: "dragEnter", x: x - 30, y: y - 30, data, modifiers });
   for (const k of [0.5, 1]) await t.page.send("Input.dispatchDragEvent", { type: "dragOver", x: x - 30 + 30 * k, y: y - 30 + 30 * k, data, modifiers });
   await t.frames(2);
-  const outline = await t.ev<{ x: number; y: number; w: number; h: number } | null>(`(() => { const e = document.getElementById("droptarget"); if (!e || e.style.display === "none") return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const outline = await dropOutline(t);
   // The mid-drag picture (the outline), kept in qa/out for the evidence.
   if (o.midShot) { fs.mkdirSync(OUT, { recursive: true }); fs.writeFileSync(path.join(OUT, o.midShot), await t.shot()); }
   await t.page.send("Input.dispatchDragEvent", { type: "drop", x, y, data, modifiers });
@@ -286,6 +287,47 @@ sc("drops", "an image file Cmd-dropped on an ellipse becomes its fill", { covers
   const f = t.node("rz_ell")!.fill as any[];
   t.eq(f.length, 2, "the colour stays under the image");
   t.ok(f[1].type === "image" && f[1].mode === "fill" && /^media\/photo-[0-9a-f]{10}\.png$/.test(f[1].url), `image fill: ${JSON.stringify(f[1])}`);
+  t.subject = ["lay_resize"];
+});
+
+sc("drops", "Finder handoff Cmd highlights and fills the layer under the pointer", { covers: ["image-drop:fill"], skip: { visual: "saves the outline and filled layer to the issue evidence folder" } }, async (t: T) => {
+  await t.focus("lay_resize");
+  await t.select(["lay_resize"]);
+  const r = await t.rect("rz_ell");
+  const at = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  const before = t.node("rz_ell")!.fill;
+  const count = t.node("lay_resize")!.children!.length;
+  const move = (cmd: boolean) => shellCommand(t, { cmd: "imageDrag", at, meta: cmd });
+  await move(false);
+  t.eq(await dropOutline(t), null, "plain drag has no fill outline");
+  await move(true);
+  const outline = await dropOutline(t);
+  t.ok(outline, "Cmd outlines the layer under the pointer");
+  t.near(outline!.x, r.x, 1, "outline left");
+  t.near(outline!.y, r.y, 1, "outline top");
+  t.near(outline!.w, r.w, 1, "outline width");
+  t.near(outline!.h, r.h, 1, "outline height");
+  await t.clearSel();
+  await dropEvidence(t, 3, "target-outline");
+  await move(false);
+  t.eq(await dropOutline(t), null, "releasing Cmd clears the outline");
+  await move(true);
+  await shellCommand(t, { cmd: "imageDrag" });
+  t.eq(await dropOutline(t), null, "exiting clears the outline");
+  await move(true);
+  await shellCommand(t, { cmd: "dropImages", at, meta: true, files: [shellImage("Ellipse photo.png", 80, 50)] });
+  await t.waitFor(`window.canvasHost.selection().includes("rz_ell")`, "the filled ellipse selected");
+  await t.flush();
+  const fill = t.node("rz_ell")!.fill;
+  t.eq([fill[0], fill[1].type, fill[1].mode], [before, "image", "fill"], "the image covers the ellipse over its old fill");
+  t.eq(t.node("lay_resize")!.children!.length, count, "the drop adds no layer");
+  t.eq(await dropOutline(t), null, "the drop clears the outline");
+  await t.waitFor("window.canvasHost.engineView.imagesPending() === 0", "the fill image to decode");
+  await dropEvidence(t, 3, "image-fill");
+  await t.undo();
+  t.eq(t.node("rz_ell")!.fill, before, "one undo restores the old fill");
+  await t.redo();
+  t.eq(t.node("rz_ell")!.fill, fill, "one redo restores the image fill");
   t.subject = ["lay_resize"];
 });
 
