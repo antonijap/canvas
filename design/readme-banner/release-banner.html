@@ -21,13 +21,15 @@
   .br { right:40px; bottom:40px; border-right-width:2px; border-bottom-width:2px; }
   .mono { font-family:"JetBrainsMono Nerd Font",monospace; font-size:20px; letter-spacing:.22em; color:var(--sub); text-transform:uppercase; }
   #fig { position:absolute; left:120px; bottom:58px; }
-  /* 28 pt: +0.38 */
-  #url { position:absolute; left:0; right:0; bottom:26px; margin:0; text-align:center; font-size:28px; font-weight:500; line-height:1; letter-spacing:.0136em; color:var(--sub); }
   /* SF Pro tracking from Apple's chart: pt / size in em. 56 pt: +0.30 */
-  #title { position:absolute; left:0; right:0; top:530px; margin:0; text-align:center; font-size:56px; font-weight:700; line-height:1; letter-spacing:.0054em; }
+  #titlerow { position:absolute; left:0; right:0; top:522px; display:flex; justify-content:center; align-items:center; gap:28px; }
+  #title { margin:0; font-size:56px; font-weight:700; line-height:1; letter-spacing:.0054em; }
   #title span { color:var(--blue); }
-  /* 26 pt: +0.22 */
-  #site { position:absolute; left:0; right:0; top:1028px; margin:0; text-align:center; font-size:26px; font-weight:500; line-height:1; letter-spacing:.0085em; color:var(--sub); }
+  /* The URL pill: 34 pt: +0.40. Height 68, radius 34: side padding 26 + 34*(1-pi/4) = 33. */
+  #site { display:inline-flex; align-items:center; gap:12px; height:68px; padding:0 33px 0 26px; border-radius:999px; margin:0;
+          background:var(--blue); color:#fff; font-size:34px; font-weight:600; line-height:1; letter-spacing:.0118em;
+          box-shadow:0 1px 2px rgba(10,108,255,.25), 0 10px 26px rgba(10,108,255,.28); }
+  #site svg { width:32px; height:32px; flex:none; }
 
   .strip { display:none; height:110px; align-items:center; padding-left:0; white-space:nowrap; }
   .seq { display:flex; gap:18px; padding-right:18px; }
@@ -42,7 +44,7 @@
 <body>
 <div id="bg" class="page">
 </div>
-<div id="head" class="page"><h1 id="title">Canvas <span>0.2.2</span></h1><p id="site">getcanvas.cc</p></div>
+<div id="head" class="page"><div id="titlerow"><h1 id="title">Canvas <span>0.2.2</span></h1><p id="site"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg>getcanvas.cc</p></div></div>
 <script>
   const P = 'fill="none" stroke="#0A6CFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
   const ic = {
