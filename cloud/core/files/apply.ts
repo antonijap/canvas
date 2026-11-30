@@ -559,6 +559,11 @@ class Run {
     if (this.tree.ver(`pb:${id}`)) this.tree.setVer(`pb:${id}`, this.id);
   }
 
+  private pageColours(list: unknown) {
+    return new Map(Array.isArray(list) ? list.flatMap(p =>
+      isObj(p) && typeof p.id === "string" && validPageBackground(p.background) ? [[p.id, p.background] as const] : []) : []);
+  }
+
   private pageListChanges(before: unknown, after: unknown) {
     const rows = (list: unknown) => new Map(Array.isArray(list) ? list.flatMap(p =>
       isObj(p) && typeof p.id === "string" ? [[p.id, p.background] as const] : []) : []);
@@ -651,7 +656,22 @@ class Run {
     if (!isVal(op.value)) this.fail("invalid", "meta: value must be {v: value} or null");
     this.checkIf(`m:${op.key}`, op.if);
     const value = op.value === null ? undefined : clone(op.value.v);
-    if (op.key === "pages" && !this.tree.pages()) this.pageListChanges(this.tree.meta("pages"), value);
+    if (op.key === "pages" && !this.tree.pages()) {
+      const before = this.tree.meta("pages");
+      // Log the merged value so older replicas can replay it and historical writes keep their original meaning.
+      if (!this.ctx.replay && Array.isArray(value)) {
+        const colours = this.pageColours(before);
+        if (colours.size) {
+          for (const page of value) {
+            if (!isObj(page) || typeof page.id !== "string") continue;
+            const colour = colours.get(page.id);
+            if (colour !== undefined) page.background = colour;
+          }
+          op = { ...op, value: { v: value } };
+        }
+      }
+      this.pageListChanges(before, value);
+    }
     this.tree.writeMeta(op.key, value);
     this.tree.setVer(`m:${op.key}`, this.id);
     return op;
@@ -661,8 +681,7 @@ class Run {
     if (!isVal(op.value)) this.fail("invalid", "pageList: value must be {v: value} or null");
     this.checkIf("m:pages", op.if);
     const before = this.tree.pages() ?? this.tree.meta("pages");
-    const colours = new Map(Array.isArray(before) ? before.flatMap(p =>
-      isObj(p) && typeof p.id === "string" && validPageBackground(p.background) ? [[p.id, p.background] as const] : []) : []);
+    const colours = this.pageColours(before);
     let value = op.value === null ? undefined : clone(op.value.v);
     if (Array.isArray(value)) value = value.map(p => {
       if (!isObj(p)) return p;

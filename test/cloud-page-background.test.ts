@@ -106,6 +106,54 @@ test("a legacy meta.pages room keeps every page through a rename and a colour", 
   assert.deepEqual(read(room), updated);
 });
 
+test("a stale meta.pages rename keeps a concurrent colour on another page", () => {
+  const room = memoryRoom(file);
+  room.seed({ children: [] });
+  const listed = apply(room, anna, [{ k: "meta", key: "pages", value: { v: pages } }]);
+  const initial = stateOf(room.tree);
+  const replica = new Replica(anna.author, initial, listed.last, 1, { tree: DocTree.fromState });
+  const renamed = [pages[0], { ...pages[1], name: "Two!" }];
+  const painted = apply(room, ben, [color("one", "#123456")], listed.last);
+  const earlierApply = new Replica(ben.author, stateOf(room.tree), painted.last, 1, { apply: applyProtocol2Pages });
+  const updated = apply(room, anna, [{ k: "meta", key: "pages", value: { v: renamed }, if: listed.id }], listed.last);
+
+  assert.deepEqual(read(room), [{ ...pages[0], background: "#123456" }, renamed[1]]);
+  assert.equal(room.tree.ver("pb:one"), painted.id);
+  assert.deepEqual(room.tail(painted.last), [updated]);
+  assert.equal(replica.confirm([painted, updated]), "ok");
+  assert.deepEqual(replica.tree.state(), stateOf(room.tree));
+  assert.equal(earlierApply.confirm([updated]), "ok");
+  assert.deepEqual(earlierApply.tree.state(), stateOf(room.tree));
+});
+
+test("a protocol 2 replica can replay a rename in an older room seeded with colours", () => {
+  const room = memoryRoom(file);
+  const seeded = [{ ...pages[0], background: "#ABCDEF", note: "Legacy field" }, pages[1]];
+  room.seed({ children: [] }, { pages: seeded });
+  // An older host could seed colours before it recorded the protocol requirement.
+  room.store.sql.exec("DELETE FROM file_protocol");
+  assert.equal(hello(room, 2)[0].type, "welcome");
+  const legacy = { ...ben, protocol: 2 };
+  const replica = new Replica(legacy.author, stateOf(room.tree), 0, 1, { apply: applyProtocol2Pages });
+  const renamed = [{ ...pages[0], note: "Legacy field" }, { ...pages[1], name: "Two!" }];
+  const updated = apply(room, legacy, [{ k: "meta", key: "pages", value: { v: renamed }, if: 0 }]);
+
+  assert.deepEqual(read(room), [seeded[0], renamed[1]]);
+  assert.equal(replica.confirm([updated]), "ok");
+  assert.deepEqual(replica.tree.state(), stateOf(room.tree));
+});
+
+test("replaying a historical meta.pages write keeps its recorded value", () => {
+  const room = memoryRoom(file, { apply: applyProtocol2Pages });
+  room.seed({ children: [] }, { pages: [{ ...pages[0], background: "#ABCDEF", note: "Legacy field" }, pages[1]] });
+  const replica = new Replica(anna.author, stateOf(room.tree), 0, 1, { tree: DocTree.fromState });
+  const renamed = [pages[0], { ...pages[1], name: "Two!" }];
+  const historical = apply(room, anna, [{ k: "meta", key: "pages", value: { v: renamed }, if: 0 }]);
+
+  assert.equal(replica.confirm([historical]), "ok");
+  assert.deepEqual(replica.tree.state(), stateOf(room.tree));
+});
+
 test("recolouring a page in a legacy list leaves its extra fields and siblings intact", () => {
   const room = memoryRoom(file);
   room.seed({ children: [] }, { pages: [{ ...pages[0], note: "Keep" }, pages[1]] });
