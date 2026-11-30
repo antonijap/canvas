@@ -13,11 +13,87 @@ const FRAMES = path.join(ROOT, "qa", "out", "frames");
 const pos = (n: any) => ({ x: n?.x, y: n?.y });
 /** A picture of the window now, for the evidence (qa/out/evidence/<name>.png). */
 async function shot(t: T, name: string) {
-  fs.mkdirSync(OUT, { recursive: true });
-  fs.writeFileSync(path.join(OUT, `${name}.png`), await t.shot());
+  const file = path.join(OUT, `${name}.png`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, await t.shot());
 }
 
 // ---------------------------------------------------------------- Space keeps the parent
+
+sc("move", "Space switches the drop target during a layer drag", { skip: { visual: "Checks the highlight during the gesture." }, covers: ["move-keep-parent:one", "move-keep-parent:mouse", "move-reparent:in-autolayout"] }, async (t: T) => {
+  await t.focus("lay_auto");
+  const target = await t.center("al_row");
+  const cam = () => t.ev("window.canvasHost.cam");
+  const highlighted = () => t.ev<boolean>(`(() => {
+    const cv = document.getElementById('alOverlay');
+    return cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data.some((v, i) => i % 4 === 3 && v > 0);
+  })()`);
+
+  for (const mode of ["plain", "released", "held with Option"] as const) {
+    await t.select(["fp_a"]);
+    const from = await t.center("fp_a");
+    const before = await cam();
+    await t.io.move(from.x, from.y);
+    await t.io.down();
+    await t.io.move(target.x, target.y, 8, 1);
+    t.eq(await highlighted(), true, "the destination frame is highlighted before Space");
+    if (mode === "held with Option") {
+      await t.io.withMods({ alt: true }, () => t.io.keyDown("Space"));
+    } else if (mode === "released") {
+      await t.io.keyDown("Space");
+    }
+    if (mode !== "plain") {
+      t.eq(await highlighted(), false, `Space clears the destination highlight (${mode})`);
+      t.eq(await t.ev("window.canvasHost.hand"), false, "Space does not activate the hand during a layer drag");
+      if (mode === "held with Option") await shot(t, "issue-4/space-held");
+    }
+    if (mode === "released") {
+      await t.io.keyUp("Space");
+      t.eq(await highlighted(), true, "releasing Space restores the highlight without pointer motion");
+      await shot(t, "issue-4/space-released");
+    }
+    await t.io.up();
+    if (mode === "held with Option") await t.io.keyUp("Space");
+    await t.flush();
+    t.eq(t.parentOf("fp_a"), mode === "held with Option" ? "fr_plain" : "al_row", `parent after drop (${mode})`);
+    t.eq(await cam(), before, "the camera did not pan");
+    await t.undo();
+  }
+});
+
+sc("move", "Space pans while an auto layout drop settles", { skip: { visual: "Checks hand mode during the drop animation." }, covers: ["pan-zoom:keyboard", "move-keep-parent:in-autolayout"] }, async (t: T) => {
+  await t.focus("lay_auto");
+  await t.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  await t.select(["al_a"]);
+  const from = await t.center("al_a"), to = await t.center("al_c");
+  await t.io.move(from.x, from.y);
+  await t.io.down();
+  await t.io.move(to.x + 12, to.y, 8, 1);
+  await t.frames(2);
+  await t.io.up();
+  await t.io.keyDown("Space");
+  t.eq(await t.ev("window.canvasHost.hand"), true, "a new Space press after drop activates the hand");
+  await t.io.keyUp("Space");
+  await t.flush();
+  t.eq(t.node("al_row")!.children!.map((k: any) => k.id), ["al_b", "al_c", "al_a"], "the reorder completed");
+});
+
+sc("move", "Space pressed after a quick drop leaves its target intact", { skip: { visual: "Checks input while the move lookup is pending." }, covers: ["pan-zoom:keyboard", "move-reparent:one"] }, async (t: T) => {
+  await t.focus("lay_auto");
+  const held: string[] = [];
+  t.page.on("Fetch.requestPaused", (p) => held.push(p.requestId));
+  await t.page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/move?*", requestStage: "Request" }] });
+  const from = await t.rect("fr_plain"), to = await t.center("al_row");
+  await t.io.drag(from.x + 10, from.y + 10, to.x, to.y, { late: { meta: true } });
+  t.ok(held.length > 0, "the move lookup is still pending after the drop");
+  await t.io.keyDown("Space");
+  t.eq(await t.ev("window.canvasHost.hand"), true, "Space activates the hand after pointer release");
+  for (const id of held) await t.page.send("Fetch.continueRequest", { requestId: id });
+  await t.page.send("Fetch.disable");
+  await t.flush();
+  await t.io.keyUp("Space");
+  t.eq(t.parentOf("fr_plain"), "al_row", "the quick drop still reparents");
+});
 
 sc("move", "Space held while dragging keeps the layer in its parent; Space alone still pans", { covers: ["move-keep-parent:one", "move-keep-parent:in-frame", "move-keep-parent:in-autolayout", "move-keep-parent:many", "move-keep-parent:board", "move-keep-parent:mouse", "pan-zoom:keyboard"] }, async (t: T) => {
   await t.focus("lay_nest");

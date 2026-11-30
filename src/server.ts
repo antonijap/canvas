@@ -3108,13 +3108,13 @@ let mv = null, mvDirty = false, selMove = null, selHold = null, renaming = null;
 // Space held during a layer drag (the layer keeps its parent). spaceKept: this Space press went to a drag, so
 // it never turns into the hand, even after the drop, until it is let go.
 let keepParent = false, spaceKept = false;
-/** A layer, board or several are being dragged (the page's move or an auto layout reorder). */
-const layerDragging = () => !!(mv || (host.autolayout && host.autolayout.dragging));
+/** A layer or board drag still has the pointer, including an auto layout reorder. */
+const layerDragging = () => !!((mv && !mv.endAfter) || host.autolayout?.pointerDragging);
 function setKeepParent(on) {
   if (on) spaceKept = true;
   if (keepParent === on) return;
   keepParent = on;
-  if (mv) {
+  if (mv && !mv.endAfter) {
     mv.keep = on;
     if (on && host.autolayout) host.autolayout.clearInto();
     else if (!on && mv.moved && mv.px !== undefined && (mv.kind === "node" || mv.kind === "board") && host.autolayout) host.autolayout.overInto(mv.id, mv.px, mv.py, mv.mods);
@@ -3416,7 +3416,7 @@ function movePointer(e, copy = host.optionForDrag(e)) {
   // the pointer wandered off to (QA round 2 #11).
   mv.px = mv.cx + dxp; mv.py = mv.cy + dyp; mv.mods = { ctrl: e.ctrlKey, meta: e.metaKey };
   mv.dup = copy;
-  mv.keep = keepParent || !!mv.keepUp; // Space held: the layer keeps its parent, so no frame lights up to take it
+  mv.keep = mv.endAfter ? mv.keepUp : keepParent;
   if ((mv.kind === "node" || mv.kind === "board") && host.autolayout) { if (mv.keep) host.autolayout.clearInto(); else host.autolayout.overInto(mv.id, mv.px, mv.py, mv.mods); }
   mvDirty = true;
   requestFlush(false);
@@ -4063,12 +4063,18 @@ function resizeView() {
 }
 addEventListener("resize", resizeView);
 if (!native) new ResizeObserver(resizeView).observe(view);
+// A layer drag takes Space before other shortcuts, including Option+Space.
+addEventListener("keydown", (e) => {
+  if (e.code !== "Space") return;
+  const moving = layerDragging();
+  if (!moving && !spaceKept) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (moving) setKeepParent(true);
+}, true);
 addEventListener("keydown", (e) => {
   const t = e.target;
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable || (t.closest && t.closest("[contenteditable]")))) return;
-  // Space held while a layer is being dragged (other keys held too): it keeps its parent: it does not leave
-  // its frame or nest into the one it is dropped on. The hand waits until Space is let go and pressed again.
-  if (e.code === "Space" && (layerDragging() || spaceKept)) { e.preventDefault(); if (layerDragging()) setKeepParent(true); return; }
   if (e.code === "Space" && !e.metaKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
     // Hand mode: Space held means drag pans and nothing is picked.
