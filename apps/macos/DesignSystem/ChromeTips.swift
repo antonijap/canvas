@@ -174,5 +174,8 @@ struct TipLabel: View {
             .padding(.horizontal, 7).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.popover))
             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.stroke, lineWidth: 1))
+            // The panel comes out taller than the bubble (64 pt for a one-line tip): pinned to its top, the bubble
+            // hangs 6 pt under the control instead of about 25 pt, centred in the extra height.
+            .frame(maxHeight: .infinity, alignment: .top)
     }
 }
