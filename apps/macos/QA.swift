@@ -1396,7 +1396,7 @@ final class VirtualDrag: NSObject, @preconcurrency NSDraggingInfo {
     var draggedImageLocation: NSPoint { loc }
     var draggedImage: NSImage? { nil }
     var draggingPasteboard: NSPasteboard { pasteboard }
-    var draggingSource: Any? { source }
+    var draggingSource: Any? { source is QAFileDragSource ? nil : source }
     var draggingSequenceNumber: Int { sequence }
     func slideDraggedImage(to screenPoint: NSPoint) {}
     var draggingFormation: NSDraggingFormation = .none

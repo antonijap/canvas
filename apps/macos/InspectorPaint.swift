@@ -45,7 +45,8 @@ extension InspectorBody {
             // "+" asks for the type (Solid, Gradient, Image, Shader). Mixed fills: the new one replaces every
             // layer's.
             AddPaintMenu(model: model, noun: "fill", enabled: editable) { p in
-                model.update(["fill": PaintLogic.value(isMixed ? [p] : list + [p])!])
+                guard let selection = model.selection else { return }
+                model.update(["fill": PaintLogic.addingFill(p, to: selection.node["fill"], mixed: selection.mixed.contains("fill"))])
             }
         }) {
             if isMixed {

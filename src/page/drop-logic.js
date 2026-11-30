@@ -23,6 +23,9 @@ export function fillTarget(chain, typeOf, selected) {
   return null;
 }
 
+/** An image targets the deepest layer that can display it, regardless of which layer is selected. */
+export const imageDropTarget = (chain, typeOf, cmd) => (cmd ? fillTarget(chain, typeOf, null) : null);
+
 /**
  * The layer a shader tile dropped at the pointer fills, or null for a card: the fillable layer under the pointer
  * (fillTarget), none over empty canvas. Option held places a card even over a layer.
@@ -92,6 +95,12 @@ export function sideBySide(sizes, at, gap = 20) {
     x += z.w + gap;
     return r;
   });
+}
+
+/** Image layers around a world point, in canvas or parent coordinates. */
+export function imageDropSpots(images, at, parentRect = null) {
+  const origin = parentRect ?? { x: 0, y: 0 };
+  return sideBySide(images.map(({ width, height }) => imageLayerSize(width, height)), { x: at.x - origin.x, y: at.y - origin.y });
 }
 
 /**

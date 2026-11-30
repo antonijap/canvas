@@ -15,7 +15,8 @@
 //   over an instance outlines it, and the drop swaps that instance (a nested one too) to the component.
 // - Space held ("keep the parent when adding"): a drop, a pasted or placed image does not go into a frame.
 // Every drop is one write, so one undo step. Image bytes go into the document's media folder first (src/images.ts).
-import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageFill, imageLayerSize, isImageFile, shaderFill, sideBySide, swapTarget, tileTarget, withFill } from "./drop-logic.js";
+import { layoutOf } from "./autolayout-logic.js";
+import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageDropSpots, imageDropTarget, imageFill, isImageFile, shaderFill, swapTarget, tileTarget, withFill } from "./drop-logic.js";
 
 const host = window.canvasHost;
 if (host) {
@@ -61,10 +62,10 @@ if (host) {
     try { return targetAt(cx, cy); } finally { el.style.pointerEvents = was; }
   };
 
-  function show(id) {
+  function show(id, nativeDrag = false) {
     clearTimeout(hideT);
-    // A drag that leaves the window sends no more events: the outline goes after a moment without one.
-    hideT = setTimeout(hide, 400);
+    // AppKit sends the image drag's exit explicitly. Other drags can stop sending events without a leave.
+    if (!nativeDrag) hideT = setTimeout(hide, 400);
     if (id === shown) return place();
     shown = id;
     place();
@@ -112,22 +113,27 @@ if (host) {
   }
 
   /** Image layers for `imgs` around world point `at`, in frame `parent` (null: the canvas). One write. */
-  async function addImageLayers(imgs, at, parent) {
-    const spots = sideBySide(imgs.map((m) => imageLayerSize(m.width, m.height)), at);
+  async function addImageLayers(imgs, at, parent, { page = host.page, absolute = false } = {}) {
     const pr = parent ? host.worldRectOf(parent) : null;
+    const spots = imageDropSpots(imgs, at, pr);
     const nodes = imgs.map((m, i) => ({
-      type: "rectangle", name: m.name, x: spots[i].x - (pr ? pr.x : 0), y: spots[i].y - (pr ? pr.y : 0), width: spots[i].w, height: spots[i].h, fill: imageFill(m.url),
+      type: "rectangle", name: m.name, x: spots[i].x, y: spots[i].y, width: spots[i].w, height: spots[i].h, fill: imageFill(m.url),
+      ...(absolute ? { layoutPosition: "absolute" } : {}),
     }));
-    const r = await post("/api/structure", { file: host.file, page: host.page || undefined, op: "add", nodes, place: { parent: parent || null } });
-    if (Array.isArray(r.select) && r.select.length) host.setSelection(r.select);
+    const r = await post("/api/structure", { file: host.file, page: page || undefined, op: "add", nodes, place: { parent: parent || null } });
+    if (host.page === page && Array.isArray(r.select) && r.select.length) host.setSelection(r.select);
     return r;
   }
 
   async function dropFiles(files, cx, cy, cmd) {
+    if (!host.file || !host.cam) return;
     const images = files.filter(isImageFile);
     if (!images.length) { toast(files.length ? "Only images (PNG, JPEG, GIF, WebP, SVG) can be dropped on the canvas" : "Nothing to drop"); return; }
-    const target = cmd ? targetAt(cx, cy) : null;
-    const chain = target ? null : chainAt(cx, cy);
+    const chain = chainAt(cx, cy);
+    const target = imageDropTarget(chain, typeOf, cmd);
+    const parent = target ? null : dropParent(chain, infoOf, !!host.hand);
+    const absolute = !!parent && layoutOf(drawnFrame(parent)) !== "none";
+    const page = host.page;
     const at = toWorld(cx, cy);
     return track((async () => {
       const imgs = await upload(target ? images.slice(0, 1) : images);
@@ -136,7 +142,7 @@ if (host) {
         await applyFill(target, imageFill(imgs[0].url));
         return;
       }
-      await addImageLayers(imgs, at, dropParent(chain, infoOf, !!host.hand));
+      await addImageLayers(imgs, at, parent, { page, absolute });
     })()).catch((err) => toast("Could not add the image: " + err.message));
   }
 
@@ -325,12 +331,15 @@ if (host) {
   // ---------- files from Finder ----------
   const tileDrag = (e) => !!host.tileDragLive?.(e);
   const hasFiles = (e) => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files"));
+  const imageOutline = (cx, cy, cmd, nativeDrag = false) => {
+    const id = cmd ? imageDropTarget(chainAt(cx, cy), typeOf, cmd) : null;
+    if (id) show(id, nativeDrag); else hide();
+  };
   addEventListener("dragover", (e) => {
     if (tileDrag(e) || !hasFiles(e)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-    const id = cmdOf(e) ? targetAt(e.clientX, e.clientY) : null;
-    if (id) show(id); else hide();
+    imageOutline(e.clientX, e.clientY, cmdOf(e));
   });
   addEventListener("dragleave", (e) => { if (!e.relatedTarget) hide(); });
   addEventListener("drop", (e) => {
@@ -359,11 +368,20 @@ if (host) {
     e.stopImmediatePropagation();
     pasteImage(img, img.name);
   }, true);
+  const hasPoint = (c) => Number.isFinite(c.at?.x) && Number.isFinite(c.at?.y);
   host.on("cmd", (c) => {
-    if (c.cmd === "placeImages" && Array.isArray(c.files)) {
+    if (c.cmd === "imageDrag") {
+      if (hasPoint(c)) imageOutline(c.at.x, c.at.y, c.meta === true, true);
+      else hide();
+      return;
+    }
+    if (c.cmd === "dropImages") hide();
+    if ((c.cmd === "placeImages" || c.cmd === "dropImages") && Array.isArray(c.files)) {
       try {
-        placeImages(c.files.filter((f) => f && typeof f.data === "string").map((f) => new File([b64bytes(f.data)], f.name || "Image.png", { type: f.type || "image/png" })), "place");
-      } catch (err) { toast("Could not place the image: " + err.message); }
+        const files = c.files.filter((f) => f && typeof f.data === "string").map((f) => new File([b64bytes(f.data)], f.name || "Image.png", { type: f.type || "image/png" }));
+        if (c.cmd === "placeImages") placeImages(files, "place");
+        else if (hasPoint(c)) dropFiles(files, c.at.x, c.at.y, c.meta === true);
+      } catch (err) { toast("Could not add the image: " + err.message); }
       return;
     }
     if (c.cmd !== "pasteImage" || typeof c.data !== "string") return;
