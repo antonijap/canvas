@@ -349,7 +349,7 @@ test("an MCP client counts once per session, by name: claude, codex or other", a
   const { noteMcp, connectedEvent, resetMcpSeen } = await import("../src/onboarding.ts");
   resetMcpSeen();
   usage.setFacts(FACTS);
-  const hello = (session: string, agent?: string) => noteMcp({ headers: { "x-canvas-source": "mcp", "x-canvas-session": session, ...(agent ? { "x-canvas-agent": agent } : {}) } } as unknown as http.IncomingMessage);
+  const hello = (session: string, agent?: string) => noteMcp({ headers: { "x-canvas-source": "mcp", "x-canvas-session": session, ...(agent ? { "x-canvas-agent": agent } : {}) } } as unknown as http.IncomingMessage, "test-version");
   hello("s1", "claude-code");
   hello("s1", "claude-code"); // a heartbeat
   hello("s2", "codex-mcp-client");

@@ -9,6 +9,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import http from "node:http";
 import { freePort, tmpDir } from "./helpers.ts";
+import { version } from "../src/version.ts";
 
 const dir = tmpDir("hunt3");
 process.env.CANVAS_ROOTS = dir;
@@ -279,7 +280,7 @@ describe("codex hunt 3: mcp", () => {
     });
     await new Promise<void>((r) => old.listen(port, "127.0.0.1", r));
     const env0 = { ...process.env };
-    Object.assign(process.env, { CANVAS_PORT: String(port), CANVAS_MCP_WANT_VERSION: "new", CANVAS_MCP_NO_APP: "1", CANVAS_MCP_NO_SPAWN: "1" });
+    Object.assign(process.env, { CANVAS_PORT: String(port), CANVAS_MCP_WANT_VERSION: version(), CANVAS_MCP_NO_APP: "1", CANVAS_MCP_NO_SPAWN: "1" });
     try {
       const { launchCanvas } = await import("../mcp/launch.ts");
       await assert.rejects(launchCanvas({ mode: "server", restartStale: true }), (e: any) => e.code === "stale_busy");

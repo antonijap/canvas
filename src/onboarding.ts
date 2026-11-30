@@ -24,7 +24,7 @@ import { DESIGN_FILE } from "./docpath.ts";
 import { kindOf, validateWidget } from "./widgets/registry.ts";
 import { countUsage } from "./usage-counts.ts";
 import { handleConnectRoute, installedState, registeredState, temporaryServer } from "./mcp-connect.ts";
-import { codeRootId, mcpCodeVersion } from "./version.ts";
+import { codeRootId } from "./version.ts";
 
 export const MCP_NAME = "canvas";
 /** canvas-mcp says hello every 20 s (HEARTBEAT_MS in mcp/client.ts); the indicator goes off after OFF_AFTER_MS of silence. */
@@ -76,18 +76,10 @@ export function setupCommands(node = stableNode(), script = MCP_SCRIPT, home = u
 
 type Seen = { at: number; client: string };
 /**
- * Who talked last, by kind. current: an MCP of this copy of Canvas running the code on disk now. old: an MCP of this
- * copy whose code is gone (an update replaced it; its agent session must restart), or one from before MCPs sent their
- * version (it often sends only x-canvas-source on its writes). other: an MCP of another copy of Canvas (a checkout
- * talking to the installed app): not older, restarting would load the same copy again.
+ * Current code can connect from this folder or another. Old code can still talk after an in-place update
+ * or from an older registration that points at another folder.
  */
 const seenBy: Record<"current" | "old" | "other", Seen | null> = { current: null, old: null, other: null };
-/** The MCP code on disk now (src and mcp, src/version.ts mcpCodeVersion), worked out again at most every 10 s. */
-let onDisk: { at: number; v: string } | null = null;
-const diskVersion = (now: number) => {
-  if (!onDisk || now - onDisk.at > 10_000) onDisk = { at: now, v: mcpCodeVersion() };
-  return onDisk.v;
-};
 /** MCP sessions already counted as a connection (usage counts): one per session, not one per heartbeat. */
 const counted = new Set<string>();
 
@@ -98,7 +90,7 @@ export function connectedEvent(agent: unknown): string {
 }
 
 /** Notes a request from canvas-mcp. Only clients the person runs count, never Canvas's own runs. */
-export function noteMcp(req: http.IncomingMessage, now = Date.now()): boolean {
+export function noteMcp(req: http.IncomingMessage, serverVersion: string, now = Date.now()): boolean {
   // Writes carry x-canvas-source; reads carry only x-canvas-mcp (the session), so no read route mistakes them for writes.
   const mcpRead = req.headers["x-canvas-mcp"];
   if (req.headers["x-canvas-source"] !== "mcp" && typeof mcpRead !== "string") return false;
@@ -112,18 +104,18 @@ export function noteMcp(req: http.IncomingMessage, now = Date.now()): boolean {
     countUsage(connectedEvent(agent));
   }
   const v = req.headers["x-canvas-mcp-version"], root = req.headers["x-canvas-mcp-root"];
-  const kind = typeof v !== "string" ? "old" : typeof root === "string" && root !== codeRootId() ? "other" : v === diskVersion(now) ? "current" : "old";
+  const kind = v !== serverVersion ? "old" : typeof root === "string" && root !== codeRootId() ? "other" : "current";
   seenBy[kind] = { at: now, client: typeof agent === "string" && agent ? agentLabel(agent.slice(0, 80)) : seenBy[kind]?.client ?? "An agent" };
   return true;
 }
 
 /**
- * connected: an MCP talked within OFF_AFTER_MS. outdated: none of this copy's current code did, but an older one of
- * this copy did, so the agent sessions running it must restart. otherCopy: only MCPs of another copy of Canvas did.
+ * connected: an MCP talked within OFF_AFTER_MS. outdated: none of this copy's current code did, but older code did.
+ * otherCopy: only a matching version in another folder talked.
  */
 export function mcpStatus(now = Date.now()) {
   const on = (s: Seen | null) => !!s && now - s.at < OFF_AFTER_MS;
-  const kind = on(seenBy.current) ? "current" : on(seenBy.old) ? "old" : on(seenBy.other) ? "other" : null;
+  const kind = on(seenBy.current) ? "current" : on(seenBy.other) ? "other" : on(seenBy.old) ? "old" : null;
   const any = Object.values(seenBy).filter((s): s is Seen => !!s).map((s) => now - s.at);
   return {
     connected: !!kind, outdated: kind === "old", otherCopy: kind === "other",
@@ -132,7 +124,7 @@ export function mcpStatus(now = Date.now()) {
 }
 
 /** Tests: forget who talked. */
-export const resetMcpSeen = () => { seenBy.current = seenBy.old = seenBy.other = null; onDisk = null; counted.clear(); };
+export const resetMcpSeen = () => { seenBy.current = seenBy.old = seenBy.other = null; counted.clear(); };
 
 // ---------- the Welcome file ----------
 
@@ -178,7 +170,7 @@ export function ensureWelcome(dir = welcomeDir(), sample = COURSE): { file: stri
 
 type Json = (res: http.ServerResponse, v: unknown, status?: number) => void;
 
-export async function handleOnboardingRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json): Promise<boolean> {
+export async function handleOnboardingRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, serverVersion: string): Promise<boolean> {
   if (url.pathname === "/api/mcp/setup" && req.method === "GET") {
     const cmds = setupCommands();
     json(res, { ...cmds, ...mcpStatus(), installed: installedState(), registered: await registeredState({ server: cmds.server }), temporary: temporaryServer(cmds.server) });
@@ -187,7 +179,7 @@ export async function handleOnboardingRoute(req: http.IncomingMessage, res: http
   if (await handleConnectRoute(req, res, url, json, () => { const c = setupCommands(); return { node: c.node, server: c.server }; })) return true;
   if (url.pathname === "/api/mcp/hello" && req.method === "POST") {
     if (req.headers["x-canvas"] !== "1") { json(res, { error: "forbidden" }, 403); return true; }
-    json(res, { ok: true, counted: noteMcp(req) });
+    json(res, { ok: true, counted: noteMcp(req, serverVersion) });
     return true;
   }
   if (url.pathname === "/api/welcome" && req.method === "POST") {

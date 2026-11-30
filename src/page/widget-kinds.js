@@ -596,7 +596,7 @@ export function welcomeRow(s, key, busy = false) {
 }
 
 /** An MCP from before an update is talking (src/onboarding.ts `outdated`): its agent session must restart. */
-export const WELCOME_OUTDATED = "Connected (older version, restart your agent session)";
+export const WELCOME_OUTDATED = "Connected with an older version. Restart your agent session.";
 /** addedMessage in src/mcp-connect.ts: Connect worked, and sessions already open must restart to use it. */
 export const welcomeAdded = (label) => "Added. New " + label + " sessions use it; restart any that are open.";
 
@@ -714,11 +714,11 @@ function welcomeCard(ctx) {
       }
     }
     root.classList.toggle("on", last.connected === true);
-    hint.classList.toggle("err", !!(note && note.err));
-    // Two lines at most for the longer ones: an error, Connect's next step, why Connect is missing here.
-    hint.classList.toggle("long", note ? !note.err : !!last.temporary && !last.outdated && !last.otherCopy);
-    setText(hint, note ? note.text : welcomeHint(last));
-    hint.title = note && note.err ? note.text : "";
+    const message = last.outdated ? null : note;
+    hint.classList.toggle("err", !!message?.err);
+    hint.classList.toggle("long", message ? !message.err : !!(last.outdated || last.temporary));
+    setText(hint, message?.text ?? welcomeHint(last));
+    hint.title = message?.err ? message.text : "";
   }
   async function poll() {
     timer = 0;

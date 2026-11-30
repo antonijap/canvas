@@ -37,7 +37,7 @@ import { applyAutoTracking, prepareAutoTracking } from "./tracking.ts";
 import { cleanName } from "./settings.ts";
 import { cssVariables } from "./tokens.ts";
 import { sidebarWidgetTiles } from "./sidebar-widgets.ts";
-import { codeRootId, version } from "./version.ts";
+import { codeRootId, mcpCodeVersion, version } from "./version.ts";
 import { attachWidgetClient, handleWidgetRoute, widgetHooks } from "./widgets.ts";
 import { handleCommentsRoute } from "./comments.ts";
 import { handleVotesRoute, syncVoteConclusions } from "./votes.ts";
@@ -557,6 +557,7 @@ export function gateOnJournal(res: http.ServerResponse): void {
 
 export function startServer(port = PORT()): Promise<http.Server> {
   const ver = version();
+  const mcpVersion = mcpCodeVersion();
   const send = (res: http.ServerResponse, status: number, type: string, body: string | Buffer) => {
     res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" });
     res.end(body);
@@ -632,7 +633,7 @@ export function startServer(port = PORT()): Promise<http.Server> {
     if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS" && !originOk(req)) return send(res, 403, "text/plain", "forbidden");
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     noteAgent(req);
-    noteMcp(req);
+    noteMcp(req, mcpVersion);
     try {
       if (url.pathname === "/gpu-warm") {
         return send(res, 200, "text/html; charset=utf-8", `<!doctype html><canvas width="64" height="64"></canvas>
@@ -690,7 +691,7 @@ try {
       if (await handleCommentsRoute(req, res, url, tellCommentPages)) return;
       if (await handleCloudRoute(req, res, url, tellCommentPages)) return;
       if (await handleAgentRoute(req, res, url, agentCtx)) return;
-      if (await handleOnboardingRoute(req, res, url, json)) return;
+      if (await handleOnboardingRoute(req, res, url, json, mcpVersion)) return;
       if (await handleUsageCountsRoute(req, res, url)) return;
       if (await handleVariationsRoute(req, res, url, varCtx)) return;
       if (await handleBridge(req, res, url, bridgeCtx)) return;
@@ -817,7 +818,7 @@ try {
         },
       })) return;
       // app names Canvas: the Mac app stops a server on its port only when it is positively Canvas (ServerCode.health).
-      if (url.pathname === "/health") return json(res, { ok: true, app: "canvas", version: ver, root: codeRootId(), ...(process.env.CANVAS_HEADLESS === "1" ? { headless: true } : {}) });
+      if (url.pathname === "/health") return json(res, { ok: true, app: "canvas", version: ver, mcpVersion, root: codeRootId(), ...(process.env.CANVAS_HEADLESS === "1" ? { headless: true } : {}) });
       if (url.pathname === "/quit" && req.method === "POST") {
         // A foreign page can submit a form here (no preflight for a simple POST): it carries neither the header nor our Origin.
         if (req.headers["x-canvas"] !== "1" || !originOk(req)) return json(res, { error: "forbidden" }, 403);

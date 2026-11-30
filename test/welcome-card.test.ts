@@ -40,8 +40,8 @@ describe("welcome card rows", () => {
   test("an MCP from before an update: Connected, and the footer says to restart the agent session (GitHub issue 9)", () => {
     const s = { installed: { claude: true }, registered: { claude: false }, connected: true, outdated: true, client: "Claude" };
     assert.deepEqual(welcomeRow(s, "claude"), { connected: true, button: null }, "it talks to Canvas, so the row is Connected");
-    assert.equal(welcomeHint(s), "Connected (older version, restart your agent session)");
-    assert.equal(WELCOME_OUTDATED, "Connected (older version, restart your agent session)");
+    assert.equal(welcomeHint(s), "Connected with an older version. Restart your agent session.");
+    assert.equal(WELCOME_OUTDATED, "Connected with an older version. Restart your agent session.");
     assert.equal(welcomeHint({ ...s, outdated: false }), WELCOME_HINT);
   });
 

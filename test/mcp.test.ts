@@ -440,19 +440,25 @@ describe("the app through a fake shell", () => {
     assert.equal(r.isError, false, r.text);
     assert.equal(r.json.mode, "server");
     assert.equal(r.json.server.started, false);
-    assert.equal(r.json.server.stale, false);
+    assert.equal(r.json.server.note, undefined);
     const st = await call("canvas_status");
     assert.equal(st.json.server.running, true);
-    assert.equal(st.json.server.stale, false);
+    assert.equal(st.json.server.note, undefined);
     assert.equal(st.json.server.version, serverVersion);
   });
 
-  test("a server whose version differs from the wanted one is reported stale", async () => {
+  test("a version mismatch asks the agent to restart in tools and the state resource", async () => {
     const other = await connect(port, "000000000000");
-    const r = await call("launch_canvas", { mode: "server", file }, other);
-    assert.equal(r.isError, false, r.text);
-    assert.equal(r.json.server.stale, true);
-    assert.equal((await call("canvas_status", {}, other)).json.server.stale, true);
+    const note = "Canvas was updated. Restart this agent session to use the new version.";
+    for (const result of [await call("launch_canvas", { mode: "server", file }, other), await call("canvas_status", {}, other)]) {
+      assert.equal(result.isError, false, result.text);
+      assert.equal(result.json.server.note, note);
+      assert.equal(result.json.server.stale, undefined);
+    }
+    const state = await other.readResource({ uri: "canvas://state" });
+    const content = state.contents[0];
+    assert.ok(content && "text" in content);
+    assert.equal(JSON.parse(content.text).server.note, note);
   });
 });
 

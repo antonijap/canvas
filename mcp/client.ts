@@ -83,7 +83,7 @@ export function sayHello(): void {
 }
 
 /** `root`: which copy of the code the server runs (src/version.ts codeRootId); older servers leave it out. */
-export type Health = { ok: boolean; version: string; root?: string; headless?: boolean };
+export type Health = { ok: boolean; version: string; mcpVersion?: string; root?: string; headless?: boolean };
 
 export async function health(timeoutMs = 800): Promise<Health | undefined> {
   try {
@@ -159,23 +159,28 @@ export async function ensureServer(): Promise<void> {
   throw new ToolError("no_server", `The Canvas server did not start on port ${PORT()}`, "Is something else using the port? Set CANVAS_PORT, or run pnpm start in the canvas repo to see the error.");
 }
 
-/** The version a running server must report to count as current. CANVAS_MCP_WANT_VERSION pins it (tests do, so edits to src/ mid-run cannot flip the answer). */
-export const wantVersion = (): string => process.env.CANVAS_MCP_WANT_VERSION || codeVersion();
+// Keep the version this process loaded even when an update replaces its files.
+const LOADED_SERVER_VERSION = codeVersion();
+export const wantVersion = (): string => process.env.CANVAS_MCP_WANT_VERSION || LOADED_SERVER_VERSION;
 
-/** This MCP's copy of the code, to compare with Health.root. CANVAS_MCP_WANT_ROOT pins it for tests. */
-export const wantRoot = (): string => process.env.CANVAS_MCP_WANT_ROOT || codeRootId(fileURLToPath(new URL("../src/", import.meta.url)));
+const wantRoot = (): string => process.env.CANVAS_MCP_WANT_ROOT || LOADED_ROOT;
 
-/**
- * Whether the running server is older code of this MCP's own copy, and so worth replacing. A server that another copy
- * runs (the installed Canvas.app, while this MCP runs from a checkout) is not stale: it runs its own code, and
- * replacing it would swap the app's server for the checkout's.
- */
-export function staleness(h: Health): { stale: boolean; otherCopy: boolean } {
+export const UPDATE_NOTE = "Canvas was updated. Restart this agent session to use the new version.";
+const OTHER_COPY_NOTE = "The running server is another copy of Canvas, usually the installed app.";
+
+export function serverCompatibility(h: Health): { otherCopy?: true; note?: string } {
   const otherCopy = Boolean(h.root) && h.root !== wantRoot();
-  return { stale: !otherCopy && h.version !== wantVersion(), otherCopy };
+  const versionDiffers = h.version !== wantVersion() || (h.mcpVersion !== undefined && h.mcpVersion !== LOADED_VERSION);
+  return {
+    ...(otherCopy ? { otherCopy: true } : {}),
+    ...(versionDiffers ? { note: UPDATE_NOTE } : otherCopy ? { note: OTHER_COPY_NOTE } : {}),
+  };
 }
 
-export const OTHER_COPY_NOTE = "The running server is another copy of Canvas (usually the installed app) with its own code. That is expected; it is not stale and is not replaced.";
+// A server can be replaced only if this MCP has the current files and the server is from the same copy.
+export function canReplaceServer(h: Health): boolean {
+  return !serverCompatibility(h).otherCopy && h.version !== wantVersion() && wantVersion() === codeVersion();
+}
 
 export type Status = {
   boot: string;

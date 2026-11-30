@@ -57,26 +57,21 @@ sc("first-run", "the welcome card has a row per agent, its menu copies the canva
   t.ok(/^codex mcp add canvas -- \S+ \S+\/mcp\/server\.ts$/.test(codex), `the Codex command: ${codex}`);
   const after = t.widgets().widgets.find((x: any) => x.id === w.id);
   t.eq([after.x, after.y], [w.x, w.y], "the menu clicks do not drag the card");
-  // An agent connects: canvas-mcp's hello, as mcp/client.ts sends it, with its code version and copy (this copy, the code on disk: current).
-  // Its row shows the green dot and Connected.
-  await fetch(`${t.srv.base}/api/mcp/hello`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", "x-canvas-source": "mcp", "x-canvas-session": "mcp-qa-1", "x-canvas-agent": "claude-code", "x-canvas-mcp-version": mcpCodeVersion(), "x-canvas-mcp-root": codeRootId() }, body: "{}" });
-  await t.waitFor(`document.querySelector('${row("claude")} .wc-on').hidden === false`, "Connected", 6000);
-  t.eq(await t.ev(`document.querySelector('${row("claude")} .wc-on').textContent`), "Connected", "the Claude Code row says Connected");
-  t.eq(await t.ev(`document.querySelector('${row("claude")} .wc-btn').hidden`), true, "and has no button");
-  t.eq(await t.ev("document.querySelector('.wc .wc-hint').textContent"), "Then select a layer and ask for a change. ⌘Z undoes its work.", "a current MCP: the usual footer");
   const r = await rectOf(t, `.wd[data-id="widget:${w.id}"]`);
-  await shot(t, "web-welcome-connected", { x: r.x - 20, y: r.y - 20, w: r.w + 40, h: r.h + 40 });
-  // Only an MCP from before an update talking (test/onboarding.test.ts has the server's side): the footer says to
-  // restart that agent session (GitHub issue 9).
-  await t.ev(`(() => { const real = window.__realFetch = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if (!String(u).includes("/api/mcp/setup")) return r; const j = await r.json(); return new Response(JSON.stringify({ ...j, connected: true, outdated: true, client: "Claude" })); }; })()`);
-  await t.waitFor("document.querySelector('.wc .wc-hint').textContent === 'Connected (older version, restart your agent session)'", "the older version line", 6000);
-  t.eq(await t.ev(`document.querySelector('${row("claude")} .wc-on').hidden`), false, "the row stays Connected");
+  // The old registration writes without a heartbeat, read header, or version.
+  await fetch(`${t.srv.base}/api/mcp-legacy-probe`, { method: "POST", headers: { "x-canvas": "1", "x-canvas-source": "mcp", "x-canvas-agent": "claude-code" } });
+  await t.waitFor("document.querySelector('.wc .wc-hint').textContent === 'Connected with an older version. Restart your agent session.'", "the older version line", 6000);
+  t.eq(await t.ev(`document.querySelector('${row("claude")} .wc-on').hidden`), false, "the older client is Connected");
   await shot(t, "web-welcome-outdated", { x: r.x - 20, y: r.y - 20, w: r.w + 40, h: r.h + 40 });
   const fit = await t.ev<number[]>("(() => { const c = document.querySelector('.wc').getBoundingClientRect(), h = document.querySelector('.wc .wc-hint'), b = h.getBoundingClientRect(); return [b.bottom, c.bottom, h.scrollWidth, h.clientWidth, b.height]; })()");
   t.ok(fit[0] <= fit[1] && fit[2] <= fit[3], `the line fits on the card (${fit})`);
-  // The current MCP's hello is what the server has: the usual footer again.
-  await t.ev("window.fetch = window.__realFetch");
-  await t.waitFor("document.querySelector('.wc .wc-hint').textContent.startsWith('Then select')", "the usual footer again", 6000);
+  // Its row shows the green dot and Connected.
+  await fetch(`${t.srv.base}/api/mcp/hello`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", "x-canvas-source": "mcp", "x-canvas-session": "mcp-qa-1", "x-canvas-agent": "claude-code", "x-canvas-mcp-version": mcpCodeVersion(), "x-canvas-mcp-root": codeRootId() }, body: "{}" });
+  await t.waitFor("document.querySelector('.wc .wc-hint').textContent.startsWith('Then select a layer')", "the restart hint clears", 6000);
+  t.eq(await t.ev(`document.querySelector('${row("claude")} .wc-on').textContent`), "Connected", "the Claude Code row says Connected");
+  t.eq(await t.ev(`document.querySelector('${row("claude")} .wc-btn').hidden`), true, "and has no button");
+  t.eq(await t.ev("document.querySelector('.wc .wc-hint').textContent"), "Then select a layer and ask for a change. ⌘Z undoes its work.", "a current MCP: the usual footer");
+  await shot(t, "web-welcome-connected", { x: r.x - 20, y: r.y - 20, w: r.w + 40, h: r.h + 40 });
 });
 
 sc("first-run", "Connect on the welcome card registers an agent, says the next step, and shows an error with Copy command still in the menu", { covers: ["first-run:connect"], skip: { visual: "the commands name this checkout's folder (~/Code/canvas or a worktree), which differs per clone", reopen: "Connected comes from the live page's stubbed connect answer; the reopened tab reads the scratch agent config, where nothing is registered" } }, async (t: T) => {
