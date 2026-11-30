@@ -480,3 +480,96 @@ async function meanRgb(t: T, r: { x: number; y: number; w: number; h: number }) 
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) s[k] += img.data[i * 4 + k];
   return s.map((v) => Math.round(v / n));
 }
+
+// ---------------------------------------------------------------- Every node the bottom toolbar places moves
+// Each tool places its node alone on a board and inside a frame; the node is dragged right after it lands (still
+// selected) and again once nothing is selected (press on it and drag). Stickers move by dragging their seal.
+type Spot = { alone: [number, number]; framed: [number, number] };
+const SPOT: Spot = { alone: [470, 150], framed: [192, 186] }; // board coords on lay_nest: empty, and inside fr_outer
+async function boardPoint(t: T, bx: number, by: number) {
+  const r = await t.rect("lay_nest");
+  const z = r.w / 560;
+  return { x: r.x + bx * z, y: r.y + by * z };
+}
+async function dragMoves(t: T, id: string, dx: number, dy: number, what: string) {
+  const before = await t.rect(id);
+  const c = await t.center(id);
+  await t.io.drag(c.x, c.y, c.x + dx, c.y + dy);
+  await t.flush();
+  await t.waitFor(`(() => { const r = window.canvasHost.worldRectOf(${JSON.stringify(id)}); return r && (Math.abs(r.x - ${before.x}) > 1 || Math.abs(r.y - ${before.y}) > 1); })()`, what, 3000).catch(() => null);
+  const after = await t.rect(id);
+  t.ok(Math.abs(after.x - before.x) > 3 || Math.abs(after.y - before.y) > 3, what);
+}
+async function deselect(t: T) {
+  await t.io.key("Escape");
+  await t.ev("window.canvasHost.setSelection([]); true");
+  await t.flush();
+}
+const TOOLS: { tool: string; key: string; shift?: boolean; place: "drag" | "click"; after?: (t: T) => Promise<void> }[] = [
+  { tool: "frame", key: "f", place: "drag" },
+  { tool: "rectangle", key: "r", place: "drag" },
+  { tool: "ellipse", key: "o", place: "drag" },
+  { tool: "text", key: "t", place: "click", after: async (t) => { await t.io.type("Hi"); await t.io.key("Escape"); } },
+  { tool: "sticky", key: "s", place: "click", after: async (t) => { await t.io.type("Note"); await t.io.key("Escape"); } },
+];
+for (const tool of TOOLS) {
+  sc("move", `${tool.tool} from the bottom toolbar moves by dragging, alone and inside a frame`, { covers: [`move-toolbar-nodes:${tool.tool}`], skip: { visual: "Compares node positions before and after each drag." } }, async (t: T) => {
+    await t.focus("lay_nest");
+    await t.ev('window.canvasCmd({ cmd: "prefs", prefs: { whiteboardName: "Anna" } })');
+    await deselect(t);
+    const p = await boardPoint(t, ...SPOT.alone);
+    await t.io.key(tool.key, { shift: !!tool.shift });
+    if (tool.place === "drag") await t.io.drag(p.x, p.y, p.x + 30, p.y + 24);
+    else await t.io.click(p.x, p.y);
+    await t.flush();
+    if (tool.after) await tool.after(t);
+    await t.flush();
+    const [id] = await t.sel();
+    t.ok(!!id && !!t.node(id), `${tool.tool} placed`);
+    await dragMoves(t, id, 14, 10, `${tool.tool}: a drag right after placing moves it`);
+    await deselect(t);
+    await dragMoves(t, id, -12, 8, `${tool.tool}: a press and drag on it later moves it`);
+    // Into the frame, then moved inside it.
+    const c = await t.center(id);
+    const into = await boardPoint(t, ...SPOT.framed);
+    await t.io.drag(c.x, c.y, into.x, into.y);
+    await t.flush();
+    t.eq(t.parentOf(id), "fr_outer", `${tool.tool} dropped on the frame goes inside it`);
+    await deselect(t);
+    await dragMoves(t, id, 6, 4, `${tool.tool} inside a frame: a press and drag moves it`);
+    t.eq(t.parentOf(id), "fr_outer", `${tool.tool} stays in the frame after a small move`);
+  });
+}
+
+sc("move", "sticker from the bottom toolbar moves by dragging its seal, alone and inside a frame", { covers: ["move-toolbar-nodes:sticker"], skip: { visual: "Compares the seal's anchor before and after each drag." } }, async (t: T) => {
+  await t.focus("lay_nest");
+  await t.ev('window.canvasCmd({ cmd: "prefs", prefs: { whiteboardName: "Anna" } })');
+  let last = "";
+  for (const target of ["r_free", "r_inner"]) {
+    await deselect(t);
+    const p = await t.rect(target);
+    await t.ev('window.canvasHost.emit("cmd", { cmd: "draw", type: "sticker" })');
+    await t.waitFor('document.querySelector("[data-sticker-tray]")?.offsetWidth', "sticker tray");
+    await t.io.key("2");
+    await t.io.click(p.x + p.w * 0.3, p.y + p.h * 0.3);
+    await t.flush();
+    const [id] = await t.sel();
+    last = id;
+    t.eq(t.node(id)?.on?.layer, target, `sticker anchored on ${target}`);
+    const on0 = t.node(id)!.on;
+    const seal = await t.ev<{ x: number; y: number }>(`(() => { const r = document.querySelector('[data-sticker-layer=${JSON.stringify(id)}]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await t.io.drag(seal.x, seal.y, p.x + p.w * 0.7, p.y + p.h * 0.7);
+    await t.flush();
+    const on1 = t.node(id)!.on;
+    t.ok(on1.layer === target && on1.x > on0.x && on1.y > on0.y, `the sticker on ${target} moved with its seal (${JSON.stringify(on0)} -> ${JSON.stringify(on1)})`);
+    const other = await t.rect("r_free");
+    if (target === "r_inner") {
+      const s2 = await t.ev<{ x: number; y: number }>(`(() => { const r = document.querySelector('[data-sticker-layer=${JSON.stringify(id)}]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await t.io.drag(s2.x, s2.y, other.x + other.w / 2, other.y + other.h / 2);
+      await t.flush();
+      t.eq(t.node(id)?.on?.layer, "r_free", "a seal dropped on another layer sticks to that layer");
+    }
+  }
+  await t.undo();
+  t.eq(t.node(last)?.on?.layer, "r_inner", "one undo puts the last sticker move back");
+});

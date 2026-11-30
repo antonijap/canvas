@@ -443,6 +443,7 @@ function start(host) {
     const all = d?.boards?.flatMap((board) => board.stickers ?? []) ?? [];
     if (!all.length && !byId.size) return;
     stacks = stackStickers(all);
+    held.clear();
     byId = new Map([...stacks.values()].flatMap((group) => group.map((s) => [s.id, group[0]])));
     for (const [key, b] of rendered) if (!stacks.has(key)) { b.remove(); rendered.delete(key); }
     for (const [key, group] of stacks) {
@@ -452,6 +453,7 @@ function start(host) {
       const title = art.label + (group.length > 1 ? " (" + group.length + ")" : "");
       if (!b) {
         b = button(title, "sticker-seal sticker-placed", () => {
+          if (sealDragged) { sealDragged = false; return; }
           if (tool || host.votes?.active()) return;
           const items = stacks.get(key);
           if (!items) return;
@@ -467,6 +469,10 @@ function start(host) {
         b.innerHTML = stickerGlyph(first.kind);
         b.addEventListener("pointerenter", () => { if (!tool && !host.votes?.active() && (!pinned || open === key)) showPopover(key); });
         b.addEventListener("pointerleave", laterClose);
+        b.addEventListener("pointerdown", (e) => sealDown(e, key, b));
+        b.addEventListener("pointermove", sealMove);
+        b.addEventListener("pointerup", sealUp);
+        b.addEventListener("pointercancel", () => { if (sealDrag) { sealDrag = null; positionSeals(); } });
         b.addEventListener("focus", () => { if (!tool && !pinned) showPopover(key); });
         b.addEventListener("blur", laterClose);
         rendered.set(key, b);
@@ -486,10 +492,66 @@ function start(host) {
     positionSeals();
   }
 
+  // A seal moves like a layer: press and drag it, and it sticks where it is let go, on the layer under the pointer.
+  // Every unlocked sticker in its stack moves, in one write and one undo step.
+  let sealDrag = null, sealDragged = false;
+  const held = new Map(); // stack key -> world point, shown until the file says where the stickers went
+  function sealDown(e, key, b) {
+    if (e.button !== 0 || tool || host.readOnly || host.hand || host.votes?.active()) return;
+    e.stopPropagation();
+    sealDragged = false;
+    sealDrag = { key, b, x: e.clientX, y: e.clientY, moved: false };
+    try { b.setPointerCapture(e.pointerId); } catch {}
+  }
+  function sealMove(e) {
+    const d = sealDrag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
+    if (!d.moved) { d.moved = true; closePopover(); d.b.classList.add("sticker-dragging"); }
+    const p = local(e);
+    at(d.b, p.x - STICKER_SIZE / 2, p.y - STICKER_SIZE / 2);
+  }
+  function sealUp(e) {
+    const d = sealDrag;
+    sealDrag = null;
+    if (!d) return;
+    d.b.classList.remove("sticker-dragging");
+    if (!d.moved) return;
+    sealDragged = true;
+    setTimeout(() => { sealDragged = false; }, 0);
+    // The layer under the pointer, not a seal or the popover on top of it.
+    const shown = [sealLayer.style.display, popover.style.display];
+    sealLayer.style.display = popover.style.display = "none";
+    const target = anchorTarget(e);
+    [sealLayer.style.display, popover.style.display] = shown;
+    const items = (stacks.get(d.key) ?? []).filter((item) => !item.locked);
+    if (!target || !items.length) {
+      if (!target) host.toast("Drop a sticker on a layer");
+      positionSeals();
+      return;
+    }
+    const { id, rect } = target;
+    const p = world(local(e));
+    const on = { layer: id, x: round(clamp((p.x - rect.x) / rect.w, 0, 1)), y: round(clamp((p.y - rect.y) / rect.h, 0, 1)) };
+    const each = {};
+    for (const item of items) {
+      const chain = host.chainOf(item.id);
+      const parent = chain.length > 1 ? chain[chain.length - 2] : null;
+      const pr = parent && host.worldRectOf(parent);
+      each[item.id] = { on, x: p.x - (pr?.x ?? 0) - STICKER_SIZE / 2, y: p.y - (pr?.y ?? 0) - STICKER_SIZE / 2 };
+    }
+    held.set(d.key, p);
+    positionSeals();
+    const writing = request("/api/update", { ids: Object.keys(each), props: {}, each })
+      .catch((error) => { held.delete(d.key); positionSeals(); host.toast("Could not move the sticker. " + error.message); });
+    host.trackWrite(writing);
+  }
+
   function positionSeals() {
     if (!host.cam || !rendered.size) return;
     for (const [key, b] of rendered) {
-      const r = positionOf(stacks.get(key)[0]);
+      if (sealDrag?.moved && sealDrag.key === key) continue;
+      const r = held.get(key) ?? positionOf(stacks.get(key)[0]);
       b.hidden = !r;
       if (!r) { if (open === key) closePopover(); continue; }
       const p = screen(r.x, r.y);

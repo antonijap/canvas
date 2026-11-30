@@ -205,6 +205,11 @@ features:
     area: move
     driven: [page]
     cases: [one, many, in-frame, in-autolayout, board, mouse]
+  - id: move-toolbar-nodes
+    name: Every node the bottom toolbar places moves by dragging, alone and inside a frame
+    area: move
+    driven: [page]
+    cases: [frame, rectangle, ellipse, text, sticky, sticker]
   - id: option-drag-duplicate
     name: Option-drag copies, the original stays
     area: move

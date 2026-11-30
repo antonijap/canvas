@@ -46,6 +46,7 @@
 .sticker-avatar{display:grid;place-items:center;flex:0 0 20px;height:20px;border-radius:50%;background:var(--wb-avatar);color:var(--wb-white);font-size:var(--c-size-2xs)}
 
 .whiteboard-layer[data-placing] .sticker-placed{pointer-events:none}
+.sticker-placed.sticker-dragging{cursor:grabbing}
 #sel.seal-selection i,#sel.seal-selection #seldim{display:none}
 
 .vote-layer{z-index:6;--vote-top:max(60px,calc(var(--wb-top) + 8px));--vote-bottom:max(var(--wb-bottom),var(--native-bottom,16px))}
