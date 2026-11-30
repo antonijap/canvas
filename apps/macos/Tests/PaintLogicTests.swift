@@ -15,7 +15,7 @@ struct PaintLogicTests {
     }
 
     static func main() {
-        lists(); hide(); order(); alpha(); stroke(); effects(); corners(); kinds(); stops(); images(); blends(); hexSteps(); clipboardScreen(); rowSelection()
+        lists(); hide(); order(); alpha(); stroke(); effects(); corners(); kinds(); fillMenu(); stops(); images(); blends(); hexSteps(); clipboardScreen(); rowSelection()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -43,6 +43,24 @@ struct PaintLogicTests {
         check(P.color(["type": "gradient"]) == nil, "a gradient has no single colour")
         check(json(P.withColor(["type": "color", "color": "#000000", "enabled": false], "#FFFFFF")) == ##"{"color":"#FFFFFF","enabled":false,"type":"color"}"##, "colour keeps the rest")
         check(P.color(["thickness": 2, "fill": "#000000"]) == "#000000", "a stroke object's fill")
+    }
+
+    static func fillMenu() {
+        let kinds = P.PaintKind.fillMenu
+        check(kinds.map(\.menuTitle) == ["Solid", "Linear gradient", "Radial gradient", "Angular gradient", "Image…", "Shader"], "the Fill menu offers every editable paint type")
+        check(kinds.allSatisfy { !$0.menuSymbol.isEmpty }, "each paint option has a glyph")
+        for kind in kinds {
+            guard let paint = P.newPaint(kind, image: "media/photo.png", shader: "mesh-gradient") else {
+                check(false, "the \(kind) option creates a paint")
+                continue
+            }
+            let added = P.list(P.addingFill(paint, to: "#123456", mixed: false))
+            check(added.count == 2 && added.first as? String == "#123456" && added.last.map(P.paintKind) == kind, "\(kind) goes on top of the existing fill")
+            let replaced = P.list(P.addingFill(paint, to: ["#123456", "#333333"], mixed: true))
+            check(replaced.count == 1 && replaced.first.map(P.paintKind) == kind, "\(kind) replaces mixed fills")
+        }
+        check(P.addingFill("#D9D9D9", to: nil, mixed: false) as? String == "#D9D9D9", "one solid keeps the compact file format")
+        check(P.newPaint(.image) == nil, "canceling the image picker leaves the fill list alone")
     }
 
     static func hide() {

@@ -261,36 +261,60 @@ struct AddPaintMenu: View {
     var base = "#D9D9D9"
     let add: (Any) -> Void
     @State private var hovering = false
+    @State private var open = false
 
     var body: some View {
-        Menu {
-            Button("Solid") { if let p = PaintLogic.newPaint(.solid, base: base) { add(p) } }
-            // The gradient types one item each (one click, like Solid).
-            ForEach([PaintLogic.PaintKind.linear, .radial, .angular], id: \.self) { k in
-                Button("\(k.title) gradient") { if let p = PaintLogic.newPaint(k, base: base) { add(p) } }
-            }
-            if !strokes {
-                Button("Image\u{2026}") { model.chooseImage { url in if let p = PaintLogic.newPaint(.image, image: url) { add(p) } } }
-                Menu("Shader") {
-                    if model.paperShaders.isEmpty { Text("Loading\u{2026}") }
-                    ForEach(model.paperShaders) { s in
-                        Button(s.name) { if let p = PaintLogic.newPaint(.shader, shader: s.id) { add(p) } }
+        Group {
+            if strokes {
+                Menu {
+                    ForEach(PaintLogic.PaintKind.strokeMenu, id: \.self) { kind in
+                        Button(kind.menuTitle) { pick(kind) }
+                    }
+                } label: { trigger }
+                .menuStyle(.button).menuIndicator(.hidden).fixedSize().help("Add \(noun)")
+            } else {
+                Button { open.toggle() } label: { trigger }
+                .help("Add \(noun)")
+                .popover(isPresented: $open, arrowEdge: .leading) {
+                    FillTypeMenu(choose: { pick($0) }) {
+                        if model.paperShaders.isEmpty { Text("Loading\u{2026}") }
+                        ForEach(model.paperShaders) { shader in
+                            Button(shader.name) { pick(.shader, shader: shader.id) }
+                        }
                     }
                 }
             }
-        } label: {
-            Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-                .foregroundStyle(hovering ? Palette.fg : Palette.mutedFg)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(hovering ? Palette.hover : .clear))
-                .contentShape(Circle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .buttonStyle(.plain)
         .disabled(!enabled).opacity(enabled ? 1 : 0.4)
-        .help("Add \(noun)").accessibilityLabel("Add \(noun)")
+        .accessibilityLabel("Add \(noun)")
         .qaID("add-paint", label: noun)
         .onHover { hovering = $0 }
-        .task { model.fetchPaperShaders() }
+        .task { if !strokes { model.fetchPaperShaders() } }
+    }
+
+    private var trigger: some View {
+        let height: CGFloat = 24, glyph: CGFloat = 12
+        return Image(systemName: "plus").font(.system(size: 11, weight: .medium))
+            .foregroundStyle(hovering || open ? Palette.fg : Palette.mutedFg)
+            .frame(width: glyph)
+            .padding(.horizontal, PillPadding.icon(height: height, icon: glyph))
+            .frame(height: height)
+            .background(Circle().fill(hovering || open ? Palette.hover : .clear))
+            .contentShape(Circle())
+    }
+
+    private func pick(_ kind: PaintLogic.PaintKind, shader: String? = nil) {
+        open = false
+        if kind == .image {
+            DispatchQueue.main.async {
+                model.chooseImage { url in
+                    if let paint = PaintLogic.newPaint(.image, image: url) { add(paint) }
+                }
+            }
+        } else if let paint = PaintLogic.newPaint(kind, base: base, shader: shader) {
+            add(paint)
+        }
     }
 }
 
