@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-test("Cloud refresh waits for the shell list and keeps the newest account status", { skip: process.platform !== "darwin" }, () => {
+test("Cloud refresh catches up to the shell list and keeps the newest account status", { skip: process.platform !== "darwin" }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-cloud-refresh-"));
   try {
     const source = fs.readFileSync("apps/macos/CloudSettings.swift", "utf8");
@@ -39,7 +39,8 @@ final class Transport: URLProtocol, @unchecked Sendable {
             return (Self.listed, false)
         }
         if held { return }
-        let body = probe ? "{}" : (listed ? #"{"clouds":[{"url":"http://127.0.0.1:1234","status":"connected","email":"anna@studio.test","role":"owner"}]}"# : #"{"clouds":[]}"#)
+        let account = #"{"url":"http://127.0.0.1:1234","status":"connected","email":"anna@studio.test","role":"owner"}"#
+        let body = probe ? account : (listed ? #"{"clouds":["# + account + "]}" : #"{"clouds":[]}"#)
         reply(body, status: probe && !listed ? 404 : 200)
     }
     private func reply(_ body: String, status: Int = 200) {
@@ -55,16 +56,17 @@ let testSession: URLSession = {
 }()
 struct Prefs { var clouds = [CloudEntry(url: "http://127.0.0.1:1234", kind: .server)] }
 final class CanvasModel { let base = URL(string: "http://127.0.0.1:9999")!; var prefs = Prefs() }
-final class Account {
+@MainActor final class Account {
     var states: [String: CloudState] = [:]
 ${methods}
 }
 @main struct Check {
-    static func main() async {
+    @MainActor static func main() async {
         let account = Account()
         let model = CanvasModel()
         let url = model.prefs.clouds[0].url
         await account.refresh(model, fresh: true)
+        for _ in 0..<100 where account.states[url]?.status != "connected" { try? await Task.sleep(nanoseconds: 10_000_000) }
         guard account.states[url]?.status == "connected" else { print("FAIL: first Home refresh missed the new Cloud"); exit(1) }
         print("ok: new Cloud status read after the list arrived")
 

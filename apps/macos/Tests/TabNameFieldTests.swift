@@ -1,4 +1,4 @@
-// Run offscreen with a scratch server on port 5199 and a writable folder in CANVAS_ROOTS.
+// Run offscreen with a scratch server on QA_PORT (default 5199) and a writable folder in CANVAS_ROOTS.
 // bash apps/macos/Tests/run-offscreen.sh TabNameFieldTests <scratch-root> <evidence-directory>
 import AppKit
 import SwiftUI
@@ -22,7 +22,8 @@ struct TabNameFieldTests {
             for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
             NSApp.appearance = nil
         }
-        let model = CanvasModel(configuration: WKWebViewConfiguration(), base: URL(string: "http://127.0.0.1:5199")!)
+        let port = ProcessInfo.processInfo.environment["QA_PORT"].flatMap(Int.init) ?? 5199
+        let model = CanvasModel(configuration: WKWebViewConfiguration(), base: URL(string: "http://127.0.0.1:\(port)")!)
         model.openFiles = [first, second]
         Recents.save([RecentEntry(path: first, opened: 2), RecentEntry(path: second, opened: 1)])
         func rename(_ file: String, _ destination: String, _ gesture: Gesture) async throws {
