@@ -131,10 +131,16 @@ final class CloudAccount: ObservableObject {
     func entry(_ model: CanvasModel, id: String?) -> CloudEntry? { id.flatMap { id in model.prefs.clouds.first { $0.id == id } } }
     func entry(_ model: CanvasModel, url: String) -> CloudEntry? { model.prefs.clouds.first { $0.url == url } }
 
+    private var nextRefresh = 0
+    private var appliedRefresh = 0
+
     /// Every Cloud's status in one ask. `fresh` asks the Clouds again once their answers are 3 s old (on open and when
     /// Canvas comes to the front); otherwise a connected answer is reused for a minute (src/cloud.ts STATUS_REUSE_MS).
     /// An answer for a Cloud removed meanwhile is dropped.
     func refresh(_ model: CanvasModel, fresh: Bool = false) async {
+        nextRefresh += 1
+        let request = nextRefresh
+        let requested = Dictionary(uniqueKeysWithValues: model.prefs.clouds.map { ($0.url, ($0.id, $0.devEmail)) })
         // The shell posts list edits asynchronously. Home must not cache the old, empty list for 30 seconds.
         if let last = model.prefs.clouds.last {
             guard await waitListed(model, last.url), !Task.isCancelled else { return }
@@ -145,11 +151,19 @@ final class CloudAccount: ObservableObject {
         req.timeoutInterval = 15
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let list = j["clouds"] as? [[String: Any]] else { return }
-        let now = Set(model.prefs.clouds.map(\.url))
+        // Home, Settings and sign-in can poll at once. A slow reply must not undo newer status or
+        // publish an answer for an entry or email that changed while the request was in flight.
+        guard !Task.isCancelled, request > appliedRefresh else { return }
+        appliedRefresh = request
+        let now = Dictionary(uniqueKeysWithValues: model.prefs.clouds.map { ($0.url, ($0.id, $0.devEmail)) })
         var next: [String: CloudState] = [:]
-        for c in list { if let url = c["url"] as? String, now.contains(url) { next[url] = CloudState(c) } }
+        for c in list {
+            if let url = c["url"] as? String, let config = now[url], let sent = requested[url], config == sent {
+                next[url] = CloudState(c)
+            }
+        }
         // A Cloud the server does not list yet (just added, its state not posted) keeps its last answer.
-        for (url, s) in states where now.contains(url) && next[url] == nil { next[url] = s }
+        for (url, s) in states where now[url] != nil && next[url] == nil { next[url] = s }
         if next != states { states = next }
     }
 
@@ -371,10 +385,11 @@ final class CloudAccount: ObservableObject {
             : "This turns off automatic hosting for this Cloud."
         a.addButton(withTitle: "Stop Hosting")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn, beginStoppingOrDeleting(model, id) else { return }
-        let wasHosting = model.prefs.clouds.first(where: { $0.id == e.id })?.hosting == true
-        setHosting(model, e.id, false)
         Task {
+            guard await CloudAlert.response(a, on: SettingsWindow.shared.nsWindow) == .alertFirstButtonReturn,
+                  beginStoppingOrDeleting(model, id) else { return }
+            let wasHosting = model.prefs.clouds.first(where: { $0.id == e.id })?.hosting == true
+            setHosting(model, e.id, false)
             let (status, j) = await CloudAccount.post(model, "api/cloud/host/stop", ["hostId": id])
             if status != 200 {
                 if status != 0, wasHosting { setHosting(model, e.id, true) }
@@ -411,8 +426,8 @@ final class CloudAccount: ObservableObject {
         a.informativeText = "Their Macs lose access to \(HomeLogic.cloudName(e)) now. Comments they already have stay on their Macs."
         a.addButton(withTitle: "Remove")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
         Task {
+            guard await CloudAlert.response(a, on: SettingsWindow.shared.nsWindow) == .alertFirstButtonReturn else { return }
             let (status, j) = await CloudAccount.post(model, "api/cloud/host/remove", ["personId": person.id, "hostId": id])
             if status != 200 { model.flash(j["error"] as? String ?? "Could not remove them") }
             await refreshHost(model)
@@ -438,8 +453,10 @@ final class CloudAccount: ObservableObject {
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         field.selectText(nil)
-        guard alert.runModal() == .alertFirstButtonReturn, let name = HomeLogic.cloudRename(field.stringValue) else { return }
-        setCloudName(model, e, name)
+        CloudAlert.present(alert, on: model.webView.window) { response in
+            guard response == .alertFirstButtonReturn, let name = HomeLogic.cloudRename(field.stringValue) else { return }
+            self.setCloudName(model, e, name)
+        }
     }
 
     func copyInvite(_ model: CanvasModel, _ e: CloudEntry) {
@@ -453,8 +470,10 @@ final class CloudAccount: ObservableObject {
         alert.addButton(withTitle: "Copy Invite")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        invite(model, e, label: String(field.stringValue.prefix(120)))
+        CloudAlert.present(alert, on: model.webView.window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            self.invite(model, e, label: String(field.stringValue.prefix(120)))
+        }
     }
 
     /// What Remove (or Delete, for a Cloud this Mac hosts) says before it happens: what stops, what stays, and where.
@@ -481,12 +500,14 @@ final class CloudAccount: ObservableObject {
         if e.kind == .hosted { a.alertStyle = .warning }
         a.addButton(withTitle: e.kind == .hosted ? "Delete" : leaving ? "Leave" : "Remove")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let hostId = e.kind == .hosted ? e.hostId : nil
-        if let hostId, !beginStoppingOrDeleting(model, hostId) { return }
-        busy.insert(e.url)
-        cancelSignIn(e.url)
+        let parent = leaving ? model.webView.window : SettingsWindow.shared.nsWindow ?? model.webView.window
         Task {
+            guard await CloudAlert.response(a, on: parent) == .alertFirstButtonReturn,
+                  entry(model, id: e.id) != nil, !busy.contains(e.url) else { return }
+            let hostId = e.kind == .hosted ? e.hostId : nil
+            if let hostId, !beginStoppingOrDeleting(model, hostId) { return }
+            busy.insert(e.url)
+            cancelSignIn(e.url)
             var wipe: (status: Int, error: String?)?
             if let hostId {
                 // Stops it if it runs (every token revoked), then deletes its folder on this Mac.
@@ -670,17 +691,13 @@ final class CloudAccount: ObservableObject {
         return CloudMove.destinations(model.prefs.clouds, targetID: targetID).filter { available.contains($0.id) }
     }
 
-    private func confirmMove(title: String, message: String) async -> Bool {
-        await withCheckedContinuation { done in
-            RunLoop.main.perform { MainActor.assumeIsolated {
-                let alert = NSAlert()
-                alert.messageText = title
-                alert.informativeText = message
-                alert.addButton(withTitle: "Move")
-                alert.addButton(withTitle: "Cancel")
-                done.resume(returning: alert.runModal() == .alertFirstButtonReturn)
-            } }
-        }
+    private func confirmMove(on parent: NSWindow?, title: String, message: String) async -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "Move")
+        alert.addButton(withTitle: "Cancel")
+        return await CloudAlert.response(alert, on: parent) == .alertFirstButtonReturn
     }
 
     private func afterFileWrites(_ model: CanvasModel, _ action: @escaping @MainActor () async -> Void) {
@@ -713,13 +730,13 @@ final class CloudAccount: ObservableObject {
             }
             let chosen: CloudEntry
             if choices.count == 1 {
-                guard await self.confirmMove(
+                guard await self.confirmMove(on: model.webView.window,
                     title: "Move \(HomeLogic.name(package.path)) to \(HomeLogic.cloudName(first))?",
                     message: "Everyone in this Cloud can open its files. The verified local package goes to the Trash."
                 ) else { return }
                 chosen = first
             } else {
-                guard let picked = await CloudAccount.pickOutsideTask(choices, move: true) else { return }
+                guard let picked = await CloudAccount.pick(choices, on: model.webView.window, move: true) else { return }
                 chosen = picked
             }
             guard self.busy.insert(chosen.url).inserted else { return }
@@ -746,7 +763,7 @@ final class CloudAccount: ObservableObject {
         afterFileWrites(model) {
             guard self.busy.insert(cloud.url).inserted else { return }
             defer { self.busy.remove(cloud.url) }
-            guard await self.confirmMove(title: "Move \(file.name) to Local Files?",
+            guard await self.confirmMove(on: model.webView.window, title: "Move \(file.name) to Local Files?",
                                          message: "Everyone in this Cloud loses access to it. Votes and timers stay in the Cloud.") else { return }
             let fm = FileManager.default
             guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
@@ -787,21 +804,23 @@ final class CloudAccount: ObservableObject {
         guard let file = selectedFile ?? model.currentFile else { model.flash("Open a Canvas file first"); return }
         Task {
             await refresh(model, fresh: true)
-            let summary = CommentsRead.summary(try? Data(contentsOf: URL(fileURLWithPath: file + "/comments.json")))
+            let server = await Task.detached {
+                CommentsRead.summary(try? Data(contentsOf: URL(fileURLWithPath: file + "/comments.json"))).server
+            }.value
             var to: CloudEntry?
-            if let server = summary.server, entry(model, url: CloudURL.clean(server) ?? server) == nil {
+            if let server, entry(model, url: CloudURL.clean(server) ?? server) == nil {
                 // Shared to a Cloud this Canvas no longer has: it stays there (a file keeps its Cloud) and does not sync.
                 model.flash("This file is shared to a Cloud that is not in your list. Add that Cloud again to sync it.")
                 return
             }
-            if summary.server == nil {
+            if server == nil {
                 let can = CloudShare.candidates(model.prefs.clouds, status: states.mapValues { ($0.status, $0.role) })
                 if can.isEmpty {
                     model.flash(model.prefs.clouds.isEmpty ? "Add a Cloud first" : "None of your Clouds can take this file now. Sign in, or ask for editor access.")
                     if model.prefs.clouds.isEmpty { model.showHome(); AddCloudPanel.shared.show(model) } else { SettingsWindow.shared.show(model, tab: .cloud) }
                     return
                 }
-                guard let pick = can.count == 1 ? can[0] : await CloudAccount.pickOutsideTask(can) else { return }
+                guard let pick = can.count == 1 ? can[0] : await CloudAccount.pick(can, on: model.webView.window) else { return }
                 to = pick
             }
             var query = [URLQueryItem(name: "file", value: file)]
@@ -825,16 +844,7 @@ final class CloudAccount: ObservableObject {
     }
 
     /// Which Cloud: a short question with the Clouds in a menu (the first one chosen). Nil when cancelled.
-    /// The question from inside a Task. Its modal loop runs from the run loop, not from this Task's main-actor job:
-    /// run from the job, the main actor stays busy until the question closes and every other main-actor job (the
-    /// bridge, the page, QA) waits, so the app stops answering.
-    static func pickOutsideTask(_ clouds: [CloudEntry], move: Bool = false) async -> CloudEntry? {
-        await withCheckedContinuation { (done: CheckedContinuation<CloudEntry?, Never>) in
-            RunLoop.main.perform { MainActor.assumeIsolated { done.resume(returning: pick(clouds, move: move)) } }
-        }
-    }
-
-    static func pick(_ clouds: [CloudEntry], move: Bool = false) -> CloudEntry? {
+    private static func pick(_ clouds: [CloudEntry], on parent: NSWindow?, move: Bool = false) async -> CloudEntry? {
         let a = NSAlert()
         a.messageText = move ? "Move file to which Cloud?" : "Share comments to which Cloud?"
         a.informativeText = move ? "Everyone in this Cloud can open its files. The verified local package goes to the Trash." : "Everyone in that Cloud can read the comments on this file."
@@ -842,7 +852,7 @@ final class CloudAccount: ObservableObject {
         a.accessoryView = menu
         a.addButton(withTitle: move ? "Move" : "Share")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        guard await CloudAlert.response(a, on: parent) == .alertFirstButtonReturn else { return nil }
         return CloudSharePicker.selected(menu, in: clouds)
     }
 
@@ -1005,8 +1015,10 @@ struct CloudSettings: View {
                     FieldBox {
                         Image(systemName: "magnifyingglass").glyph(GlyphSize.field).foregroundStyle(Palette.mutedFg)
                         TextField("Filter \(all.count) Clouds", text: $filter).textFieldStyle(.plain).font(Typography.body)
-                            .accessibilityLabel("Filter Clouds").qaID("cloud-filter")
+                            .accessibilityLabel("Filter Clouds")
                     }
+                    .frame(maxWidth: .infinity)
+                    .qaID("cloud-filter", label: "Filter Clouds")
                 } else {
                     Text(all.isEmpty ? "No Clouds yet" : all.count == 1 ? "1 Cloud" : "\(all.count) Clouds")
                         .font(Typography.body).foregroundStyle(Palette.mutedFg).qaText(all.isEmpty ? "No Clouds yet" : "Clouds")
@@ -1027,7 +1039,8 @@ struct CloudSettings: View {
                     if shown.count > CloudSettings.visibleRows {
                         ScrollView { rows }.frame(height: CGFloat(CloudSettings.visibleRows) * 46).scrollIndicators(.automatic)
                         SettingsDivider()
-                        Text("\(shown.count - CloudSettings.visibleRows) more, scroll or filter").font(Typography.micro).foregroundStyle(Palette.mutedFg)
+                        let more = "\(shown.count - CloudSettings.visibleRows) more, scroll or filter"
+                        Text(more).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(more)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
                     } else if shown.isEmpty {
                         Text("No Clouds match \u{201C}\(filter)\u{201D}").font(Typography.body).foregroundStyle(Palette.mutedFg)
