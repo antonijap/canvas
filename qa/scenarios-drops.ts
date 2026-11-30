@@ -231,13 +231,17 @@ async function dropEvidence(t: T, issue: number, name: string) {
 
 const shellImage = (name: string, w: number, h: number) => ({ name, type: "image/png", data: gradientPng(w, h).toString("base64") });
 const shellCommand = (t: T, command: object) => t.ev(`window.canvasCmd(${JSON.stringify(command)})`);
+async function finderDrop(t: T, at: { x: number; y: number }, files: ReturnType<typeof shellImage>[], cmd = false) {
+  const drop = await t.ev(`window.canvasHost.drops.captureImageDrop(${at.x}, ${at.y}, ${cmd})`);
+  await shellCommand(t, { cmd: "dropImages", drop, files });
+}
 
 sc("drops", "Finder handoff places image layers inside the frame in one undo step", { covers: ["image-drop:in-frame", "image-drop:many"], skip: { visual: "saves the dropped images before undo to the issue evidence folder" } }, async (t: T) => {
   await t.focus("lay_auto");
   const at = await t.center("fr_plain");
   const before = (t.node("fr_plain")!.children ?? []).length;
   const files = [shellImage("Sunset.png", 60, 40), shellImage("Second shot.png", 40, 30)];
-  await shellCommand(t, { cmd: "dropImages", at, files });
+  await finderDrop(t, at, files);
   await t.waitFor(`window.canvasHost.selection().length === 2`, "both Finder images selected");
   await t.flush();
   const kids = t.node("fr_plain")!.children!.slice(before);
@@ -251,6 +255,40 @@ sc("drops", "Finder handoff places image layers inside the frame in one undo ste
   t.eq(t.node("fr_plain")!.children!.length, before, "one undo removes both layers");
   await t.redo();
   t.eq(t.node("fr_plain")!.children!.length, before + 2, "one redo restores both layers");
+  t.subject = ["lay_auto"];
+});
+
+sc("drops", "Finder image stays in the original frame when the page changes during upload", { covers: ["image-drop:in-frame"], skip: { visual: "saves the original frame to the issue evidence folder" } }, async (t: T) => {
+  await t.focus("lay_auto");
+  const { page, other, at } = await t.ev<{ page: string; other: string; at: { x: number; y: number } }>(`(() => {
+    const host = window.canvasHost, frame = host.worldRectOf("fr_plain"), cam = host.cam;
+    return {
+      page: host.page, other: host.pages.find((p) => p.id !== host.page).id,
+      at: { x: host.viewBox.l + cam.x + (frame.x + 50) * cam.z, y: host.viewBox.t + cam.y + (frame.y + 50) * cam.z },
+    };
+  })()`);
+  await t.ev(`(() => {
+    const fetch = window.fetch;
+    window.fetch = (...args) => {
+      if (!String(args[0]).startsWith("/api/images?")) return fetch(...args);
+      window.fetch = fetch;
+      return new Promise((resolve) => { window.releaseImageUpload = () => resolve(fetch(...args)); });
+    };
+  })()`);
+  await finderDrop(t, at, [shellImage("Page switch.png", 20, 20)]);
+  await t.waitFor("typeof window.releaseImageUpload === 'function'", "the upload to pause");
+  await t.showPage(other);
+  t.eq(await t.ev('window.canvasHost.worldRectOf("fr_plain")'), null, "the original frame is no longer drawn");
+  await t.ev("window.releaseImageUpload()");
+  await t.waitFor(`fetch(window.canvasHost.api("/api/node") + "&id=fr_plain&depth=1").then((r) => r.json()).then((j) => j.node.children.some((n) => n.name === "Page switch"))`, "the original frame to receive the image");
+  await t.flush();
+  const image = t.node("fr_plain")!.children!.find((n) => n.name === "Page switch")!;
+  t.eq([image.x, image.y], [40, 40], "the image uses its original frame-local coordinates");
+  t.ok(!(await t.sel()).includes(image.id!), "the other page does not select the image");
+  await t.showPage(page);
+  await t.focus("lay_auto");
+  await t.waitFor("window.canvasHost.engineView.imagesPending() === 0", "the image to decode");
+  await dropEvidence(t, 2, "image-after-page-switch");
   t.subject = ["lay_auto"];
 });
 
@@ -315,7 +353,7 @@ sc("drops", "Finder handoff Cmd highlights and fills the layer under the pointer
   await shellCommand(t, { cmd: "imageDrag" });
   t.eq(await dropOutline(t), null, "exiting clears the outline");
   await move(true);
-  await shellCommand(t, { cmd: "dropImages", at, meta: true, files: [shellImage("Ellipse photo.png", 80, 50)] });
+  await finderDrop(t, at, [shellImage("Ellipse photo.png", 80, 50)], true);
   await t.waitFor(`window.canvasHost.selection().includes("rz_ell")`, "the filled ellipse selected");
   await t.flush();
   const fill = t.node("rz_ell")!.fill;

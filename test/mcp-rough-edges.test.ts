@@ -89,12 +89,12 @@ describe("which copy of the code a server runs", () => {
     assert.notEqual(codeRootId("/a/canvas/src"), codeRootId("/b/canvas/src"));
   });
 
-  test("a different copy reports its version and restartStale leaves it alone", async () => {
+  test("a different copy with matching code is identified and restartStale leaves it alone", async () => {
     const c = await connect({ CANVAS_MCP_WANT_VERSION: "000000000000", CANVAS_MCP_WANT_ROOT: "ffffffffffff" });
     const st = await call("canvas_status", {}, c);
     assert.equal(st.json.server.stale, undefined);
     assert.equal(st.json.server.otherCopy, true);
-    assert.match(st.json.server.note, /Restart this agent session/);
+    assert.match(st.json.server.note, /The running server is another copy of Canvas/);
     const l = await call("launch_canvas", { mode: "server", restartStale: true }, c);
     assert.equal(l.isError, false, l.text);
     assert.equal(l.json.server.replaced, false);
@@ -102,12 +102,6 @@ describe("which copy of the code a server runs", () => {
     assert.equal((await fetch(`${base}/health`)).ok, true);
   });
 
-  test("a version mismatch in the same folder asks the agent to restart", async () => {
-    const c = await connect({ CANVAS_MCP_WANT_VERSION: "000000000000" });
-    const st = await call("canvas_status", {}, c);
-    assert.match(st.json.server.note, /Restart this agent session/);
-    assert.equal(st.json.server.otherCopy, undefined);
-  });
 });
 
 describe("disk answers", () => {

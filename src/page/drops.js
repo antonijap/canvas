@@ -92,12 +92,12 @@ if (host) {
   const track = (p) => (host.trackWrite ? host.trackWrite(p) : p);
 
   /** Put `fill` on top of layer `id`'s fills (one write: an override inside an instance). */
-  function applyFill(id, fill) {
+  function applyFill(id, fill, page = host.page) {
     return track((async () => {
       const n = await fetch(host.api("/api/node") + "&id=" + encodeURIComponent(id) + "&depth=0").then(json);
       const cur = n.node && n.node.fill !== undefined ? n.node.fill : n.resolved ? n.resolved.fill : undefined;
       await post("/api/update", { file: host.file, id, props: { fill: withFill(cur, fill) }, ...(n.revision ? { expectedRevision: n.revision } : {}) });
-      host.selectId(id);
+      if (host.page === page) host.selectId(id);
     })()).catch((err) => toast("Could not fill: " + err.message));
   }
 
@@ -112,10 +112,9 @@ if (host) {
     return out;
   }
 
-  /** Image layers for `imgs` around world point `at`, in frame `parent` (null: the canvas). One write. */
-  async function addImageLayers(imgs, at, parent, { page = host.page, absolute = false } = {}) {
-    const pr = parent ? host.worldRectOf(parent) : null;
-    const spots = imageDropSpots(imgs, at, pr);
+  /** Image layers around the captured point, in the coordinates of the frame or canvas. One write. */
+  async function addImageLayers(imgs, { at, origin, parent, page, absolute = false }) {
+    const spots = imageDropSpots(imgs, at, origin);
     const nodes = imgs.map((m, i) => ({
       type: "rectangle", name: m.name, x: spots[i].x, y: spots[i].y, width: spots[i].w, height: spots[i].h, fill: imageFill(m.url),
       ...(absolute ? { layoutPosition: "absolute" } : {}),
@@ -125,26 +124,34 @@ if (host) {
     return r;
   }
 
-  async function dropFiles(files, cx, cy, cmd) {
-    if (!host.file || !host.cam) return;
-    const images = files.filter(isImageFile);
-    if (!images.length) { toast(files.length ? "Only images (PNG, JPEG, GIF, WebP, SVG) can be dropped on the canvas" : "Nothing to drop"); return; }
+  function captureImageDrop(cx, cy, cmd) {
+    hide();
+    if (!host.file || !host.cam) return null;
     const chain = chainAt(cx, cy);
     const target = imageDropTarget(chain, typeOf, cmd);
     const parent = target ? null : dropParent(chain, infoOf, !!host.hand);
+    const rect = parent ? host.worldRectOf(parent) : null;
+    const origin = rect ? { x: rect.x, y: rect.y } : null;
     const absolute = !!parent && layoutOf(drawnFrame(parent)) !== "none";
-    const page = host.page;
-    const at = toWorld(cx, cy);
+    return { file: host.file, page: host.page, at: toWorld(cx, cy), target, parent, origin, absolute };
+  }
+
+  function dropCapturedImages(files, drop) {
+    if (!drop || drop.file !== host.file) return;
+    const images = files.filter(isImageFile);
+    if (!images.length) { toast(files.length ? "Only images (PNG, JPEG, GIF, WebP, SVG) can be dropped on the canvas" : "Nothing to drop"); return; }
     return track((async () => {
-      const imgs = await upload(target ? images.slice(0, 1) : images);
+      const imgs = await upload(drop.target ? images.slice(0, 1) : images);
       if (!imgs.length) return;
-      if (target) {
-        await applyFill(target, imageFill(imgs[0].url));
+      if (drop.target) {
+        await applyFill(drop.target, imageFill(imgs[0].url), drop.page);
         return;
       }
-      await addImageLayers(imgs, at, parent, { page, absolute });
+      await addImageLayers(imgs, drop);
     })()).catch((err) => toast("Could not add the image: " + err.message));
   }
+
+  const dropFiles = (files, cx, cy, cmd) => dropCapturedImages(files, captureImageDrop(cx, cy, cmd));
 
   /**
    * Images added without a pointer (Cmd+V of a picture, Place Image): image layers side by side in the middle of the
@@ -160,10 +167,11 @@ if (host) {
     const parent = info && info.type === "frame" && !info.instance ? sel : null;
     const pr = parent ? host.worldRectOf(parent) : null;
     const at = pr ? { x: pr.x + pr.w / 2, y: pr.y + pr.h / 2 } : mid;
+    const drop = { at, origin: pr ? { x: pr.x, y: pr.y } : null, parent, page: host.page };
     return track((async () => {
       const imgs = await upload(files);
       if (!imgs.length) { toast(files.length ? "Only images (PNG, JPEG, GIF, WebP, SVG) can be placed" : "Nothing to place"); return; }
-      await addImageLayers(imgs, at, parent);
+      await addImageLayers(imgs, drop);
     })()).catch((err) => toast(`Could not ${what} the image: ` + err.message));
   }
   /** A pasted image (bytes, its type): one image layer in the middle of the view, in the selected frame if any. */
@@ -213,6 +221,7 @@ if (host) {
     },
     hide,
     targetAt,
+    captureImageDrop,
     dropFiles,
     pasteImage,
     placeImages,
@@ -375,11 +384,11 @@ if (host) {
       else hide();
       return;
     }
-    if (c.cmd === "dropImages") hide();
     if ((c.cmd === "placeImages" || c.cmd === "dropImages") && Array.isArray(c.files)) {
       try {
         const files = c.files.filter((f) => f && typeof f.data === "string").map((f) => new File([b64bytes(f.data)], f.name || "Image.png", { type: f.type || "image/png" }));
         if (c.cmd === "placeImages") placeImages(files, "place");
+        else if (c.drop) dropCapturedImages(files, c.drop);
         else if (hasPoint(c)) dropFiles(files, c.at.x, c.at.y, c.meta === true);
       } catch (err) { toast("Could not add the image: " + err.message); }
       return;

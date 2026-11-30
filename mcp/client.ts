@@ -59,8 +59,8 @@ function seeBoot(b: unknown) {
  * replaces the files later does not change what runs here. With the copy it comes from (codeRootId), the server tells
  * an MCP of its own copy whose code is gone (older: its agent session must restart) from another copy's (src/onboarding.ts).
  */
-const LOADED_VERSION = mcpCodeVersion(fileURLToPath(new URL("../src/", import.meta.url)));
-const LOADED_ROOT = codeRootId(fileURLToPath(new URL("../src/", import.meta.url)));
+const LOADED_VERSION = mcpCodeVersion();
+const LOADED_ROOT = codeRootId();
 /** Who asks, on every request: the agent's name and this MCP's code version and copy. */
 const who = (): Record<string, string> => ({ "x-canvas-mcp-version": LOADED_VERSION, "x-canvas-mcp-root": LOADED_ROOT, ...(AGENT ? { "x-canvas-agent": AGENT } : {}) });
 /** Reads say who asks (x-canvas-mcp: the session), so the Welcome card and Settings > Agents can show "Connected". */
@@ -164,22 +164,24 @@ const LOADED_SERVER_VERSION = codeVersion();
 export const wantVersion = (): string => process.env.CANVAS_MCP_WANT_VERSION || LOADED_SERVER_VERSION;
 
 const wantRoot = (): string => process.env.CANVAS_MCP_WANT_ROOT || LOADED_ROOT;
+const isOtherCopy = (h: Health) => Boolean(h.root) && h.root !== wantRoot();
 
 export const UPDATE_NOTE = "Canvas was updated. Restart this agent session to use the new version.";
 const OTHER_COPY_NOTE = "The running server is another copy of Canvas, usually the installed app.";
 
 export function serverCompatibility(h: Health): { otherCopy?: true; note?: string } {
-  const otherCopy = Boolean(h.root) && h.root !== wantRoot();
-  const versionDiffers = h.version !== wantVersion() || (h.mcpVersion !== undefined && h.mcpVersion !== LOADED_VERSION);
-  return {
-    ...(otherCopy ? { otherCopy: true } : {}),
-    ...(versionDiffers ? { note: UPDATE_NOTE } : otherCopy ? { note: OTHER_COPY_NOTE } : {}),
-  };
+  const otherCopy = isOtherCopy(h);
+  const versionDiffers = h.mcpVersion === undefined ? h.version !== LOADED_SERVER_VERSION : h.mcpVersion !== LOADED_VERSION;
+  const result: { otherCopy?: true; note?: string } = otherCopy ? { otherCopy: true } : {};
+  if (mcpCodeVersion() !== LOADED_VERSION) result.note = UPDATE_NOTE;
+  else if (versionDiffers) result.note = `This agent's Canvas tools are version ${LOADED_VERSION}, the Canvas app is version ${h.mcpVersion ?? h.version}.`;
+  else if (otherCopy) result.note = OTHER_COPY_NOTE;
+  return result;
 }
 
 // A server can be replaced only if this MCP has the current files and the server is from the same copy.
 export function canReplaceServer(h: Health): boolean {
-  return !serverCompatibility(h).otherCopy && h.version !== wantVersion() && wantVersion() === codeVersion();
+  return !isOtherCopy(h) && h.version !== wantVersion() && wantVersion() === codeVersion() && mcpCodeVersion() === LOADED_VERSION;
 }
 
 export type Status = {

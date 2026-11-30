@@ -114,9 +114,11 @@ func parseColor(_ s: String) -> Color? {
 
 /// Finder file URLs reach AppKit. Hand the images directly to the document page.
 final class CanvasWebView: WKWebView {
+    private let base: URL
     private var draggedImages: [URL] = []
 
-    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+    init(frame: CGRect, configuration: WKWebViewConfiguration, base: URL) {
+        self.base = base
         super.init(frame: frame, configuration: configuration)
         if !registeredDraggedTypes.contains(.fileURL) { registerForDraggedTypes(registeredDraggedTypes + [.fileURL]) }
     }
@@ -162,11 +164,11 @@ final class CanvasWebView: WKWebView {
             defer { draggedImages = [] }
             let meta = NSEvent.modifierFlags.contains(.command)
             let point = imageDragPoint(sender)
-            guard canDropImages, let files = imageFileArguments(draggedImages) else {
+            guard canDropImages else {
                 clearImageDrag()
                 return false
             }
-            evaluateJavaScript("window.canvasCmd?.({cmd:'dropImages',at:{x:\(point.x),y:\(point.y)},meta:\(meta),files:\(files)})")
+            dropImages(draggedImages, at: point, firstOnly: meta)
             return true
         }
         syncDragCommand()
@@ -178,6 +180,21 @@ final class CanvasWebView: WKWebView {
         if !draggedImages.isEmpty { draggedImages = []; clearImageDrag(); return }
         super.draggingExited(sender)
         endDragCommand()
+    }
+
+    private func dropImages(_ urls: [URL], at point: CGPoint, firstOnly: Bool) {
+        callAsyncJavaScript(
+            "return window.canvasHost?.drops?.captureImageDrop(x, y, cmd) ?? null",
+            arguments: ["x": point.x, "y": point.y, "cmd": firstOnly], in: nil, in: .page
+        ) { [weak self] result in
+            guard self != nil, let drop = try? result.get() as? [String: Any] else { return }
+            Task { [weak self] in
+                let files = await ImageFiles.forDrop(urls, firstOnly: firstOnly)
+                _ = try? await self?.callAsyncJavaScript(
+                    "window.canvasCmd?.({cmd: 'dropImages', drop, files})",
+                    arguments: ["drop": drop, "files": files], in: nil, contentWorld: .page)
+            }
+        }
     }
 
     private func clearImageDrag() { evaluateJavaScript("window.canvasCmd?.({cmd:'imageDrag'})") }
@@ -395,7 +412,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
 
     init(configuration: WKWebViewConfiguration, base: URL) {
         self.configuration = configuration
-        self.webView = CanvasWebView(frame: .zero, configuration: configuration)
+        self.webView = CanvasWebView(frame: .zero, configuration: configuration, base: base)
         self.base = base
         super.init()
         fonts.onRefresh = { [weak self] force in
@@ -881,7 +898,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
                 if let k = oldKey { live[k] = nil; liveOrder.removeAll { $0 == k } }
                 wv = old
             } else {
-                wv = CanvasWebView(frame: .zero, configuration: configuration)
+                wv = CanvasWebView(frame: .zero, configuration: configuration, base: base)
                 onNewWebView?(wv!)
             }
             live[key] = wv

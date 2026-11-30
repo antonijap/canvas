@@ -573,21 +573,11 @@ func pasteboardImage() -> (data: Data, name: String, type: String)? {
 /// QA builds: the files Place Image takes instead of showing the open panel (QA.swift qa.choose). Nil: the panel.
 nonisolated(unsafe) var qaChosenFiles: [String]? = nil
 
-/// Finder and Place Image hand the page bytes and names, without local paths.
-func imageFileArguments(_ urls: [URL]) -> String? {
-  let max = 50 * 1024 * 1024
-  let parts = PasteImage.imageFiles(urls).compactMap { u -> String? in
-    guard let values = try? u.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
-          let size = values.fileSize, size > 0, size <= max,
-          let d = try? Data(contentsOf: u), !d.isEmpty, d.count <= max else { return nil }
-    return "{name:\(jsString(u.lastPathComponent)),type:\(jsString(PasteImage.mime(u.pathExtension))),data:'\(d.base64EncodedString())'}"
-  }
-  return parts.isEmpty ? nil : "[\(parts.joined(separator: ","))]"
-}
-
 /// Place Image offers at most 20 images at a time.
 func placeImagesCommand(_ urls: [URL]) -> String? {
-  imageFileArguments(Array(urls.prefix(20))).map { "{cmd:'placeImages',files:\($0)}" }
+  let files = ImageFiles.arguments(Array(urls.prefix(20)), batchLimit: 20 * ImageFiles.fileLimit)
+  guard !files.isEmpty, let data = try? JSONSerialization.data(withJSONObject: files) else { return nil }
+  return "{cmd:'placeImages',files:\(String(decoding: data, as: UTF8.self))}"
 }
 
 final class StructureActions: NSObject, NSMenuItemValidation {

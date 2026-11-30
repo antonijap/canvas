@@ -133,52 +133,89 @@ final class CloudAccount: ObservableObject {
 
     private var nextRefresh = 0
     private var appliedRefresh = 0
+    private var statusRetries: [String: (entry: CloudEntry, task: Task<Void, Never>)] = [:]
+    private let statusResponse: (URLRequest) async -> (Data, Int)?
+
+    init(statusResponse: @escaping (URLRequest) async -> (Data, Int)? = { request in
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return nil }
+        return (data, http.statusCode)
+    }) {
+        self.statusResponse = statusResponse
+    }
 
     /// Every Cloud's status in one ask. `fresh` asks the Clouds again once their answers are 3 s old (on open and when
     /// Canvas comes to the front); otherwise a connected answer is reused for a minute (src/cloud.ts STATUS_REUSE_MS).
     /// An answer for a Cloud removed meanwhile is dropped.
     func refresh(_ model: CanvasModel, fresh: Bool = false) async {
+        await refresh(base: model.base, clouds: { model.prefs.clouds }, fresh: fresh)
+    }
+
+    func refresh(base: URL, clouds: @escaping () -> [CloudEntry], fresh: Bool) async {
         nextRefresh += 1
         let request = nextRefresh
-        let requested = Dictionary(uniqueKeysWithValues: model.prefs.clouds.map { ($0.url, ($0.id, $0.devEmail)) })
-        // The shell posts list edits asynchronously. Home must not cache the old, empty list for 30 seconds.
-        if let last = model.prefs.clouds.last {
-            guard await waitListed(model, last.url), !Task.isCancelled else { return }
-        }
-        var c = URLComponents(url: model.base.appendingPathComponent("api/cloud/status"), resolvingAgainstBaseURL: false)!
-        if fresh { c.queryItems = [URLQueryItem(name: "fresh", value: "1")] }
-        var req = URLRequest(url: c.url!)
-        req.timeoutInterval = 15
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let list = j["clouds"] as? [[String: Any]] else { return }
+        let requested = Dictionary(uniqueKeysWithValues: clouds().map { ($0.url, $0) })
+        guard let response = await cloudStatus(base, fresh: fresh),
+              let list = response["clouds"] as? [[String: Any]] else { return }
         // Home, Settings and sign-in can poll at once. A slow reply must not undo newer status or
         // publish an answer for an entry or email that changed while the request was in flight.
         guard !Task.isCancelled, request > appliedRefresh else { return }
         appliedRefresh = request
-        let now = Dictionary(uniqueKeysWithValues: model.prefs.clouds.map { ($0.url, ($0.id, $0.devEmail)) })
+        let now = Dictionary(uniqueKeysWithValues: clouds().map { ($0.url, $0) })
         var next: [String: CloudState] = [:]
         for c in list {
-            if let url = c["url"] as? String, let config = now[url], let sent = requested[url], config == sent {
+            if let url = c["url"] as? String, let config = now[url], config == requested[url] {
                 next[url] = CloudState(c)
             }
         }
+        for (url, retry) in statusRetries where next[url] != nil || now[url] != retry.entry {
+            retry.task.cancel()
+            statusRetries[url] = nil
+        }
+        let missing = now.values.filter { next[$0.url] == nil && requested[$0.url] == $0 }
         // A Cloud the server does not list yet (just added, its state not posted) keeps its last answer.
         for (url, s) in states where now[url] != nil && next[url] == nil { next[url] = s }
         if next != states { states = next }
+        // The shell posts list edits asynchronously. Retry missing rows without holding up host status or Home.
+        for entry in missing where statusRetries[entry.url] == nil {
+            let url = entry.url
+            let task = Task {
+                defer { if !Task.isCancelled { statusRetries[url] = nil } }
+                let current = { clouds().first { $0.url == url } == entry }
+                guard let row = await pollStatus(base, url: url, fresh: fresh, isCurrent: current) else { return }
+                let state = CloudState(row)
+                if states[url] != state { states[url] = state }
+            }
+            statusRetries[url] = (entry, task)
+        }
     }
 
-    /// Waits (up to 3 s) until the server has the shell's list with `url` in it (Bridge.swift posts the state 100 ms
-    /// after a change). False if it never does.
+    /// Waits until the server has the shell's list with `url` in it. Bridge.swift posts state 100 ms after a change.
     func waitListed(_ model: CanvasModel, _ url: String) async -> Bool {
+        await pollStatus(model.base, url: url, fresh: false, isCurrent: { true }) != nil
+    }
+
+    private func pollStatus(_ base: URL, url: String, fresh: Bool, isCurrent: () -> Bool) async -> [String: Any]? {
         for _ in 0..<30 {
-            var c = URLComponents(url: model.base.appendingPathComponent("api/cloud/status"), resolvingAgainstBaseURL: false)!
-            c.queryItems = [URLQueryItem(name: "url", value: url)]
-            var req = URLRequest(url: c.url!)
-            req.timeoutInterval = 5
-            if let (_, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 { return true }
+            guard !Task.isCancelled, isCurrent() else { return nil }
+            if let row = await cloudStatus(base, url: url, fresh: fresh), row["url"] as? String == url {
+                return !Task.isCancelled && isCurrent() ? row : nil
+            }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return false
+        return nil
+    }
+
+    private func cloudStatus(_ base: URL, url: String? = nil, fresh: Bool) async -> [String: Any]? {
+        var c = URLComponents(url: base.appendingPathComponent("api/cloud/status"), resolvingAgainstBaseURL: false)!
+        var query: [URLQueryItem] = []
+        if let url { query.append(URLQueryItem(name: "url", value: url)) }
+        if fresh { query.append(URLQueryItem(name: "fresh", value: "1")) }
+        if !query.isEmpty { c.queryItems = query }
+        var req = URLRequest(url: c.url!)
+        req.timeoutInterval = url == nil ? 15 : 5
+        guard let (data, code) = await statusResponse(req), code == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     // MARK: Adding
