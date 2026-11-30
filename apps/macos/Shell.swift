@@ -512,10 +512,15 @@ struct TopBar: View {
                 }
                 .onPreferenceChange(TabWidthKey.self) { tabWidths = $0 }
             }
-            TopBarIconButton(symbol: "plus", help: "New file", shortcut: "\u{2318}N",
-                             width: ToolbarButtonStyle.newTabWidth) { model.newCanvas() }
-                .qaID("tab-new", label: "New file")
-                .padding(.leading, files.isEmpty ? 0 : -gap)
+            // The tab's close button's size and glyph, one chip gap after the last tab.
+            Button { model.newCanvas() } label: {
+                Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
+            }
+            .buttonStyle(ToolbarButtonStyle(height: ToolbarButtonStyle.newTabWidth, width: ToolbarButtonStyle.newTabWidth, topBarSymbol: "plus"))
+            .chromeHelp("New file", shortcut: "\u{2318}N")
+            .accessibilityLabel("New file")
+            .topBarChip()
+            .qaID("tab-new", label: "New file")
         }
     }
 

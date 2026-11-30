@@ -127,7 +127,7 @@ sc("tabs", "Top bar chips align and show selected and hover fills", { covers: ["
     ]);
     const chips = [...leading, ...trailing];
     for (const chip of chips) {
-      t.near(chip.h, METRICS.toolbarControl, 0.5, (chip.label ?? chip.id) + " chip height");
+      t.near(chip.h, chip === plus ? 20 : METRICS.toolbarControl, 0.5, (chip.label ?? chip.id) + " chip height");
       t.near(midY(chip), midY(home), 0.5, (chip.label ?? chip.id) + " chip sits on the row center");
     }
     const first = leading[0];
@@ -143,7 +143,7 @@ sc("tabs", "Top bar chips align and show selected and hover fills", { covers: ["
       for (let i = 1; i < group.length; i++) {
         const left = group[i - 1].x + group[i - 1].w;
         const right = group[i].x;
-        t.near(right - left, group[i] === plus ? 0 : 4, 0.5, (group[i].label ?? group[i].id) + " chip gap");
+        t.near(right - left, 4, 0.5, (group[i].label ?? group[i].id) + " chip gap");
         for (let x = left + 0.5; x < right; x++) {
           for (const y of [3, midY(home), 34]) {
             t.near(read(x, y), read(emptyX, y), 3, "the gap has no separator or control fill");

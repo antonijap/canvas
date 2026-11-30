@@ -223,8 +223,7 @@ struct TopBarIconButton: View {
 
 struct ToolbarButtonStyle: ButtonStyle {
     static let chipGap: CGFloat = 4
-    /// The New file button after the last tab. Its plus is 12 pt wide, so this width leaves one chipGap of clear
-    /// space on each side of it; pulled left by chipGap, the plus itself sits one chipGap from the tab.
+    /// The New file button after the last tab: the size of a tab's close button (20 pt square), one chipGap after the tab.
     static let newTabWidth: CGFloat = 20
 
     var active = false
