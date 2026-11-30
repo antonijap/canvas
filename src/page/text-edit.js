@@ -33,6 +33,7 @@ import * as SP from "./text-spans.js";
 import * as PA from "./text-paras.js";
 import { typeStep } from "./shortcuts-logic.js";
 import { patchField } from "./text-patch.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 export const DEFAULT_SIZE = 13; // the engine's default for text without fontSize (engine/src/text.rs)
 export const DEFAULT_LINE_HEIGHT = 1.45; // and without lineHeight
@@ -895,8 +896,9 @@ export function attach(host) {
     tb.className = "tb";
     wrap.appendChild(tb);
     const ta = document.createElement("div");
+    disableTextSuggestions(ta);
     ta.className = "f";
-    for (const [k, v] of Object.entries({ contenteditable: "plaintext-only", spellcheck: "false", autocomplete: "off", autocorrect: "off", autocapitalize: "off", role: "textbox", "aria-multiline": "true", "aria-label": "Text" })) ta.setAttribute(k, v);
+    for (const [k, v] of Object.entries({ contenteditable: "plaintext-only", spellcheck: "false", role: "textbox", "aria-multiline": "true", "aria-label": "Text" })) ta.setAttribute(k, v);
     tb.appendChild(ta);
     // The field holds the text and has focus from the start: an edit ended (Esc, a click away, another file)
     // while the fonts still load ends with the text as it was, never empty (which deleted the layer), and keys

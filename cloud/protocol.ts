@@ -225,6 +225,7 @@ export type ServerMessage =
 /** GET /v1/info, open to anyone who passed Access: what this server is and can do. */
 export interface ServerInfo {
   protocol: number;
+  filesProtocol?: number;
   /** The server template's version, e.g. "0.1.0". */
   server: string;
   capabilities: string[];

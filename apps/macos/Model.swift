@@ -112,18 +112,92 @@ func parseColor(_ s: String) -> Color? {
     return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
 }
 
-/// The canvas's web view: every drag update over it tells the page whether Command is held (main.swift
-/// syncDragCommand), so a Cmd-drop can fill the layer under the pointer.
+/// Finder file URLs reach AppKit. Hand the images directly to the document page.
 final class CanvasWebView: WKWebView {
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { syncDragCommand(); return super.draggingEntered(sender) }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { syncDragCommand(); return super.draggingUpdated(sender) }
+    private let base: URL
+    private var draggedImages: [URL] = []
+
+    init(frame: CGRect, configuration: WKWebViewConfiguration, base: URL) {
+        self.base = base
+        super.init(frame: frame, configuration: configuration)
+        if !registeredDraggedTypes.contains(.fileURL) { registerForDraggedTypes(registeredDraggedTypes + [.fileURL]) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("CanvasWebView is created in code") }
+
+    private var canDropImages: Bool { DocURL.isDocumentPage(url, base: base) }
+
+    private func imageDragPoint(_ sender: NSDraggingInfo) -> CGPoint {
+        PasteImage.dropPoint(convert(sender.draggingLocation, from: nil), in: bounds, flipped: isFlipped)
+    }
+
+    private func updateImageDrag(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let point = imageDragPoint(sender)
+        let meta = NSEvent.modifierFlags.contains(.command)
+        evaluateJavaScript("window.canvasCmd?.({cmd:'imageDrag',at:{x:\(point.x),y:\(point.y)},meta:\(meta)})")
+        return .copy
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if sender.draggingSource == nil, canDropImages {
+            let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            draggedImages = PasteImage.imageFiles(urls)
+        } else { draggedImages = [] }
+        if !draggedImages.isEmpty { return updateImageDrag(sender) }
+        syncDragCommand()
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if !draggedImages.isEmpty { return updateImageDrag(sender) }
+        syncDragCommand()
+        return super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !draggedImages.isEmpty { return canDropImages }
+        return super.prepareForDragOperation(sender)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !draggedImages.isEmpty {
+            defer { draggedImages = [] }
+            let meta = NSEvent.modifierFlags.contains(.command)
+            let point = imageDragPoint(sender)
+            guard canDropImages else {
+                clearImageDrag()
+                return false
+            }
+            dropImages(draggedImages, at: point, firstOnly: meta)
+            return true
+        }
         syncDragCommand()
         let done = super.performDragOperation(sender)
         endDragCommand()
         return done
     }
-    override func draggingExited(_ sender: NSDraggingInfo?) { super.draggingExited(sender); endDragCommand() }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if !draggedImages.isEmpty { draggedImages = []; clearImageDrag(); return }
+        super.draggingExited(sender)
+        endDragCommand()
+    }
+
+    private func dropImages(_ urls: [URL], at point: CGPoint, firstOnly: Bool) {
+        callAsyncJavaScript(
+            "return window.canvasHost?.drops?.captureImageDrop(x, y, cmd) ?? null",
+            arguments: ["x": point.x, "y": point.y, "cmd": firstOnly], in: nil, in: .page
+        ) { [weak self] result in
+            guard self != nil, let drop = try? result.get() as? [String: Any] else { return }
+            Task { [weak self] in
+                let files = await ImageFiles.forDrop(urls, firstOnly: firstOnly)
+                _ = try? await self?.callAsyncJavaScript(
+                    "window.canvasCmd?.({cmd: 'dropImages', drop, files})",
+                    arguments: ["drop": drop, "files": files], in: nil, contentWorld: .page)
+            }
+        }
+    }
+
+    private func clearImageDrag() { evaluateJavaScript("window.canvasCmd?.({cmd:'imageDrag'})") }
 }
 
 final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
@@ -218,6 +292,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
     private var cloudNamesStarted = false
     private var cloudNameTasks: [String: Task<Void, Never>] = [:]
     @Published private(set) var isCloudFile = false
+    @Published private(set) var pageBackgroundIssue: String?
     @Published var cloudReadOnly = false
     @Published var currentFile: String?
     @Published private(set) var activeDrawTool: DrawTool?
@@ -337,7 +412,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
 
     init(configuration: WKWebViewConfiguration, base: URL) {
         self.configuration = configuration
-        self.webView = CanvasWebView(frame: .zero, configuration: configuration)
+        self.webView = CanvasWebView(frame: .zero, configuration: configuration, base: base)
         self.base = base
         super.init()
         fonts.onRefresh = { [weak self] force in
@@ -419,6 +494,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
         if m.keys.contains("cloudFile") {
             let cloud = m["cloudFile"] as? [String: Any]
             isCloudFile = cloud != nil
+            pageBackgroundIssue = cloud?["pageBackgroundIssue"] as? String
             cloudReadOnly = (cloud?["role"] as? String).map { $0 != "owner" && $0 != "editor" } ?? false
             if let file = currentFile, cloudFileNames[file] == nil {
                 setCloudFileName(cloud?["name"] as? String, for: file)
@@ -593,6 +669,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
         sectionByFile = m.saved
         if let r = m.section { section = r }
         isCloudFile = false
+        pageBackgroundIssue = nil
         cloudReadOnly = false
         currentFile = file
         if CloudFilePath(file) != nil { fileName = name(of: file) }
@@ -821,7 +898,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
                 if let k = oldKey { live[k] = nil; liveOrder.removeAll { $0 == k } }
                 wv = old
             } else {
-                wv = CanvasWebView(frame: .zero, configuration: configuration)
+                wv = CanvasWebView(frame: .zero, configuration: configuration, base: base)
                 onNewWebView?(wv!)
             }
             live[key] = wv
@@ -1441,7 +1518,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
     /// The boards list: select the board and fly the camera to it.
     func fly(_ id: String) { run("{cmd:'fly',id:\(jsString(id))}"); focusCanvas() }
     func setPageBackground(_ color: String?, page: String) {
-        guard !isCloudFile, let file = currentFile,
+        guard pageBackgroundIssue == nil, let file = currentFile,
               let index = pages.firstIndex(where: { $0.id == page }) else { return }
         let background = color.flatMap { PaintLogic.withAlpha($0, percent: 100) }?.uppercased()
         guard color == nil || background?.range(of: "^#[0-9A-F]{6}$", options: .regularExpression) != nil else { return }
@@ -1464,9 +1541,11 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
         req.setValue("1", forHTTPHeaderField: "X-Canvas")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: patch)
-        URLSession.shared.dataTask(with: req) { _, response, _ in
+        URLSession.shared.dataTask(with: req) { data, response, _ in
             if (response as? HTTPURLResponse)?.statusCode != 200 {
-                DispatchQueue.main.async { self.flash("Could not change the page background") }
+                let error = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+                let message = error?["error"] as? String ?? "Could not change the page background"
+                DispatchQueue.main.async { self.flash(message) }
             }
         }.resume()
     }

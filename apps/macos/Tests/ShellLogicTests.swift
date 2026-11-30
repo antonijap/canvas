@@ -20,8 +20,8 @@ struct ShellLogicTests {
         docURL(); nodeLocator(); numbers(); layout(); tabs(); retries(); autoTracking(); writeQueue(); fieldDraft(); fontWeights(); canvasInsets(); emptyPage(); serverCode(); tipPlacement(); contextMenu()
         numericExpr(); mixedKeys(); snapLimits(); secrets(); undoRouting(); throttle(); availableWeights(); overrideLabels(); pageDrag()
         fieldMath(); mixedEach(); menuSpec(); drawToolPalette(); panelMemory(); tabPool(); sidebarPeek(); repeatHint(); exportNaming(); pasteImage(); canvasLink(); toastActions(); firstRun(); exportSettings(); copyAsAndZoom()
-        bottomBars(); sidebarResize(); powerScrubAspect(); layoutGuides(); timelineMenu(); typeDetails(); fieldResets(); aboutInfo(); arrangeActions()
-        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); recentlyClosedTabs(); pillPadding()
+        bottomBars(); sidebarResize(); powerScrubAspect(); layoutGuides(); timelineMenu(); typeDetails(); fieldResets(); aboutInfo(); arrangeActions(); finderImageDrop()
+        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); tabRenameKeys(); recentlyClosedTabs(); pillPadding()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -39,6 +39,19 @@ struct ShellLogicTests {
         check(PillPadding.gap(vertical: 5.3, horizontal: 5, font: font) == 5.5, "the vertical inset is the rounded minimum gap")
         check(PillPadding.gap(vertical: 4, horizontal: horizontal + 7.24, font: font) == 7, "font metrics reduce the gap before rounding down")
         check(PillPadding.gap(vertical: 4, horizontal: horizontal + 7.26, font: font) == 7.5, "font metrics reduce the gap before rounding up")
+    }
+
+    static func finderImageDrop() {
+        let urls = [URL(fileURLWithPath: "/Users/you/First.PNG"), URL(fileURLWithPath: "/Users/you/Notes.txt"),
+                    URL(fileURLWithPath: "/Users/you/Second.webp"), URL(string: "https://example.test/Other.png")!]
+        check(PasteImage.imageFiles(urls).map(\.lastPathComponent) == ["First.PNG", "Second.webp"], "Finder image URLs are kept in order")
+        let bounds = CGRect(x: 10, y: 20, width: 300, height: 200)
+        check(PasteImage.dropPoint(CGPoint(x: 70, y: 60), in: bounds, flipped: true) == CGPoint(x: 60, y: 40), "flipped view uses its top as zero")
+        check(PasteImage.dropPoint(CGPoint(x: 70, y: 60), in: bounds, flipped: false) == CGPoint(x: 60, y: 160), "unflipped view converts to CSS coordinates")
+        let origin = URL(string: "http://127.0.0.1:1234")!
+        check(DocURL.isDocumentPage(URL(string: "/?file=doc.canvas&shell=native", relativeTo: origin), base: origin), "a file can drop on the document page")
+        check(!DocURL.isDocumentPage(DocURL.page(base: origin, file: nil), base: origin), "Home does not receive image bytes")
+        check(!DocURL.isDocumentPage(URL(string: "https://example.test/?file=doc.canvas"), base: origin), "external pages do not receive image bytes")
     }
 
     static func sidebarPeek() {
@@ -104,6 +117,18 @@ struct ShellLogicTests {
         check(history.files == ["Pricing"], "reopened files leave the list")
         for n in 1...12 { history.record("File \(n)") }
         check(history.files == (3...12).reversed().map { "File \($0)" }, "only the ten latest closures are kept")
+    }
+
+    static func tabRenameKeys() {
+        func intent(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], focused: Bool = true, composing: Bool = false) -> TabRenameSession.Key? {
+            TabRenameSession.key(code, modifiers: flags, ownsEditor: focused, composing: composing)
+        }
+        check(intent(36) == .commit, "the focused tab commits Return before the editor can insert it")
+        check(intent(76) == .commit, "the focused tab also commits keypad Enter")
+        check(intent(53) == .cancel, "the focused tab cancels Escape")
+        check(intent(36, focused: false) == nil, "another responder keeps its Return")
+        check(intent(36, composing: true) == nil && intent(53, composing: true) == nil, "IME composition owns Return and Escape")
+        check(intent(36, .command) == nil && intent(0) == nil, "normal typing and command shortcuts keep their keys")
     }
 
     static func tabRenameFocus() {

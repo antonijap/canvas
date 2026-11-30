@@ -1,5 +1,6 @@
 import { isCubicEase, segmentEase, springParams } from "./motion-logic.js";
 import { addKey, addTimelineProperty, availableTimelineProperties, axisInset, editTrack, keyValue, moveKeys, removeKey, rulerStep, timelineLayers, timelineProperties, trackValue, zoomAtTime } from "./timeline-logic.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 const paths = {
   play: "M3 2.3c0-.6.7-.9 1.2-.6l7.3 4.7c.4.3.4.9 0 1.2l-7.3 4.7c-.5.3-1.2 0-1.2-.6z",
@@ -106,6 +107,7 @@ function curveGraph(ease) {
 function numberField(label, value, commit, disabled, suffix = "") {
   const field = element("label", "mt-field", label), input = element("input");
   const reset = v => { input.value = display(digits(v, 6)) + suffix; };
+  disableTextSuggestions(input);
   input.inputMode = "decimal";
   input.disabled = disabled;
   reset(value);

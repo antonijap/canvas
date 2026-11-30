@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, test } from "node:test";
@@ -40,14 +41,14 @@ const base = `http://127.0.0.1:${port}`;
 
 // The version the in-process server reports, fixed at its start. The MCP child compares against this
 // instead of hashing src/ again at call time, which differs whenever a file under src/ changes mid-run.
-const serverVersion = ((await (await fetch(`${base}/health`)).json()) as { version: string }).version;
+const { version: serverVersion, mcpVersion } = (await (await fetch(`${base}/health`)).json()) as { version: string; mcpVersion: string };
 
 const mcps: Client[] = [];
-async function connect(at = port, wantVersion = serverVersion): Promise<Client> {
+async function connect(at = port): Promise<Client> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [path.resolve(import.meta.dirname, "../mcp/server.ts")],
-    env: { ...(process.env as Record<string, string>), CANVAS_PORT: String(at), CANVAS_MCP_NO_SPAWN: "1", CANVAS_MCP_NO_APP: "1", CANVAS_MCP_WANT_VERSION: wantVersion },
+    env: { ...(process.env as Record<string, string>), CANVAS_PORT: String(at), CANVAS_MCP_NO_SPAWN: "1", CANVAS_MCP_NO_APP: "1", CANVAS_MCP_WANT_VERSION: serverVersion },
     stderr: "pipe",
   });
   const c = new Client({ name: "test", version: "0" });
@@ -440,19 +441,37 @@ describe("the app through a fake shell", () => {
     assert.equal(r.isError, false, r.text);
     assert.equal(r.json.mode, "server");
     assert.equal(r.json.server.started, false);
-    assert.equal(r.json.server.stale, false);
+    assert.equal(r.json.server.note, undefined);
     const st = await call("canvas_status");
     assert.equal(st.json.server.running, true);
-    assert.equal(st.json.server.stale, false);
+    assert.equal(st.json.server.note, undefined);
     assert.equal(st.json.server.version, serverVersion);
   });
 
-  test("a server whose version differs from the wanted one is reported stale", async () => {
-    const other = await connect(port, "000000000000");
-    const r = await call("launch_canvas", { mode: "server", file }, other);
-    assert.equal(r.isError, false, r.text);
-    assert.equal(r.json.server.stale, true);
-    assert.equal((await call("canvas_status", {}, other)).json.server.stale, true);
+  test("an older app reports both versions in tools and the state resource", async (t) => {
+    const older = http.createServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/health") {
+        res.end(JSON.stringify({ ok: true, root: "other-copy", version: "older-app", mcpVersion: "older-tools" }));
+      } else if (req.url === "/api/bridge/status") {
+        res.end(JSON.stringify({ active: null, shell: null, pages: [] }));
+      } else {
+        res.writeHead(404).end("{}");
+      }
+    });
+    await new Promise<void>((resolve) => older.listen(0, "127.0.0.1", resolve));
+    t.after(() => { older.closeAllConnections(); older.close(); });
+    const other = await connect((older.address() as { port: number }).port);
+    const note = `This agent's Canvas tools are version ${mcpVersion}, the Canvas app is version older-tools.`;
+    for (const result of [await call("launch_canvas", { mode: "server", file }, other), await call("canvas_status", {}, other)]) {
+      assert.equal(result.isError, false, result.text);
+      assert.equal(result.json.server.note, note);
+      assert.equal(result.json.server.stale, undefined);
+    }
+    const state = await other.readResource({ uri: "canvas://state" });
+    const content = state.contents[0];
+    assert.ok(content && "text" in content);
+    assert.equal(JSON.parse(content.text).server.note, note);
   });
 });
 

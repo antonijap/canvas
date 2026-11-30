@@ -573,14 +573,11 @@ func pasteboardImage() -> (data: Data, name: String, type: String)? {
 /// QA builds: the files Place Image takes instead of showing the open panel (QA.swift qa.choose). Nil: the panel.
 nonisolated(unsafe) var qaChosenFiles: [String]? = nil
 
-/// The page command that places image files (Place Image): at most 20 images of at most 50 MB each, as base64.
+/// Place Image offers at most 20 images at a time.
 func placeImagesCommand(_ urls: [URL]) -> String? {
-  var parts: [String] = []
-  for u in urls.prefix(20) where PasteImage.imageExtensions.contains(u.pathExtension.lowercased()) {
-    guard let d = try? Data(contentsOf: u), !d.isEmpty, d.count <= 50 * 1024 * 1024 else { continue }
-    parts.append("{name:\(jsString(u.lastPathComponent)),type:\(jsString(PasteImage.mime(u.pathExtension))),data:'\(d.base64EncodedString())'}")
-  }
-  return parts.isEmpty ? nil : "{cmd:'placeImages',files:[\(parts.joined(separator: ","))]}"
+  let files = ImageFiles.arguments(Array(urls.prefix(20)), batchLimit: 20 * ImageFiles.fileLimit)
+  guard !files.isEmpty, let data = try? JSONSerialization.data(withJSONObject: files) else { return nil }
+  return "{cmd:'placeImages',files:\(String(decoding: data, as: UTF8.self))}"
 }
 
 final class StructureActions: NSObject, NSMenuItemValidation {

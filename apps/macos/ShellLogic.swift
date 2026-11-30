@@ -38,6 +38,17 @@ enum PillPadding {
 
 /// One field instance may finish only its own live editing session.
 struct TabRenameSession {
+    enum Key { case commit, cancel }
+
+    static func key(_ keyCode: UInt16, modifiers: NSEvent.ModifierFlags, ownsEditor: Bool, composing: Bool) -> Key? {
+        guard ownsEditor, !composing, modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
+        switch keyCode {
+        case 36, 76: return .commit // Return and keypad Enter
+        case 53: return .cancel
+        default: return nil
+        }
+    }
+
     private var finished = false
     mutating func retire() { finished = true }
     mutating func finish(attached: Bool, editing: Bool) -> Bool {
@@ -77,6 +88,14 @@ enum DocURL {
         if let file { q.append("file=" + encode(file)) }
         q.append("shell=native")
         return URL(string: "?" + q.joined(separator: "&"), relativeTo: base)
+    }
+
+    static func isDocumentPage(_ url: URL?, base: URL) -> Bool {
+        guard let url, url.scheme == base.scheme, url.host == base.host, url.port == base.port,
+              url.path.isEmpty || url.path == "/" else { return false }
+        return URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems?.contains {
+            $0.name == "file" && !($0.value ?? "").isEmpty
+        } == true
     }
 }
 
@@ -1749,11 +1768,20 @@ enum PasteImageSource: Equatable {
 enum PasteImage {
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "svg"]
 
+    static func imageFiles(_ urls: [URL]) -> [URL] {
+        urls.filter { $0.isFileURL && imageExtensions.contains($0.pathExtension.lowercased()) }
+    }
+
+    /// AppKit gives a view point. The page uses client coordinates, measured from its top left.
+    static func dropPoint(_ point: CGPoint, in bounds: CGRect, flipped: Bool) -> CGPoint {
+        CGPoint(x: point.x - bounds.minX, y: flipped ? point.y - bounds.minY : bounds.maxY - point.y)
+    }
+
     static func choose(string: String?, fileURLs: [URL], hasPNG: Bool, hasTIFF: Bool) -> PasteImageSource? {
         if let s = string, s.hasPrefix("canvas-clipboard:") { return nil }
         if !fileURLs.isEmpty {
             // Files copied in Finder: an image file is the picture; other files are not Canvas's to paste.
-            return fileURLs.first { imageExtensions.contains($0.pathExtension.lowercased()) }.map { .file($0) }
+            return imageFiles(fileURLs).first.map { .file($0) }
         }
         if hasPNG { return .png }
         if hasTIFF { return .tiff }

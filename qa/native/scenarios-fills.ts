@@ -31,6 +31,14 @@ async function popoverOpen(t: NT) {
   return t.waitFor(async () => (await t.cmd("qa.views", { window: "popover", all: true }).catch(() => null))?.views?.[0] ?? null, "the paint popover to open", 6000);
 }
 async function closePopover(t: NT) { await t.key("Escape", [], { window: "popover" }).catch(() => {}); await sleep(300); }
+async function openFillMenu(t: NT) {
+  await t.click(center(await t.mark({ id: "add-paint", label: "fill", exact: true })));
+  await t.mark({ id: "fill-type", label: "Solid", window: "popover" });
+}
+async function pickFillType(t: NT, label: string) {
+  const row = await t.mark({ id: "fill-type", label, exact: true, window: "popover" });
+  await t.click(center(row), { window: "popover" });
+}
 /** The popover's text fields, top to bottom. */
 async function popoverFields(t: NT) {
   return (await t.views("popover")).filter((v) => v.kind === "text" && v.editable).sort((a, b) => a.y - b.y || a.x - b.x);
@@ -54,10 +62,11 @@ const list = (v: unknown): any[] => (Array.isArray(v) ? v : v === undefined ? []
 sc("inspector", "Fill + asks for the type: Linear gradient goes on top; the swatch's Solid tab turns it back", { covers: ["paint-type:rectangle", "paint-type:mouse", "paint-type:gradient", "paint-type:solid", "gradient-edit:rectangle", "gradient-edit:mouse", "gradient-edit:stops", "gradient-edit:angle", "gradient-edit:keyboard"] }, async (t: NT) => {
   await t.showPage("style");
   await t.selectIds(["pt_solid"]);
-  await t.click(center(await t.mark({ id: "add-paint", label: "fill", exact: true })));
-  const open = await t.waitState((s) => s.menu, "the type menu");
-  for (const want of ["Solid", "Linear gradient", "Radial gradient", "Angular gradient", "Image…", "Shader"]) t.ok(open.menu.items.includes(want), `the + menu has ${want} (${open.menu.items.join(", ")})`);
-  await t.pickMenu("Linear gradient");
+  await openFillMenu(t);
+  const items = (await t.marks({ id: "fill-type", window: "popover" })).map((mark) => mark.label);
+  t.eq(items.sort(), ["Solid", "Linear gradient", "Radial gradient", "Angular gradient", "Image…", "Shader"].sort(), "the Fill choices");
+  await t.shot(path.join(OUT, "fills-type-menu.png"), "popover");
+  await pickFillType(t, "Linear gradient");
   const g = await t.waitDisk(() => { const f = list(t.node("pt_solid")?.fill); return f.length === 2 && f[1]?.type === "gradient" && f; }, "a gradient on top");
   t.eq(g[1].colors.map((c: any) => c.color), ["#D9D9D9", "#D9D9D900"], "from #D9D9D9 to itself transparent");
   // The gradient row: its swatch opens the popover with the stops.
@@ -84,9 +93,8 @@ sc("inspector", "Fill + Image... adds the picked file; Tile, Rotate 90 and Satur
   await t.showPage("style");
   await t.selectIds(["pt_solid"]);
   await t.cmd("qa.paint", { image: tmpImage("Fill photo.png", 120, 80) });
-  await t.click(center(await t.mark({ id: "add-paint", label: "fill", exact: true })));
-  await t.waitState((s) => s.menu, "the type menu");
-  await t.pickMenu("Image…");
+  await openFillMenu(t);
+  await pickFillType(t, "Image…");
   const img = await t.waitDisk(() => { const f = list(t.node("pt_solid")?.fill); return f[1]?.type === "image" && f[1]; }, "an image fill on top");
   t.ok(/^media\/fill-photo-[0-9a-f]{10}\.png$/.test(img.url) && img.mode === "fill", `the image fill: ${JSON.stringify(img)}`);
   t.ok(fs.existsSync(path.join(t.file, img.url)), "the image is copied into the package");
@@ -115,12 +123,12 @@ sc("inspector", "Fill + Shader adds a Paper preset; its popover switches the pre
   await t.showPage("style");
   await t.selectIds(["pt_corners"]);
 
-  await t.click(center(await t.mark({ id: "add-paint", label: "fill", exact: true })));
-  const open = await t.waitState((s) => s.menu, "the type menu");
-  t.ok(open.menu.items.includes("Shader"), "a Shader item");
+  await openFillMenu(t);
   const shaders = (await t.a.get("/api/shaders/presets")).shaders as { id: string; name: string; presets: string[] }[];
   const s = shaders.find((x) => x.presets.length > 1)!;
-  await t.pickMenu(`Shader > ${s.name}`);
+  await pickFillType(t, "Shader");
+  await t.waitState((state) => state.menu, "the shader menu");
+  await t.pickMenu(s.name);
   await t.waitDisk(() => list(t.node("pt_corners")?.fill).at(-1)?.shader === s.id, `a ${s.id} fill`);
 
   await t.click(await topRowSwatch(t));
@@ -258,9 +266,8 @@ sc("inspector", "review c5: an image chosen for one layer never lands on the lay
   await t.selectIds(["pt_solid"]);
   const grad = JSON.stringify(t.node("pt_grad")?.fill);
   await t.cmd("qa.paint", { image: tmpImage("Slow photo.png", 60, 40), delay: 2.5 });
-  await t.click(center(await t.mark({ id: "add-paint", label: "fill", exact: true })));
-  await t.waitState((s) => s.menu, "the type menu");
-  await t.pickMenu("Image…");
+  await openFillMenu(t);
+  await pickFillType(t, "Image…");
   // While the upload's answer is held: another layer.
   await t.selectIds(["pt_grad"]);
   await sleep(4000);

@@ -23,7 +23,28 @@ export type Ver = string | 0;
 /** A live node as the apply sees it. `props` holds every key in the node's order; a children list shows as
  *  `children: null` (where it sits among the keys), never its content. */
 export type NodeView = { id: string; parent: string | null; type: string; props: Record<string, Json> };
-export type PageRow = { id: string; name: string; boards: readonly string[] };
+export type PageRow = { id: string; name: string; boards: readonly string[]; background?: string };
+export const validPageBackground = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
+/** Whether a sidecar page list can be represented by the typed page operations without losing data or key order. */
+export function pageRows(value: unknown): value is PageRow[] {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>(), boards = new Set<string>();
+  for (const p of value) {
+    if (!isObj(p) || typeof p.id !== "string" || !p.id || ids.has(p.id) || typeof p.name !== "string" || !p.name || !Array.isArray(p.boards)) return false;
+    if (Object.keys(p).join(",") !== (validPageBackground(p.background) ? "id,name,boards,background" : "id,name,boards")) return false;
+    ids.add(p.id);
+    for (const b of p.boards) {
+      if (typeof b !== "string" || !b || boards.has(b)) return false;
+      boards.add(b);
+    }
+  }
+  return true;
+}
+
+export function pageRow(p: PageRow) {
+  return { id: p.id, name: p.name, boards: [...p.boards], ...(p.background !== undefined ? { background: p.background } : {}) };
+}
 export type BlobRow = { sha256: string; bytes: number; type: string };
 
 /**
@@ -79,6 +100,8 @@ export type ApplyCtx = {
   limits?: typeof FILE_LIMITS | null;
   /** Cloud files: every media reference must be a package file a blob op added (Section 5). */
   confine?: boolean;
+  /** Does a page's creation or deletion postdate the edit's base? Only the room has the receipts. */
+  pageLifeAfterBase?: (writer: string) => boolean;
 };
 
 export class ApplyError extends Error {
@@ -296,6 +319,8 @@ class Run {
       case "doc": return this.doc(op);
       case "widget": return this.widget(op);
       case "page": return this.page(op);
+      case "pageBackground": return this.pageBackground(op);
+      case "pageList": return this.pageList(op);
       case "pageOf": return this.pageOf(op);
       case "meta": return this.metaOp(op);
       case "blob": return this.blob(op);
@@ -526,7 +551,28 @@ class Run {
   }
 
   private pagesNow(): PageRow[] {
-    return (this.tree.pages() ?? []).map((p) => ({ id: p.id, name: p.name, boards: [...p.boards] }));
+    return (this.tree.pages() ?? []).map(pageRow);
+  }
+
+  private pageLifetime(id: string) {
+    this.tree.setVer(`pl:${id}`, this.id);
+    if (this.tree.ver(`pb:${id}`)) this.tree.setVer(`pb:${id}`, this.id);
+  }
+
+  private pageColours(list: unknown) {
+    return new Map(Array.isArray(list) ? list.flatMap(p =>
+      isObj(p) && typeof p.id === "string" && validPageBackground(p.background) ? [[p.id, p.background] as const] : []) : []);
+  }
+
+  private pageListChanges(before: unknown, after: unknown) {
+    const rows = (list: unknown) => new Map(Array.isArray(list) ? list.flatMap(p =>
+      isObj(p) && typeof p.id === "string" ? [[p.id, p.background] as const] : []) : []);
+    const old = rows(before), next = rows(after);
+    for (const [id, colour] of old) {
+      if (!next.has(id)) this.pageLifetime(id);
+      else if (colour !== next.get(id) && this.tree.ver(`pb:${id}`)) this.tree.setVer(`pb:${id}`, this.id);
+    }
+    for (const id of next.keys()) if (!old.has(id)) this.pageLifetime(id);
   }
 
   private page(op: Extract<FileOp, { k: "page" }>): AppliedOp {
@@ -547,9 +593,41 @@ class Run {
       const index = op.after === undefined ? (at >= 0 ? at : list.length) : this.indexAfter(list.map((p) => p.id), op.after, "page");
       list.splice(index, 0, row);
     }
+    if (at < 0 || op.value === null) this.pageLifetime(op.id);
+    if (!this.tree.pages()) this.pageListChanges(this.tree.meta("pages"), []);
     this.tree.writePages(list);
     this.tree.setVer(`p:${op.id}`, this.id);
     return op;
+  }
+
+  private pageBackground(op: Extract<FileOp, { k: "pageBackground" }>): AppliedOp {
+    if (typeof op.id !== "string" || !op.id || op.id.length > 200 || PROTO_KEYS.has(op.id)) this.fail("invalid", "pageBackground: id must be a non-empty string");
+    if (op.value !== null && !validPageBackground(op.value)) this.fail("invalid", "pageBackground: value must be #RRGGBB or null");
+    this.checkIf(`pb:${op.id}`, op.if);
+    const life = this.tree.ver(`pl:${op.id}`);
+    // An upgraded replica can resume from a protocol 2 cache that never tracked page lifetimes.
+    if (!this.ctx.replay && life !== this.id && (op.life === undefined ? life && this.ctx.pageLifeAfterBase?.(life) : op.life !== life)) {
+      this.fail("conflict", `pageBackground: page "${op.id}" was replaced`);
+    }
+    const typed = this.tree.pages();
+    const pages = typed ?? this.tree.meta("pages");
+    if (!Array.isArray(pages)) this.fail("conflict", `pageBackground: page "${op.id}" is gone`);
+    const at = pages.findIndex(p => isObj(p) && p.id === op.id);
+    if (at < 0) this.fail("conflict", `pageBackground: page "${op.id}" is gone`);
+    const value = op.value?.toUpperCase() ?? null;
+    if (typed) {
+      const { background, ...page } = typed[at];
+      const next = [...typed];
+      next[at] = value === null ? page : { ...page, background: value };
+      this.tree.writePages(next);
+    } else {
+      const { background, ...page } = pages[at] as Record<string, Json>;
+      const next = [...pages] as Json[];
+      next[at] = value === null ? page : { ...page, background: value };
+      this.tree.writeMeta("pages", next);
+    }
+    this.tree.setVer(`pb:${op.id}`, this.id);
+    return { ...op, value };
   }
 
   private pageOf(op: Extract<FileOp, { k: "pageOf" }>): AppliedOp {
@@ -577,8 +655,44 @@ class Run {
     if (!META_KEYS.includes(op.key)) this.fail(PROTO_KEYS.has(String(op.key)) ? "forbidden" : "invalid", `meta: "${op.key}" is not a key a file keeps beside its cards`);
     if (!isVal(op.value)) this.fail("invalid", "meta: value must be {v: value} or null");
     this.checkIf(`m:${op.key}`, op.if);
-    this.tree.writeMeta(op.key, op.value === null ? undefined : clone(op.value.v));
+    const value = op.value === null ? undefined : clone(op.value.v);
+    if (op.key === "pages" && !this.tree.pages()) {
+      const before = this.tree.meta("pages");
+      // Log the merged value so older replicas can replay it and historical writes keep their original meaning.
+      if (!this.ctx.replay && Array.isArray(value)) {
+        const colours = this.pageColours(before);
+        if (colours.size) {
+          for (const page of value) {
+            if (!isObj(page) || typeof page.id !== "string") continue;
+            const colour = colours.get(page.id);
+            if (colour !== undefined) page.background = colour;
+          }
+          op = { ...op, value: { v: value } };
+        }
+      }
+      this.pageListChanges(before, value);
+    }
+    this.tree.writeMeta(op.key, value);
     this.tree.setVer(`m:${op.key}`, this.id);
+    return op;
+  }
+
+  private pageList(op: Extract<FileOp, { k: "pageList" }>): AppliedOp {
+    if (!isVal(op.value)) this.fail("invalid", "pageList: value must be {v: value} or null");
+    this.checkIf("m:pages", op.if);
+    const before = this.tree.pages() ?? this.tree.meta("pages");
+    const colours = this.pageColours(before);
+    let value = op.value === null ? undefined : clone(op.value.v);
+    if (Array.isArray(value)) value = value.map(p => {
+      if (!isObj(p)) return p;
+      const { background, ...page } = p;
+      const colour = typeof page.id === "string" ? colours.get(page.id) : undefined;
+      return colour === undefined ? page : { ...page, background: colour };
+    });
+    this.pageListChanges(before, value);
+    this.tree.writePages(null);
+    this.tree.writeMeta("pages", value);
+    this.tree.setVer("m:pages", this.id);
     return op;
   }
 

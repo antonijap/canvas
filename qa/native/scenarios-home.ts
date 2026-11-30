@@ -146,11 +146,12 @@ sc("tabs", "Top bar chips align and show selected and hover fills", { covers: ["
         t.near(right - left, 4, 0.5, (group[i].label ?? group[i].id) + " chip gap");
         for (let x = left + 0.5; x < right; x++) {
           for (const y of [3, midY(home), 34]) {
-            t.near(read(x, y), read(emptyX, y), 3, "the gap has no separator or control fill");
+            t.near(read(x, y), read(emptyX, y), 3, `the gap before ${group[i].label ?? group[i].id} at (${x}, ${y}) has no separator or control fill`);
           }
         }
       }
     }
+    await shot(t, homeShown ? "top-bar-chips-home" : "top-bar-chips-file");
 
     const close = await t.mark({ id: "tab-close", label: "Notes", exact: true });
     t.near(close.w, 20, 0.5, "close chip width");
@@ -180,18 +181,24 @@ sc("tabs", "Top bar chips align and show selected and hover fills", { covers: ["
     }
   };
   try {
+    await t.cmd("qa.theme", { theme: "light" });
     for (const f of files) {
       copyDir(t.file, f);
       await t.app.openShown(f);
       await t.waitState(s => s.file === f && s.pages.length > 0, baseName(f) + " to show");
     }
     await t.cmd("close", { file: t.file });
+    // With the sidebar open, its material runs behind Home and its edge sets the file strip's position.
+    // Close it to measure every chip against the same top-bar surface.
+    if ((await t.state()).panelOpen) {
+      await t.click(center(await mark("sidebar-toggle")));
+      await t.waitState(s => !s.panelOpen, "the sidebar to close");
+    }
     await t.cmd("qa.window", { width: 720, height: 420, key: true });
     for (const homeShown of [false, true]) {
       if (homeShown) {
         await t.click(center(await mark("home-tab")));
         await t.waitState(s => s.homeShown, "Home to show");
-        t.eq((await t.marks({ id: "sidebar-toggle" })).length, 0, "the sidebar toggle is hidden on Home");
         t.eq((await t.marks({ id: "properties-toggle" })).length, 0, "Properties is hidden on Home");
       }
       await t.key("k", ["cmd"]);
@@ -200,13 +207,16 @@ sc("tabs", "Top bar chips align and show selected and hover fills", { covers: ["
       await t.waitState(s => s.palette.items.some((item: string) => item.endsWith(": Resources")), "Resources command appears");
       await t.key("Return");
       await mark("resource-readout");
-      await t.move({ x: 80, y: 19 });
+      const plus = await mark("tab-new");
+      await t.move({ x: plus.x + plus.w + 8, y: midY(plus) });
       await check(homeShown);
     }
   } finally {
     try { await closeResources(); } finally {
       await t.app.openShown(t.file);
       for (const file of files) await t.cmd("close", { file });
+      if ((await t.state()).panelOpen !== initial.panelOpen) await t.click(center(await mark("sidebar-toggle")));
+      await t.cmd("qa.theme", { theme: initial.theme });
       await t.cmd("qa.window", { width: initial.window.width, height: initial.window.height });
     }
   }

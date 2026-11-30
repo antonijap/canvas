@@ -59,7 +59,7 @@ private struct PageInspector: View {
     @State private var opacityDraft: Double?
 
     private var color: String { page.background ?? (scheme == .dark ? "#18181B" : "#F6F6F6") }
-    private let cloudHint = "Page colours stay on local files for now"
+    private var canEditBackground: Bool { model.pageBackgroundIssue == nil }
     private func write(_ color: String) { model.setPageBackground(color, page: page.id) }
 
     private var autoLineColor: String {
@@ -174,14 +174,14 @@ private struct PageInspector: View {
         InspectorSection(title: "Background") {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
-                    ColorAlphaField(model: model, value: color, enabled: !model.isCloudFile,
-                                    swatch: AnyView(ColorSwatchButton(value: color, enabled: !model.isCloudFile,
+                    ColorAlphaField(model: model, value: color, enabled: canEditBackground,
+                                    swatch: AnyView(ColorSwatchButton(value: color, enabled: canEditBackground,
                                                                      onChange: { _ in }, onCommit: write)),
                                     showsOpacity: false, allowsTokens: false, write: write)
                     MiniButton(symbol: "arrow.uturn.backward", help: "Reset background to default") {
                         model.setPageBackground(nil, page: page.id)
                     }
-                    .disabled(page.background == nil || model.isCloudFile)
+                    .disabled(page.background == nil || !canEditBackground)
                     .qaID("page-background-reset")
                 }
                 .inspectorActionColumn()
@@ -195,8 +195,8 @@ private struct PageInspector: View {
                     if let pattern = page.pattern { gridControls(pattern) }
                 }
                 .disabled(model.isCloudFile)
-                if model.isCloudFile {
-                    Text(cloudHint).font(Typography.label).foregroundStyle(Palette.mutedFg).qaText(cloudHint)
+                if let issue = model.pageBackgroundIssue {
+                    Text(issue).font(Typography.label).foregroundStyle(Palette.mutedFg).qaText(issue)
                 }
             }
         }

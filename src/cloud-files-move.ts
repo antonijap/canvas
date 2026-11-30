@@ -10,7 +10,7 @@ import { voteDesignForTopology } from '../cloud/core/votes.ts';
 import { openInPackage } from '../cloud/core/files/confine.ts';
 import { logPathOf, tieOf, withLog } from './doc/doclog.ts';
 import { UPLOAD_LIMITS } from '../cloud/core/files/uploads.ts';
-import { stripPageAppearance } from '../cloud/core/files/state.ts';
+import { stripPagePattern } from '../cloud/core/files/state.ts';
 import { trashPackage } from './cloud-files-trash.ts';
 import { readMoveAsset, readPackageFile, withPackageFile } from './cloud-files-assets.ts';
 export class MovePendingError extends Error {
@@ -126,7 +126,7 @@ export async function prepareMove(source: string, publish: (name: string, doc: R
     const widgetsPath = path.join(pkg, 'widgets.json');
     const widgetsBefore = fs.existsSync(widgetsPath) ? readPackageFile(pkg, 'widgets.json').toString() : '{"widgets":[]}';
     const env = JSON.parse(widgetsBefore);
-    if (Object.hasOwn(env, 'pages')) env.pages = stripPageAppearance(env.pages);
+    if (Object.hasOwn(env, 'pages')) env.pages = stripPagePattern(env.pages);
     const blobs = new Map<string, MoveBlob>();
     const rewrites = new Map<string, string>();
     let assetBytes = 0;

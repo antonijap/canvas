@@ -120,14 +120,17 @@ test("an MCP from before an update counts as Connected, older version (GitHub is
   s = await setup();
   assert.equal(s.outdated, true, "this copy's MCP with code that is gone");
   assert.equal(s.otherCopy, false);
-  // An MCP of another copy (a checkout talking to the installed app) is not older: restarting would load the same
-  // copy again. It is Connected, and says it is another copy.
+  // An older registration can run from a different folder after an update.
   O.resetMcpSeen();
   await write({ "x-canvas-source": "mcp", "x-canvas-session": "s-other", "x-canvas-mcp-version": "111111111111", "x-canvas-mcp-root": "ffffffffffff" });
   s = await setup();
   assert.equal(s.connected, true, "another copy's MCP counts");
-  assert.equal(s.outdated, false, "and is not called older");
-  assert.equal(s.otherCopy, true, "it is another copy");
+  assert.equal(s.outdated, true, "a different folder can be the old installation");
+  assert.equal(s.otherCopy, false);
+  O.resetMcpSeen();
+  await write({ "x-canvas-source": "mcp", "x-canvas-session": "s-other-current", "x-canvas-mcp-version": mcpCodeVersion(), "x-canvas-mcp-root": "ffffffffffff" });
+  s = await setup();
+  assert.deepEqual([s.connected, s.outdated, s.otherCopy], [true, false, true], "another copy with matching code");
   // An MCP of this copy with the code on disk now (src and mcp): current.
   O.resetMcpSeen();
   await write({ "x-canvas-source": "mcp", "x-canvas-session": "s-now", "x-canvas-mcp-version": mcpCodeVersion(), "x-canvas-mcp-root": codeRootId() });

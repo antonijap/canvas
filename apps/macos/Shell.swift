@@ -396,11 +396,11 @@ struct TopBar: View {
         traceTabRename("begin", file)
     }
 
-    private func finishRename(_ save: Bool) {
+    private func finishRename(_ name: String?) {
         guard let file = rename.file else { return }
-        traceTabRename(save ? "commit" : "cancel", file)
+        traceTabRename(name != nil ? "commit" : "cancel", file)
         rename.file = nil
-        if save { model.renameFile(file, to: rename.draft) }
+        if let name { model.renameFile(file, to: name) }
     }
 
     private func tabMenu(_ file: String, view: NSView, at: CGPoint) {
@@ -1421,21 +1421,18 @@ private struct TabPointer: NSViewRepresentable {
 }
 
 /// The field editor commits on focus loss and Return; Escape leaves the package untouched.
-private struct TabNameField: NSViewRepresentable {
+struct TabNameField: NSViewRepresentable {
     @Binding var text: String
-    let finish: (Bool) -> Void
+    let finish: (String?) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> Field {
         let field = Field(string: text)
         traceTabRename("create", String(describing: ObjectIdentifier(field)))
         field.delegate = context.coordinator
         context.coordinator.field = field
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak coordinator = context.coordinator] event in
-            if let field = coordinator?.field, event.window === field.window,
-               !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
-                coordinator?.end(true, reason: "outside-click")
-            }
-            return event
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak coordinator = context.coordinator] event in
+            guard let coordinator else { return event }
+            return coordinator.handle(event)
         }
         field.font = .systemFont(ofSize: 12, weight: .medium)
         field.drawsBackground = true
@@ -1488,12 +1485,32 @@ private struct TabNameField: NSViewRepresentable {
             session.retire()
             if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         }
+        func handle(_ event: NSEvent) -> NSEvent? {
+            guard let field, let window = field.window, event.window === window else { return event }
+            if event.type == .keyDown {
+                // Handle these before text interpretation. A background field editor can receive Return as text.
+                let editor = field.currentEditor() as? NSTextView
+                switch TabRenameSession.key(event.keyCode, modifiers: event.modifierFlags,
+                                            ownsEditor: editor != nil && window.firstResponder === editor,
+                                            composing: editor?.hasMarkedText() ?? false) {
+                case .commit: end(true, reason: "return"); return nil
+                case .cancel: end(false, reason: "escape"); return nil
+                case nil: return event
+                }
+            }
+            if !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
+                end(true, reason: "outside-click")
+            }
+            return event
+        }
+
         func end(_ save: Bool, reason: String, onlyIfBlurred: Bool = false) {
             let accepted = session.finish(attached: field?.window != nil,
                                           editing: onlyIfBlurred && field?.currentEditor() != nil)
             traceTabRename("finish-\(reason)", "accepted=\(accepted) attached=\(field?.window != nil) editing=\(field?.currentEditor() != nil)")
             guard accepted else { return }
-            owner.finish(save)
+            // The field editor has the latest text even if SwiftUI has yet to update the draft.
+            owner.finish(save ? (field?.currentEditor()?.string ?? field?.stringValue ?? owner.text) : nil)
         }
         func controlTextDidChange(_ notification: Notification) {
             if let field = notification.object as? NSTextField { owner.text = field.stringValue }
@@ -1507,7 +1524,9 @@ private struct TabNameField: NSViewRepresentable {
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             if selector == #selector(NSResponder.cancelOperation(_:)) { end(false, reason: "escape"); return true }
-            if selector == #selector(NSResponder.insertNewline(_:)) { end(true, reason: "return"); return true }
+            if selector == #selector(NSResponder.insertNewline(_:)) || selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+                end(true, reason: "return"); return true
+            }
             return false
         }
     }

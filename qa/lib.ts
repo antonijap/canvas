@@ -28,7 +28,7 @@ export type Scratch = { widgetsDir: string; port: number; base: string; proc: Ch
 
 /** `node src/server.ts` on a free port, reading and writing only under `dir`. */
 export async function startServer(dir: string, extraEnv: Record<string, string> = {}): Promise<Scratch> {
-  const port = await freePort();
+  const port = extraEnv.CANVAS_PORT === undefined ? await freePort() : Number(extraEnv.CANVAS_PORT);
   const log: string[] = [];
   const widgetsDir = path.join(dir, ".local-widgets");
   const proc = spawn(process.execPath, [path.join(ROOT, "src/server.ts")], {

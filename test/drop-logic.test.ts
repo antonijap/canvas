@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 // @ts-ignore: a browser module without types
-import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageFill, imageLayerSize, isImageFile, shaderFill, sideBySide, swapTarget, tileTarget, withFill } from "../src/page/drop-logic.js";
+import { cardFill, centredAt, dropParent, fillTarget, flowIndex, imageDropSpots, imageDropTarget, imageFill, imageLayerSize, isImageFile, shaderFill, sideBySide, swapTarget, tileTarget, withFill } from "../src/page/drop-logic.js";
 
 const types: Record<string, string> = { B: "frame", card: "frame", label: "text", icon: "icon", g: "group", r: "rectangle", e: "ellipse", "I": "frame", "I/bg": "rectangle", "I/t": "text" };
 const typeOf = (id: string) => types[id] ?? null;
@@ -65,7 +65,23 @@ describe("withFill", () => {
   });
 });
 
+test("only a Cmd image drop targets the deepest layer that can display the image", () => {
+  assert.equal(imageDropTarget(["B", "card", "r"], typeOf, true), "r");
+  assert.equal(imageDropTarget(["B", "card", "label"], typeOf, true), "card");
+  assert.equal(imageDropTarget(["B", "card", "r"], typeOf, false), null);
+  assert.equal(imageDropTarget([], typeOf, true), null);
+});
+
 describe("image layers from a plain drop", () => {
+  test("a dropped row lands in frame coordinates with natural sizes capped before placement", () => {
+    const images = [{ width: 8192, height: 2048 }, { width: 64, height: 32 }];
+    const at = { x: 3400, y: 1200 };
+    assert.deepEqual(imageDropSpots(images, at, { x: 800, y: 400 }), [
+      { x: 510, y: 288, w: 4096, h: 1024 },
+      { x: 4626, y: 288, w: 64, h: 32 },
+    ]);
+    assert.deepEqual(imageDropSpots(images.slice(1), at), [{ x: 3368, y: 1184, w: 64, h: 32 }]);
+  });
   test("their own size, the long side at most 4096", () => {
     assert.deepEqual(imageLayerSize(400, 300), { w: 400, h: 300 });
     assert.deepEqual(imageLayerSize(3200, 2000), { w: 3200, h: 2000 });

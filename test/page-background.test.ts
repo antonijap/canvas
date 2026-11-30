@@ -6,6 +6,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { tmpDir } from "./helpers.ts";
 import { cleanPages, resolvePages, validatePages } from "../src/pages.ts";
+import { onAction } from "../src/cloud-files-ops.ts";
+import { cloudFileHooks } from "../src/cloud-files-runtime.ts";
+import type { FileOp } from "../cloud/protocol-files.ts";
 
 const dir = tmpDir("page-background");
 process.env.CANVAS_ROOTS = dir;
@@ -74,6 +77,29 @@ test("HTTP validates colours without writes, and other page edits preserve the b
   assert.equal(stored()[0].background, "#ABCDEF");
   assert.equal((await patch({ background: null })).status, 200);
   assert.equal(stored()[0].background, undefined);
+});
+
+test("recolouring a legacy Cloud page emits only the colour op", async t => {
+  const legacy = path.join(dir, "Legacy.canvas");
+  fs.mkdirSync(legacy);
+  const doc = path.join(legacy, "document.json");
+  fs.writeFileSync(doc, document);
+  const original = [{ id: "one", name: "One", boards: [] }, { id: "two", name: "Two", boards: [], note: "Keep" }];
+  const sidecar = path.join(legacy, "widgets.json");
+  fs.writeFileSync(sidecar, JSON.stringify({ widgets: [], pages: original }));
+  const isCloud = cloudFileHooks.isCloud;
+  cloudFileHooks.isCloud = file => file === doc;
+  t.after(() => { cloudFileHooks.isCloud = isCloud; });
+  const ops: FileOp[] = [];
+  const off = onAction((file, action) => { if (file === doc) ops.push(...action.ops); });
+  try {
+    const changed = await fetch(`${base}/api/pages/one?file=${encodeURIComponent(legacy)}`, {
+      method: "PATCH", headers: { "x-canvas": "1", "content-type": "application/json" }, body: JSON.stringify({ background: "#ABCDEF" }),
+    });
+    assert.equal(changed.status, 200, await changed.text());
+    assert.deepEqual(ops, [{ k: "pageBackground", id: "one", value: "#ABCDEF" }]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(sidecar, "utf8")).pages, [{ ...original[0], background: "#ABCDEF" }, original[1]]);
+  } finally { off(); }
 });
 
 test("page patterns are normalized and malformed patterns are rejected", () => {

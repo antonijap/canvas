@@ -5,7 +5,7 @@
 // node's JSON in its key order with "children": null where its children list sits. `deleted_seq` marks the root of a
 // removed subtree; a node is live when it and every ancestor have none. Compaction drops removed subtrees.
 // refs: (component, user) for every live or removed node that names a component (its ref or one in its overrides).
-// vers: the action that last wrote each target (n:<id>:<key>, t:<id>, d:<key>, w:<id>, p:<id>, po:<board>, m:<key>).
+// vers: the action that last wrote each target (n:<id>:<key>, t:<id>, d:<key>, w:<id>, p:<id>, pb:<id>, pl:<id>, po:<board>, m:<key>).
 // kv: doc/variables, doc/themes, doc/fonts, pages, meta/<key>.
 // log: applied actions since the oldest kept version; text_edits: what each one did to a text layer, for the
 // splice transform. receipts outlive both (30 days) and bind an action id to its author, epoch and payload hash.
@@ -18,6 +18,7 @@ export const FILE_ROOM_DDL = `
 CREATE TABLE IF NOT EXISTS file_meta (id INTEGER PRIMARY KEY CHECK (id = 1), file TEXT NOT NULL, schema INTEGER NOT NULL,
   epoch INTEGER NOT NULL, seq INTEGER NOT NULL, log_floor INTEGER NOT NULL, receipt_floor INTEGER NOT NULL,
   snapshot_seq INTEGER NOT NULL, node_bytes INTEGER NOT NULL DEFAULT 0, top_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS file_protocol (version INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, parent TEXT NOT NULL, pos TEXT NOT NULL, type TEXT NOT NULL,
   props TEXT NOT NULL, deleted_seq INTEGER) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS nodes_whiteboard ON nodes(type) WHERE deleted_seq IS NULL AND type IN ('sticky', 'sticker');
@@ -53,7 +54,7 @@ CREATE TABLE IF NOT EXISTS usage_days (day TEXT PRIMARY KEY, messages INTEGER NO
 `;
 
 /** Every table the room keeps, for tests that check a crash left nothing half written. */
-export const FILE_ROOM_TABLES = ["file_meta", "nodes", "refs", "vers", "kv", "widgets", "blobs", "log", "text_edits", "receipts", "dirty_boards", "board_bytes", "snapshots", "uploads", "usage_days"] as const;
+export const FILE_ROOM_TABLES = ["file_meta", "file_protocol", "nodes", "refs", "vers", "kv", "widgets", "blobs", "log", "text_edits", "receipts", "dirty_boards", "board_bytes", "snapshots", "uploads", "usage_days"] as const;
 
 /** Create the tables (idempotent). The first open also writes the meta row for `file`. */
 export function initFileRoomSchema(store: SqlStore, file: string): void {

@@ -287,12 +287,14 @@ struct AgentSettings: View {
                     .padding(.horizontal, 14)
                     .qaID("connect-status", label: line)
             }
-            Button { NSWorkspace.shared.open(ConnectCopy.otherAppsURL) } label: {
-                Text(ConnectCopy.otherApps).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1)
-                    .qaID("connect-other-apps", label: ConnectCopy.otherApps)
+            if ConnectCopy.showsOtherApps(setup) {
+                Button { NSWorkspace.shared.open(ConnectCopy.otherAppsURL) } label: {
+                    Text(ConnectCopy.otherApps).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1)
+                        .qaID("connect-other-apps", label: ConnectCopy.otherApps)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 14)
         }
         .task { await loadOffers() }
         // While the pane shows: each row follows its agent within a couple of seconds.
@@ -336,7 +338,7 @@ struct AgentSettings: View {
         let b = ConnectCopy.button(installed: flag("installed", key), registered: flag("registered", key), busy: busy.contains(key))
         if copied == key {
             stateText("Copied", dot: nil).qaID("agent-copied-\(key)", label: "Copied")
-        } else if b == "Added" {
+        } else if b == "Added" || talking(h) {
             stateText("Connected", dot: Palette.ok)
                 .help(talking(h) ? "\(h.title) is talking to Canvas now" : "Canvas is added to \(h.title)")
                 .qaID("connect-\(key)", label: "Connected")

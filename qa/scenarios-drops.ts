@@ -9,6 +9,7 @@ import { sc, type T } from "./harness.ts";
 import { ROOT, gradientPng, sleep } from "./lib.ts";
 
 const OUT = path.join(ROOT, "qa", "out");
+const dropOutline = (t: T) => t.ev<{ x: number; y: number; w: number; h: number } | null>(`(() => { const e = document.getElementById("droptarget"); if (!e || e.style.display === "none") return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
 
 /** Chrome's drag and drop at (x, y): enter, a few moves, the drop. `files`: paths on disk. Cmd with `meta`, Option with `alt`. */
 async function dragDrop(t: T, x: number, y: number, o: { files?: string[]; meta?: boolean; alt?: boolean; text?: string; midShot?: string }) {
@@ -17,7 +18,7 @@ async function dragDrop(t: T, x: number, y: number, o: { files?: string[]; meta?
   await t.page.send("Input.dispatchDragEvent", { type: "dragEnter", x: x - 30, y: y - 30, data, modifiers });
   for (const k of [0.5, 1]) await t.page.send("Input.dispatchDragEvent", { type: "dragOver", x: x - 30 + 30 * k, y: y - 30 + 30 * k, data, modifiers });
   await t.frames(2);
-  const outline = await t.ev<{ x: number; y: number; w: number; h: number } | null>(`(() => { const e = document.getElementById("droptarget"); if (!e || e.style.display === "none") return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const outline = await dropOutline(t);
   // The mid-drag picture (the outline), kept in qa/out for the evidence.
   if (o.midShot) { fs.mkdirSync(OUT, { recursive: true }); fs.writeFileSync(path.join(OUT, o.midShot), await t.shot()); }
   await t.page.send("Input.dispatchDragEvent", { type: "drop", x, y, data, modifiers });
@@ -222,6 +223,75 @@ function tmpPng(name: string, w: number, h: number) {
   return f;
 }
 
+async function dropEvidence(t: T, issue: number, name: string) {
+  const dir = path.join(OUT, "evidence", `issue-${issue}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, name + ".png"), await t.shot());
+}
+
+const shellImage = (name: string, w: number, h: number) => ({ name, type: "image/png", data: gradientPng(w, h).toString("base64") });
+const shellCommand = (t: T, command: object) => t.ev(`window.canvasCmd(${JSON.stringify(command)})`);
+async function finderDrop(t: T, at: { x: number; y: number }, files: ReturnType<typeof shellImage>[], cmd = false) {
+  const drop = await t.ev(`window.canvasHost.drops.captureImageDrop(${at.x}, ${at.y}, ${cmd})`);
+  await shellCommand(t, { cmd: "dropImages", drop, files });
+}
+
+sc("drops", "Finder handoff places image layers inside the frame in one undo step", { covers: ["image-drop:in-frame", "image-drop:many"], skip: { visual: "saves the dropped images before undo to the issue evidence folder" } }, async (t: T) => {
+  await t.focus("lay_auto");
+  const at = await t.center("fr_plain");
+  const before = (t.node("fr_plain")!.children ?? []).length;
+  const files = [shellImage("Sunset.png", 60, 40), shellImage("Second shot.png", 40, 30)];
+  await finderDrop(t, at, files);
+  await t.waitFor(`window.canvasHost.selection().length === 2`, "both Finder images selected");
+  await t.flush();
+  const kids = t.node("fr_plain")!.children!.slice(before);
+  t.eq(kids.map((n) => [n.name, n.width, n.height, n.fill.type]), [["Sunset", 60, 40, "image"], ["Second shot", 40, 30, "image"]], "image layers in the frame");
+  const rect = await t.rect("fr_plain");
+  t.near((kids[0].x + kids[1].x + kids[1].width) / 2, rect.w / 2, 1, "the row is centered horizontally");
+  t.near(kids[0].y + kids[0].height / 2, rect.h / 2, 1, "the row is centered vertically");
+  await t.waitFor("window.canvasHost.engineView.imagesPending() === 0", "the dropped images to decode");
+  await dropEvidence(t, 2, "image-layers");
+  await t.undo();
+  t.eq(t.node("fr_plain")!.children!.length, before, "one undo removes both layers");
+  await t.redo();
+  t.eq(t.node("fr_plain")!.children!.length, before + 2, "one redo restores both layers");
+  t.subject = ["lay_auto"];
+});
+
+sc("drops", "Finder image stays in the original frame when the page changes during upload", { covers: ["image-drop:in-frame"], skip: { visual: "saves the original frame to the issue evidence folder" } }, async (t: T) => {
+  await t.focus("lay_auto");
+  const { page, other, at } = await t.ev<{ page: string; other: string; at: { x: number; y: number } }>(`(() => {
+    const host = window.canvasHost, frame = host.worldRectOf("fr_plain"), cam = host.cam;
+    return {
+      page: host.page, other: host.pages.find((p) => p.id !== host.page).id,
+      at: { x: host.viewBox.l + cam.x + (frame.x + 50) * cam.z, y: host.viewBox.t + cam.y + (frame.y + 50) * cam.z },
+    };
+  })()`);
+  await t.ev(`(() => {
+    const fetch = window.fetch;
+    window.fetch = (...args) => {
+      if (!String(args[0]).startsWith("/api/images?")) return fetch(...args);
+      window.fetch = fetch;
+      return new Promise((resolve) => { window.releaseImageUpload = () => resolve(fetch(...args)); });
+    };
+  })()`);
+  await finderDrop(t, at, [shellImage("Page switch.png", 20, 20)]);
+  await t.waitFor("typeof window.releaseImageUpload === 'function'", "the upload to pause");
+  await t.showPage(other);
+  t.eq(await t.ev('window.canvasHost.worldRectOf("fr_plain")'), null, "the original frame is no longer drawn");
+  await t.ev("window.releaseImageUpload()");
+  await t.waitFor(`fetch(window.canvasHost.api("/api/node") + "&id=fr_plain&depth=1").then((r) => r.json()).then((j) => j.node.children.some((n) => n.name === "Page switch"))`, "the original frame to receive the image");
+  await t.flush();
+  const image = t.node("fr_plain")!.children!.find((n) => n.name === "Page switch")!;
+  t.eq([image.x, image.y], [40, 40], "the image uses its original frame-local coordinates");
+  t.ok(!(await t.sel()).includes(image.id!), "the other page does not select the image");
+  await t.showPage(page);
+  await t.focus("lay_auto");
+  await t.waitFor("window.canvasHost.engineView.imagesPending() === 0", "the image to decode");
+  await dropEvidence(t, 2, "image-after-page-switch");
+  t.subject = ["lay_auto"];
+});
+
 sc("drops", "image files dropped from Finder: layers side by side in the frame under the pointer", { covers: ["image-drop:frame", "image-drop:in-frame", "image-drop:many", "image-drop:mouse"] }, async (t: T) => {
   await t.focus("lay_auto");
   const r = await t.rect("fr_plain");
@@ -255,6 +325,47 @@ sc("drops", "an image file Cmd-dropped on an ellipse becomes its fill", { covers
   const f = t.node("rz_ell")!.fill as any[];
   t.eq(f.length, 2, "the colour stays under the image");
   t.ok(f[1].type === "image" && f[1].mode === "fill" && /^media\/photo-[0-9a-f]{10}\.png$/.test(f[1].url), `image fill: ${JSON.stringify(f[1])}`);
+  t.subject = ["lay_resize"];
+});
+
+sc("drops", "Finder handoff Cmd highlights and fills the layer under the pointer", { covers: ["image-drop:fill"], skip: { visual: "saves the outline and filled layer to the issue evidence folder" } }, async (t: T) => {
+  await t.focus("lay_resize");
+  await t.select(["lay_resize"]);
+  const r = await t.rect("rz_ell");
+  const at = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  const before = t.node("rz_ell")!.fill;
+  const count = t.node("lay_resize")!.children!.length;
+  const move = (cmd: boolean) => shellCommand(t, { cmd: "imageDrag", at, meta: cmd });
+  await move(false);
+  t.eq(await dropOutline(t), null, "plain drag has no fill outline");
+  await move(true);
+  const outline = await dropOutline(t);
+  t.ok(outline, "Cmd outlines the layer under the pointer");
+  t.near(outline!.x, r.x, 1, "outline left");
+  t.near(outline!.y, r.y, 1, "outline top");
+  t.near(outline!.w, r.w, 1, "outline width");
+  t.near(outline!.h, r.h, 1, "outline height");
+  await t.clearSel();
+  await dropEvidence(t, 3, "target-outline");
+  await move(false);
+  t.eq(await dropOutline(t), null, "releasing Cmd clears the outline");
+  await move(true);
+  await shellCommand(t, { cmd: "imageDrag" });
+  t.eq(await dropOutline(t), null, "exiting clears the outline");
+  await move(true);
+  await finderDrop(t, at, [shellImage("Ellipse photo.png", 80, 50)], true);
+  await t.waitFor(`window.canvasHost.selection().includes("rz_ell")`, "the filled ellipse selected");
+  await t.flush();
+  const fill = t.node("rz_ell")!.fill;
+  t.eq([fill[0], fill[1].type, fill[1].mode], [before, "image", "fill"], "the image covers the ellipse over its old fill");
+  t.eq(t.node("lay_resize")!.children!.length, count, "the drop adds no layer");
+  t.eq(await dropOutline(t), null, "the drop clears the outline");
+  await t.waitFor("window.canvasHost.engineView.imagesPending() === 0", "the fill image to decode");
+  await dropEvidence(t, 3, "image-fill");
+  await t.undo();
+  t.eq(t.node("rz_ell")!.fill, before, "one undo restores the old fill");
+  await t.redo();
+  t.eq(t.node("rz_ell")!.fill, fill, "one redo restores the image fill");
   t.subject = ["lay_resize"];
 });
 

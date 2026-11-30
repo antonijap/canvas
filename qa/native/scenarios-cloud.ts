@@ -95,7 +95,7 @@ sc("settings", "Add Cloud: the sheet from Home's + offers Join, This Mac and Clo
     // Settings > Cloud: the list, then the Cloud's page from its row, and back.
     await t.click(center(await t.mark({ id: "home-cloud-settings" }, 4000)));
     await t.waitState((s) => s.windows.some((w: any) => w.settings), "Settings from the gear");
-    await t.waitText("Signed in as anna@studio.test, owner", undefined, 8000, "settings");
+    await t.mark({ id: "text", label: "Signed in as anna@studio.test, owner", exact: true, window: "settings" }, 8000);
     await t.mark({ id: "cloud-address", label: a.host, window: "settings" }, 4000);
     await t.mark({ id: "cloud-alpha-badge", label: "Alpha", window: "settings" }, 4000);
     t.eq((await t.marks({ id: "cloud-fingerprint", window: "settings" })).length + (await t.marks({ id: "cloud-invitee", window: "settings" })).length, 0, "a server Cloud shows its address and account, no people");
@@ -112,13 +112,13 @@ sc("settings", "Add Cloud: the sheet from Home's + offers Join, This Mac and Clo
     t.eq((await t.marks({ id: "cloud-filter", window: "settings" })).length, 0, "no filter for one Cloud");
     t.eq((await t.marks({ id: "cloud-row-word", window: "settings" })).length, 0, "a Cloud that works says nothing in the list");
     await t.click(center(await t.mark({ id: "cloud-row", label: "Studio", window: "settings" })), { window: "settings" });
-    await t.waitText("Signed in as anna@studio.test, owner", undefined, 8000, "settings");
+    await t.mark({ id: "text", label: "Signed in as anna@studio.test, owner", exact: true, window: "settings" }, 8000);
     const read = (key: string) => { try { return execFileSync("defaults", ["read", t.app.bundleId, key], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
     t.ok(!/token|CF_Authorization/i.test(execFileSync("defaults", ["read", t.app.bundleId], { encoding: "utf8" })), "no token in the preferences");
     t.eq(read("canvas.settings.cloudUrl"), "", "no single-Cloud setting is written any more");
     // Sign out forgets the development email.
     await t.click(center(await t.mark({ id: "cloud-sign-out", window: "settings" }, 4000)), { window: "settings" });
-    await t.waitText("Not signed in", undefined, 8000, "settings");
+    await t.mark({ id: "text", label: "Not signed in", exact: true, window: "settings" }, 8000);
     t.eq((await t.cmd("qa.cloud", {})).clouds[0].devEmail, "", "signing out of a local server forgets its email");
     // The server goes away: its row says so, in grey.
     await t.cmd("qa.cloud", { clouds: [{ url: a.url, name: "Studio", devEmail: "anna@studio.test" }] });
@@ -162,13 +162,12 @@ sc("settings", "Many Clouds: 36 Clouds sorted by name, Home's sidebar scrolls an
     await t.key("Delete");
     // Settings > Cloud: a filter past 8 Clouds, nine rows, and how many more.
     await settingsCloud(t);
-    await t.mark({ id: "cloud-filter", window: "settings" }, 4000);
-    await t.waitText("27 more, scroll or filter", undefined, 4000, "settings");
+    const filter = await t.mark({ id: "cloud-filter", label: "Filter Clouds", window: "settings" }, 4000);
+    await t.mark({ id: "text", label: "27 more, scroll or filter", exact: true, window: "settings" }, 4000);
     await t.shot(`${process.cwd()}/qa/out/native/settings-cloud-many.png`, "settings");
-    await t.click(center(await t.mark({ id: "cloud-filter", window: "settings" })), { window: "settings" });
+    await t.click(center(filter), { window: "settings" });
     await t.type("acme", { window: "settings" });
-    await sleep(400);
-    t.eq((await t.marks({ id: "cloud-row", window: "settings" })).map((r) => r.label), ["Acme"], "the filter narrows the list");
+    await t.waitFor(async () => (await t.marks({ id: "cloud-row", window: "settings" })).map((r) => r.label).join() === "Acme", "the filter to narrow the list to Acme", 4000);
     await t.click(center(await t.mark({ id: "cloud-row", label: "Acme", window: "settings" })), { window: "settings" });
     await t.mark({ id: "cloud-back", window: "settings" }, 4000);
     await t.click(center(await t.mark({ id: "cloud-back", window: "settings" })), { window: "settings" });
@@ -191,14 +190,22 @@ sc("settings", "Two Clouds: sharing a file asks which one, the file goes to the 
       return st[a.url]?.status === "connected" && st[b.url]?.status === "connected";
     }, "both Clouds connected", 20_000);
     // Back to the file, then File > Share Comments to Cloud: a question with the Clouds in a menu.
-    await t.key("1", ["cmd"]).catch(() => {});
-    await t.app.cmd({ op: "open", args: { file: t.file }, timeoutMs: 15_000 });
+    await t.app.openShown(t.file);
     await t.waitState((s) => s.file === t.file && !s.homeShown, "the file", 10_000);
-    void t.cmd("qa.mainmenu", { title: "Share Comments to Cloud…", perform: true }).catch(() => {});
+    const share = () => t.cmd("qa.mainmenu", { title: "Share Comments to Cloud…", perform: true }, 4000);
+    t.ok((await share()).enabled, "Share returns from the bridge while the question is open");
     await t.waitState((s) => s.modal, "the question which Cloud", 10_000);
-    await t.shot(`${process.cwd()}/qa/out/native/share-pick.png`, "modal");
-    // The first Cloud in the menu is chosen: Share.
-    { const button = (await t.views("modal")).find(v => v.kind === "button" && v.title === "Share"); t.ok(button, "Share button"); await t.click(center(button), { window: "modal" }); }
+    const picker = (await t.views("modal")).find(v => v.kind === "popup");
+    t.eq(picker?.items, ["Acme", "Birch"], "both Clouds are available");
+    t.eq(picker?.value, "Acme", "Acme is selected by default");
+    const shot = await t.shot(`${process.cwd()}/qa/out/native/share-pick.png`, "modal");
+    t.eq(shot.method, "alertViews", "the share question is captured from its alert view");
+    await t.key("Escape", [], { window: "modal" });
+    await t.waitState((s) => !s.modal, "Escape to cancel sharing");
+    t.ok(!a.asked.some(x => x.url === "/v1/docs") && !b.asked.some(x => x.url === "/v1/docs"), "cancel registers nothing");
+    await share();
+    await t.waitState((s) => s.modal, "the share question to reopen");
+    await t.key("Return", [], { window: "modal" });
     await t.waitState((s) => !s.modal, "the question to close", 6000);
     await t.waitState((s) => /^Comments shared to Acme/.test(s.toast ?? ""), "the shared toast names the Cloud", 10_000);
     const comments = () => { try { return JSON.parse(fs.readFileSync(path.join(t.file, "comments.json"), "utf8")); } catch { return null; } };
@@ -206,11 +213,12 @@ sc("settings", "Two Clouds: sharing a file asks which one, the file goes to the 
     t.ok(a.asked.some((x) => x.url === "/v1/docs") && !b.asked.some((x) => x.url === "/v1/docs"), "only that Cloud registered it");
     // Remove Acme: asked first; its row and page go; the file keeps its comments, its sync says the Cloud is gone.
     await settingsCloud(t);
-    await t.cmd("qa.cloud", { select: (await t.cmd("qa.cloud", {})).clouds.find((c: any) => c.url === a.url).id });
+    await t.click(center(await t.mark({ id: "cloud-row", label: "Acme", window: "settings" })), { window: "settings" });
     await t.click(center(await t.mark({ id: "cloud-remove-cloud", window: "settings" }, 4000)), { window: "settings" });
     await t.waitState((s) => s.modal, "Remove asks first", 6000);
     await t.shot(`${process.cwd()}/qa/out/native/cloud-remove-ask.png`, "modal");
-    { const button = (await t.views("modal")).find(v => v.kind === "button" && v.title === "Remove"); t.ok(button, "Remove button"); await t.click(center(button), { window: "modal" }); }
+    t.eq((await t.cmd("qa.cloud", {}, 4000)).clouds.length, 2, "Remove keeps answering the bridge and waits for confirmation");
+    await t.key("Return", [], { window: "modal" });
     await t.waitFor(async () => (await t.cmd("qa.cloud", {})).clouds.length === 1, "Acme to leave the list", 8000);
     await t.mark({ id: "cloud-row", label: "Birch", window: "settings" }, 4000);
     t.eq((await t.marks({ id: "cloud-row", label: "Acme", window: "settings" })).length, 0, "its row is gone");
@@ -221,6 +229,7 @@ sc("settings", "Two Clouds: sharing a file asks which one, the file goes to the 
     const sync = await t.js<{ status: string }>(`return (await (await fetch("/api/comments?file=" + encodeURIComponent(${JSON.stringify(t.file)}))).json()).sync;`);
     t.eq(sync.status, "notAdded", "its sync says the Cloud is not one of yours");
   } finally {
+    await t.key("Escape", [], { window: "modal" }).catch(() => {});
     await t.key("w", ["cmd"], { window: "settings" }).catch(() => {});
     await t.cmd("qa.cloud", { clouds: [] }).catch(() => {});
     try { fs.rmSync(path.join(t.file, "comments.json"), { force: true }); } catch { /* none */ }

@@ -77,6 +77,10 @@ enum PaintLogic {
     /// "+": a new paint on top.
     static func added(_ l: [Any], _ c: String = "#D9D9D9") -> [Any] { l + [c] }
 
+    static func addingFill(_ paint: Any, to current: Any?, mixed: Bool) -> Any {
+        value(mixed ? [paint] : list(current) + [paint])!
+    }
+
     static func removed(_ l: [Any], row: Int) -> [Any] {
         let i = fileIndex(row: row, count: l.count)
         guard l.indices.contains(i) else { return l }
@@ -269,6 +273,9 @@ enum PaintLogic {
 
     enum PaintKind: String, CaseIterable {
         case solid, linear, radial, angular, image, shader
+        static let strokeMenu: [Self] = [.solid, .linear, .radial, .angular]
+        static let fillMenu = strokeMenu + [.image, .shader]
+
         var title: String {
             switch self {
             case .solid: "Solid"
@@ -280,6 +287,20 @@ enum PaintLogic {
             }
         }
         var isGradient: Bool { self == .linear || self == .radial || self == .angular }
+        var menuTitle: String {
+            if isGradient { return "\(title) gradient" }
+            return self == .image ? "Image\u{2026}" : title
+        }
+        var menuSymbol: String {
+            switch self {
+            case .solid: "square.fill"
+            case .linear: "line.diagonal"
+            case .radial: "circle.circle"
+            case .angular: "circle.lefthalf.filled"
+            case .image: "photo"
+            case .shader: "sparkles"
+            }
+        }
     }
 
     static func paintKind(_ e: Any) -> PaintKind {

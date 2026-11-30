@@ -9,10 +9,13 @@ import { describe, test } from "node:test";
 import * as A from "../src/page/autolayout-logic.js";
 // @ts-ignore: a plain ES module the page imports too
 import * as LE from "../src/page/live-edit.js";
+// @ts-expect-error The page serves this JavaScript module directly.
+import { disableTextSuggestions } from "../src/page/text-suggestions.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const pageSrc = fs.readFileSync(new URL("../src/page/autolayout.js", import.meta.url), "utf8")
   .replace(/^import \* as A from "\/page\/autolayout-logic\.js";$/m, "")
+  .replace('import { disableTextSuggestions } from "./text-suggestions.js";', "")
   .replace('import("/page/live-edit.js")', "Promise.resolve(LE)");
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -48,7 +51,7 @@ function load(o: { sel?: string[]; scene?: any; fetchImpl?: (url: string, init: 
   };
   const engine = { setBoard() {}, raiseBoards() {}, removeBoard() {}, nodeRectIn: (_b: string, id: string) => RECTS[id] ?? null };
   const host: any = {
-    file: "f.canvas.json", view, renderer: "engine", engineView: { isLoaded: () => true, engine }, live, boards: new Map([["BD", {}]]),
+    file: "f.canvas.json", view, renderer: "engine", optionForDrag: () => false, engineView: { isLoaded: () => true, engine }, live, boards: new Map([["BD", {}]]),
     cam: { x: 0, y: 0, z: 1 }, worldRectOf: (id: string) => RECTS[id] ?? null, boxOf: (id: string) => RECTS[id] ?? null,
     selection: () => sel, get sel() { return sel.at(-1); }, native: true, post: (m: any) => { if (m.toast) log.push("toast " + m.toast); },
     on: (n: string, f: (c: any) => void) => { (hostOn[n] ??= []).push(f); },
@@ -63,8 +66,8 @@ function load(o: { sel?: string[]; scene?: any; fetchImpl?: (url: string, init: 
     return fetchImpl(url, b);
   };
   const doc = { getElementById: () => null, createElement: () => ({ style: {}, getContext: () => ctx, width: 0, height: 0 }) };
-  const run = new Function("A", "LE", "window", "addEventListener", "document", "matchMedia", "requestAnimationFrame", "cancelAnimationFrame", "fetch", pageSrc);
-  run(A, LE, { canvasHost: host, devicePixelRatio: 1 }, (t: string, f: (e: any) => void) => { (listeners[t] ??= []).push(f); }, doc, () => ({ matches: true }), () => 1, () => {}, fetch);
+  const run = new Function("A", "LE", "disableTextSuggestions", "window", "addEventListener", "document", "matchMedia", "requestAnimationFrame", "cancelAnimationFrame", "fetch", pageSrc);
+  run(A, LE, disableTextSuggestions, { canvasHost: host, devicePixelRatio: 1 }, (t: string, f: (e: any) => void) => { (listeners[t] ??= []).push(f); }, doc, () => ({ matches: true }), () => 1, () => {}, fetch);
   const fire = (t: string, e: any) => { for (const f of listeners[t] ?? []) f({ stopPropagation() {}, stopImmediatePropagation() {}, preventDefault() {}, target: {}, button: 0, pointerId: 1, ...e }); };
   const emit = (n: string, c?: any) => { for (const f of hostOn[n] ?? []) f(c); };
   return { host, al: host.autolayout, log, acks, edits, setSel, bodies, fire, emit, setSelection: (s: string[]) => { sel = s; } };

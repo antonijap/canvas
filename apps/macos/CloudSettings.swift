@@ -131,40 +131,91 @@ final class CloudAccount: ObservableObject {
     func entry(_ model: CanvasModel, id: String?) -> CloudEntry? { id.flatMap { id in model.prefs.clouds.first { $0.id == id } } }
     func entry(_ model: CanvasModel, url: String) -> CloudEntry? { model.prefs.clouds.first { $0.url == url } }
 
+    private var nextRefresh = 0
+    private var appliedRefresh = 0
+    private var statusRetries: [String: (entry: CloudEntry, task: Task<Void, Never>)] = [:]
+    private let statusResponse: (URLRequest) async -> (Data, Int)?
+
+    init(statusResponse: @escaping (URLRequest) async -> (Data, Int)? = { request in
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return nil }
+        return (data, http.statusCode)
+    }) {
+        self.statusResponse = statusResponse
+    }
+
     /// Every Cloud's status in one ask. `fresh` asks the Clouds again once their answers are 3 s old (on open and when
     /// Canvas comes to the front); otherwise a connected answer is reused for a minute (src/cloud.ts STATUS_REUSE_MS).
     /// An answer for a Cloud removed meanwhile is dropped.
     func refresh(_ model: CanvasModel, fresh: Bool = false) async {
-        // The shell posts list edits asynchronously. Home must not cache the old, empty list for 30 seconds.
-        if let last = model.prefs.clouds.last {
-            guard await waitListed(model, last.url), !Task.isCancelled else { return }
-        }
-        var c = URLComponents(url: model.base.appendingPathComponent("api/cloud/status"), resolvingAgainstBaseURL: false)!
-        if fresh { c.queryItems = [URLQueryItem(name: "fresh", value: "1")] }
-        var req = URLRequest(url: c.url!)
-        req.timeoutInterval = 15
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let list = j["clouds"] as? [[String: Any]] else { return }
-        let now = Set(model.prefs.clouds.map(\.url))
-        var next: [String: CloudState] = [:]
-        for c in list { if let url = c["url"] as? String, now.contains(url) { next[url] = CloudState(c) } }
-        // A Cloud the server does not list yet (just added, its state not posted) keeps its last answer.
-        for (url, s) in states where now.contains(url) && next[url] == nil { next[url] = s }
-        if next != states { states = next }
+        await refresh(base: model.base, clouds: { model.prefs.clouds }, fresh: fresh)
     }
 
-    /// Waits (up to 3 s) until the server has the shell's list with `url` in it (Bridge.swift posts the state 100 ms
-    /// after a change). False if it never does.
+    func refresh(base: URL, clouds: @escaping () -> [CloudEntry], fresh: Bool) async {
+        nextRefresh += 1
+        let request = nextRefresh
+        let requested = Dictionary(uniqueKeysWithValues: clouds().map { ($0.url, $0) })
+        guard let response = await cloudStatus(base, fresh: fresh),
+              let list = response["clouds"] as? [[String: Any]] else { return }
+        // Home, Settings and sign-in can poll at once. A slow reply must not undo newer status or
+        // publish an answer for an entry or email that changed while the request was in flight.
+        guard !Task.isCancelled, request > appliedRefresh else { return }
+        appliedRefresh = request
+        let now = Dictionary(uniqueKeysWithValues: clouds().map { ($0.url, $0) })
+        var next: [String: CloudState] = [:]
+        for c in list {
+            if let url = c["url"] as? String, let config = now[url], config == requested[url] {
+                next[url] = CloudState(c)
+            }
+        }
+        for (url, retry) in statusRetries where next[url] != nil || now[url] != retry.entry {
+            retry.task.cancel()
+            statusRetries[url] = nil
+        }
+        let missing = now.values.filter { next[$0.url] == nil && requested[$0.url] == $0 }
+        // A Cloud the server does not list yet (just added, its state not posted) keeps its last answer.
+        for (url, s) in states where now[url] != nil && next[url] == nil { next[url] = s }
+        if next != states { states = next }
+        // The shell posts list edits asynchronously. Retry missing rows without holding up host status or Home.
+        for entry in missing where statusRetries[entry.url] == nil {
+            let url = entry.url
+            let task = Task {
+                defer { if !Task.isCancelled { statusRetries[url] = nil } }
+                let current = { clouds().first { $0.url == url } == entry }
+                guard let row = await pollStatus(base, url: url, fresh: fresh, isCurrent: current) else { return }
+                let state = CloudState(row)
+                if states[url] != state { states[url] = state }
+            }
+            statusRetries[url] = (entry, task)
+        }
+    }
+
+    /// Waits until the server has the shell's list with `url` in it. Bridge.swift posts state 100 ms after a change.
     func waitListed(_ model: CanvasModel, _ url: String) async -> Bool {
+        await pollStatus(model.base, url: url, fresh: false, isCurrent: { true }) != nil
+    }
+
+    private func pollStatus(_ base: URL, url: String, fresh: Bool, isCurrent: () -> Bool) async -> [String: Any]? {
         for _ in 0..<30 {
-            var c = URLComponents(url: model.base.appendingPathComponent("api/cloud/status"), resolvingAgainstBaseURL: false)!
-            c.queryItems = [URLQueryItem(name: "url", value: url)]
-            var req = URLRequest(url: c.url!)
-            req.timeoutInterval = 5
-            if let (_, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 { return true }
+            guard !Task.isCancelled, isCurrent() else { return nil }
+            if let row = await cloudStatus(base, url: url, fresh: fresh), row["url"] as? String == url {
+                return !Task.isCancelled && isCurrent() ? row : nil
+            }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return false
+        return nil
+    }
+
+    private func cloudStatus(_ base: URL, url: String? = nil, fresh: Bool) async -> [String: Any]? {
+        var c = URLComponents(url: base.appendingPathComponent("api/cloud/status"), resolvingAgainstBaseURL: false)!
+        var query: [URLQueryItem] = []
+        if let url { query.append(URLQueryItem(name: "url", value: url)) }
+        if fresh { query.append(URLQueryItem(name: "fresh", value: "1")) }
+        if !query.isEmpty { c.queryItems = query }
+        var req = URLRequest(url: c.url!)
+        req.timeoutInterval = url == nil ? 15 : 5
+        guard let (data, code) = await statusResponse(req), code == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     // MARK: Adding
@@ -371,10 +422,11 @@ final class CloudAccount: ObservableObject {
             : "This turns off automatic hosting for this Cloud."
         a.addButton(withTitle: "Stop Hosting")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn, beginStoppingOrDeleting(model, id) else { return }
-        let wasHosting = model.prefs.clouds.first(where: { $0.id == e.id })?.hosting == true
-        setHosting(model, e.id, false)
         Task {
+            guard await CloudAlert.response(a, on: SettingsWindow.shared.nsWindow) == .alertFirstButtonReturn,
+                  beginStoppingOrDeleting(model, id) else { return }
+            let wasHosting = model.prefs.clouds.first(where: { $0.id == e.id })?.hosting == true
+            setHosting(model, e.id, false)
             let (status, j) = await CloudAccount.post(model, "api/cloud/host/stop", ["hostId": id])
             if status != 200 {
                 if status != 0, wasHosting { setHosting(model, e.id, true) }
@@ -411,8 +463,8 @@ final class CloudAccount: ObservableObject {
         a.informativeText = "Their Macs lose access to \(HomeLogic.cloudName(e)) now. Comments they already have stay on their Macs."
         a.addButton(withTitle: "Remove")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
         Task {
+            guard await CloudAlert.response(a, on: SettingsWindow.shared.nsWindow) == .alertFirstButtonReturn else { return }
             let (status, j) = await CloudAccount.post(model, "api/cloud/host/remove", ["personId": person.id, "hostId": id])
             if status != 200 { model.flash(j["error"] as? String ?? "Could not remove them") }
             await refreshHost(model)
@@ -438,8 +490,10 @@ final class CloudAccount: ObservableObject {
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         field.selectText(nil)
-        guard alert.runModal() == .alertFirstButtonReturn, let name = HomeLogic.cloudRename(field.stringValue) else { return }
-        setCloudName(model, e, name)
+        CloudAlert.present(alert, on: model.webView.window) { response in
+            guard response == .alertFirstButtonReturn, let name = HomeLogic.cloudRename(field.stringValue) else { return }
+            self.setCloudName(model, e, name)
+        }
     }
 
     func copyInvite(_ model: CanvasModel, _ e: CloudEntry) {
@@ -453,8 +507,10 @@ final class CloudAccount: ObservableObject {
         alert.addButton(withTitle: "Copy Invite")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        invite(model, e, label: String(field.stringValue.prefix(120)))
+        CloudAlert.present(alert, on: model.webView.window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            self.invite(model, e, label: String(field.stringValue.prefix(120)))
+        }
     }
 
     /// What Remove (or Delete, for a Cloud this Mac hosts) says before it happens: what stops, what stays, and where.
@@ -481,12 +537,14 @@ final class CloudAccount: ObservableObject {
         if e.kind == .hosted { a.alertStyle = .warning }
         a.addButton(withTitle: e.kind == .hosted ? "Delete" : leaving ? "Leave" : "Remove")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let hostId = e.kind == .hosted ? e.hostId : nil
-        if let hostId, !beginStoppingOrDeleting(model, hostId) { return }
-        busy.insert(e.url)
-        cancelSignIn(e.url)
+        let parent = leaving ? model.webView.window : SettingsWindow.shared.nsWindow ?? model.webView.window
         Task {
+            guard await CloudAlert.response(a, on: parent) == .alertFirstButtonReturn,
+                  entry(model, id: e.id) != nil, !busy.contains(e.url) else { return }
+            let hostId = e.kind == .hosted ? e.hostId : nil
+            if let hostId, !beginStoppingOrDeleting(model, hostId) { return }
+            busy.insert(e.url)
+            cancelSignIn(e.url)
             var wipe: (status: Int, error: String?)?
             if let hostId {
                 // Stops it if it runs (every token revoked), then deletes its folder on this Mac.
@@ -670,17 +728,13 @@ final class CloudAccount: ObservableObject {
         return CloudMove.destinations(model.prefs.clouds, targetID: targetID).filter { available.contains($0.id) }
     }
 
-    private func confirmMove(title: String, message: String) async -> Bool {
-        await withCheckedContinuation { done in
-            RunLoop.main.perform { MainActor.assumeIsolated {
-                let alert = NSAlert()
-                alert.messageText = title
-                alert.informativeText = message
-                alert.addButton(withTitle: "Move")
-                alert.addButton(withTitle: "Cancel")
-                done.resume(returning: alert.runModal() == .alertFirstButtonReturn)
-            } }
-        }
+    private func confirmMove(on parent: NSWindow?, title: String, message: String) async -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "Move")
+        alert.addButton(withTitle: "Cancel")
+        return await CloudAlert.response(alert, on: parent) == .alertFirstButtonReturn
     }
 
     private func afterFileWrites(_ model: CanvasModel, _ action: @escaping @MainActor () async -> Void) {
@@ -713,13 +767,13 @@ final class CloudAccount: ObservableObject {
             }
             let chosen: CloudEntry
             if choices.count == 1 {
-                guard await self.confirmMove(
+                guard await self.confirmMove(on: model.webView.window,
                     title: "Move \(HomeLogic.name(package.path)) to \(HomeLogic.cloudName(first))?",
                     message: "Everyone in this Cloud can open its files. The verified local package goes to the Trash."
                 ) else { return }
                 chosen = first
             } else {
-                guard let picked = await CloudAccount.pickOutsideTask(choices, move: true) else { return }
+                guard let picked = await CloudAccount.pick(choices, on: model.webView.window, move: true) else { return }
                 chosen = picked
             }
             guard self.busy.insert(chosen.url).inserted else { return }
@@ -746,7 +800,7 @@ final class CloudAccount: ObservableObject {
         afterFileWrites(model) {
             guard self.busy.insert(cloud.url).inserted else { return }
             defer { self.busy.remove(cloud.url) }
-            guard await self.confirmMove(title: "Move \(file.name) to Local Files?",
+            guard await self.confirmMove(on: model.webView.window, title: "Move \(file.name) to Local Files?",
                                          message: "Everyone in this Cloud loses access to it. Votes and timers stay in the Cloud.") else { return }
             let fm = FileManager.default
             guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
@@ -787,21 +841,23 @@ final class CloudAccount: ObservableObject {
         guard let file = selectedFile ?? model.currentFile else { model.flash("Open a Canvas file first"); return }
         Task {
             await refresh(model, fresh: true)
-            let summary = CommentsRead.summary(try? Data(contentsOf: URL(fileURLWithPath: file + "/comments.json")))
+            let server = await Task.detached {
+                CommentsRead.summary(try? Data(contentsOf: URL(fileURLWithPath: file + "/comments.json"))).server
+            }.value
             var to: CloudEntry?
-            if let server = summary.server, entry(model, url: CloudURL.clean(server) ?? server) == nil {
+            if let server, entry(model, url: CloudURL.clean(server) ?? server) == nil {
                 // Shared to a Cloud this Canvas no longer has: it stays there (a file keeps its Cloud) and does not sync.
                 model.flash("This file is shared to a Cloud that is not in your list. Add that Cloud again to sync it.")
                 return
             }
-            if summary.server == nil {
+            if server == nil {
                 let can = CloudShare.candidates(model.prefs.clouds, status: states.mapValues { ($0.status, $0.role) })
                 if can.isEmpty {
                     model.flash(model.prefs.clouds.isEmpty ? "Add a Cloud first" : "None of your Clouds can take this file now. Sign in, or ask for editor access.")
                     if model.prefs.clouds.isEmpty { model.showHome(); AddCloudPanel.shared.show(model) } else { SettingsWindow.shared.show(model, tab: .cloud) }
                     return
                 }
-                guard let pick = can.count == 1 ? can[0] : await CloudAccount.pickOutsideTask(can) else { return }
+                guard let pick = can.count == 1 ? can[0] : await CloudAccount.pick(can, on: model.webView.window) else { return }
                 to = pick
             }
             var query = [URLQueryItem(name: "file", value: file)]
@@ -825,16 +881,7 @@ final class CloudAccount: ObservableObject {
     }
 
     /// Which Cloud: a short question with the Clouds in a menu (the first one chosen). Nil when cancelled.
-    /// The question from inside a Task. Its modal loop runs from the run loop, not from this Task's main-actor job:
-    /// run from the job, the main actor stays busy until the question closes and every other main-actor job (the
-    /// bridge, the page, QA) waits, so the app stops answering.
-    static func pickOutsideTask(_ clouds: [CloudEntry], move: Bool = false) async -> CloudEntry? {
-        await withCheckedContinuation { (done: CheckedContinuation<CloudEntry?, Never>) in
-            RunLoop.main.perform { MainActor.assumeIsolated { done.resume(returning: pick(clouds, move: move)) } }
-        }
-    }
-
-    static func pick(_ clouds: [CloudEntry], move: Bool = false) -> CloudEntry? {
+    private static func pick(_ clouds: [CloudEntry], on parent: NSWindow?, move: Bool = false) async -> CloudEntry? {
         let a = NSAlert()
         a.messageText = move ? "Move file to which Cloud?" : "Share comments to which Cloud?"
         a.informativeText = move ? "Everyone in this Cloud can open its files. The verified local package goes to the Trash." : "Everyone in that Cloud can read the comments on this file."
@@ -842,7 +889,7 @@ final class CloudAccount: ObservableObject {
         a.accessoryView = menu
         a.addButton(withTitle: move ? "Move" : "Share")
         a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        guard await CloudAlert.response(a, on: parent) == .alertFirstButtonReturn else { return nil }
         return CloudSharePicker.selected(menu, in: clouds)
     }
 
@@ -1005,8 +1052,10 @@ struct CloudSettings: View {
                     FieldBox {
                         Image(systemName: "magnifyingglass").glyph(GlyphSize.field).foregroundStyle(Palette.mutedFg)
                         TextField("Filter \(all.count) Clouds", text: $filter).textFieldStyle(.plain).font(Typography.body)
-                            .accessibilityLabel("Filter Clouds").qaID("cloud-filter")
+                            .accessibilityLabel("Filter Clouds")
                     }
+                    .frame(maxWidth: .infinity)
+                    .qaID("cloud-filter", label: "Filter Clouds")
                 } else {
                     Text(all.isEmpty ? "No Clouds yet" : all.count == 1 ? "1 Cloud" : "\(all.count) Clouds")
                         .font(Typography.body).foregroundStyle(Palette.mutedFg).qaText(all.isEmpty ? "No Clouds yet" : "Clouds")
@@ -1027,7 +1076,8 @@ struct CloudSettings: View {
                     if shown.count > CloudSettings.visibleRows {
                         ScrollView { rows }.frame(height: CGFloat(CloudSettings.visibleRows) * 46).scrollIndicators(.automatic)
                         SettingsDivider()
-                        Text("\(shown.count - CloudSettings.visibleRows) more, scroll or filter").font(Typography.micro).foregroundStyle(Palette.mutedFg)
+                        let more = "\(shown.count - CloudSettings.visibleRows) more, scroll or filter"
+                        Text(more).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(more)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
                     } else if shown.isEmpty {
                         Text("No Clouds match \u{201C}\(filter)\u{201D}").font(Typography.body).foregroundStyle(Palette.mutedFg)
@@ -1331,16 +1381,24 @@ final class AddCloudPanel {
         route.step = step
         if sheet != nil { return }
         guard let parent = window ?? model.webView.window else { return }
-        let host = ControlHostingController(rootView: AddCloudSheet(model: model, route: route) { [weak self] in self?.close() })
-        host.sizingOptions = [.preferredContentSize]
-        let w = NSWindow(contentViewController: host)
-        w.styleMask = [.titled]
-        w.title = AddCloudPanel.title
-        w.isReleasedWhenClosed = false
+        let w = Self.makeWindow(AddCloudSheet(model: model, route: route) { [weak self] in self?.close() })
         sheet = w
         self.parent = parent
         Task { await CloudAccount.shared.refreshHost(model) }
         parent.beginSheet(w)
+    }
+
+    static func makeWindow(_ root: AddCloudSheet) -> NSWindow {
+        let host = ControlHostingController(rootView: root)
+        host.sizingOptions = [.preferredContentSize]
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = [.titled]
+        window.title = title
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = NSColor(Palette.popover)
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     func close() {
@@ -1350,18 +1408,28 @@ final class AddCloudPanel {
     }
 }
 
+struct AddCloudDraft {
+    var link = ""
+    var cloudName = ""
+    var address = ""
+    var devEmail = ""
+    var working = false
+    var problem: String?
+}
+
 struct AddCloudSheet: View {
     @ObservedObject var model: CanvasModel
     @ObservedObject var route: AddCloudPanel.Route
     let close: () -> Void
     @ObservedObject private var account = CloudAccount.shared
+    @State private var draft: AddCloudDraft
 
-    @State private var link = ""
-    @State private var cloudName = ""
-    @State private var address = ""
-    @State private var devEmail = ""
-    @State private var working = false
-    @State private var problem: String?
+    init(model: CanvasModel, route: AddCloudPanel.Route, draft: AddCloudDraft = .init(), close: @escaping () -> Void) {
+        self.model = model
+        self.route = route
+        self.close = close
+        _draft = State(initialValue: draft)
+    }
 
     static let width: CGFloat = 412
 
@@ -1377,7 +1445,8 @@ struct AddCloudSheet: View {
         .padding(20)
         .frame(width: AddCloudSheet.width, alignment: .leading)
         .background(Palette.popover)
-        .onChange(of: route.step) { problem = nil; working = false }
+        .tint(Palette.sel)
+        .onChange(of: route.step) { draft.problem = nil; draft.working = false }
         .onExitCommand { close() }
     }
 
@@ -1402,7 +1471,7 @@ struct AddCloudSheet: View {
                 Text("Run your own Cloud on").font(Typography.micro).foregroundStyle(Palette.mutedFg)
                     .padding(.leading, 10).padding(.top, 10).padding(.bottom, 2).qaText("Run your own Cloud on")
                 AddCloudOption(symbol: "laptopcomputer", title: "This Mac", detail: hostBlocked ?? "Free, no account. Live while this Mac is awake", id: "add-cloud-host", enabled: hostBlocked == nil) {
-                    cloudName = ""; route.step = .host
+                    draft.cloudName = ""; route.step = .host
                 }
                 AddCloudOption(symbol: "cloud", title: "Cloudflare", detail: "Always on, on your Cloudflare account", id: "add-cloud-server", alpha: true) { route.step = .server }
             }
@@ -1419,25 +1488,33 @@ struct AddCloudSheet: View {
     }
 
     private func buttons(_ primary: String, enabled: Bool, id: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
+        let canSubmit = enabled && !draft.working
+        return HStack(spacing: 8) {
             Spacer()
             FieldButton(title: "Cancel", symbol: nil) { close() }.qaID("add-cloud-cancel", label: "Cancel")
-            FieldButton(title: working ? "\(primary)\u{2026}" : primary, symbol: nil, prominent: true) { if enabled && !working { action() } }
-                .disabled(!enabled || working).opacity(enabled ? 1 : 0.5)
+            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, prominent: canSubmit, action: action)
+                .disabled(!canSubmit)
                 .qaID(id, label: primary)
         }
     }
 
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Palette.placeholder))
+            .textFieldStyle(.plain)
+            .font(Typography.body)
+            .foregroundStyle(Palette.fg)
+    }
+
     private func problemLine() -> some View {
         Group {
-            if let problem { Text(problem).font(Typography.micro).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true).qaText(problem) }
+            if let problem = draft.problem { Text(problem).font(Typography.micro).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true).qaText(problem) }
         }
     }
 
     // MARK: Join
 
     @ViewBuilder private func join(_ fromLink: CloudInvite?) -> some View {
-        let invite = fromLink ?? CloudInvite.parse(link)
+        let invite = fromLink ?? CloudInvite.parse(draft.link)
         let check = invite.map { CloudInvite.check($0, list: model.prefs.clouds, hostedIds: account.hostedIds(model)) }
         header("Join with an invite")
         FieldBox {
@@ -1445,10 +1522,9 @@ struct AddCloudSheet: View {
             if fromLink != nil || invite != nil {
                 // An invite opened from a link: the link is a secret, so the field only says where it came from.
                 Text(fromLink != nil ? "Invite from a link" : "Invite ready").font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1)
-                if fromLink == nil { Spacer(); MiniButton(symbol: "xmark", help: "Use another invite") { link = "" } }
+                if fromLink == nil { Spacer(); MiniButton(symbol: "xmark", help: "Use another invite") { draft.link = "" } }
             } else {
-                TextField("Paste an invite link", text: Binding(get: { link }, set: { link = String($0.prefix(8192)); problem = nil }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field("Paste an invite link", text: Binding(get: { draft.link }, set: { draft.link = String($0.prefix(8192)); draft.problem = nil }))
                     .accessibilityLabel("Invite link").qaID("add-cloud-link")
             }
         }
@@ -1463,7 +1539,7 @@ struct AddCloudSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.muted))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.hover))
             VStack(alignment: .leading, spacing: 4) {
                 switch check {
                 case .already(let id)?:
@@ -1479,17 +1555,17 @@ struct AddCloudSheet: View {
                 }
             }
             .qaID("add-cloud-disclosure")
-        } else if !link.trimmingCharacters(in: .whitespaces).isEmpty {
-            Text("That is not a Canvas invite link").font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText("That is not a Canvas invite link")
+        } else if !draft.link.trimmingCharacters(in: .whitespaces).isEmpty {
+            Text("That is not a Canvas invite link").font(Typography.micro).foregroundStyle(Palette.danger).qaText("That is not a Canvas invite link")
         }
         problemLine()
         buttons(invite.map { "Join \($0.name)" } ?? "Join", enabled: invite != nil && check == .ok, id: "add-cloud-join-go") {
             guard let invite else { return }
-            working = true
+            draft.working = true
             Task {
                 let why = await account.join(model, invite)
-                working = false
-                if let why { problem = why } else { link = ""; close() }
+                draft.working = false
+                if let why { draft.problem = why } else { draft.link = ""; close() }
             }
         }
     }
@@ -1501,8 +1577,7 @@ struct AddCloudSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Name").font(Typography.label).foregroundStyle(Palette.mutedFg)
             FieldBox {
-                TextField("Studio", text: Binding(get: { cloudName }, set: { cloudName = String($0.prefix(SettingsLimits.serverName)) }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field("Studio", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }))
                     .accessibilityLabel("Cloud name").qaID("add-cloud-name")
             }
         }
@@ -1511,15 +1586,15 @@ struct AddCloudSheet: View {
             fact("moon", "When this Mac sleeps, teammates see Cloud down")
             fact("tray", "Comments stay on this Mac")
         }
-        if let why = hostBlocked { Text(why).font(Typography.micro).foregroundStyle(Palette.fg).qaText(why) }
+        if let why = hostBlocked { Text(why).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(why) }
         problemLine()
         buttons("Start hosting", enabled: hostBlocked == nil, id: "add-cloud-host-go") {
-            working = true
-            let name = cloudName.trimmingCharacters(in: .whitespaces)
+            draft.working = true
+            let name = draft.cloudName.trimmingCharacters(in: .whitespaces)
             Task {
                 let why = await account.startHosting(model, name: name.isEmpty ? "Cloud" : name)
-                working = false
-                if let why { problem = why; return }
+                draft.working = false
+                if let why { draft.problem = why; return }
                 close()
                 if let e = account.entry(model, id: account.lastStarted) {
                     HomeStore.shared.section = .cloud(e.id)
@@ -1540,25 +1615,23 @@ struct AddCloudSheet: View {
     // MARK: Server
 
     @ViewBuilder private var server: some View {
-        let next = CloudSetup.next(address, devEmail: devEmail)
-        let local = CloudURL.isLocal(address)
-        let exists = CloudURL.clean(address).flatMap { u in model.prefs.clouds.first { $0.url == u } }
+        let next = CloudSetup.next(draft.address, devEmail: draft.devEmail)
+        let local = CloudURL.isLocal(draft.address)
+        let exists = CloudURL.clean(draft.address).flatMap { u in model.prefs.clouds.first { $0.url == u } }
         header("Cloudflare")
         VStack(alignment: .leading, spacing: 6) {
             Text("Address").font(Typography.label).foregroundStyle(Palette.mutedFg)
             FieldBox {
-                TextField(CloudSetup.placeholder, text: Binding(get: { address }, set: { address = String($0.prefix(200)); problem = nil }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field(CloudSetup.placeholder, text: Binding(get: { draft.address }, set: { draft.address = String($0.prefix(200)); draft.problem = nil }))
                     .accessibilityLabel("Server address").qaID("cloud-url")
             }
-            if let hint = CloudSetup.hint(address) { Text(hint).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(hint) }
+            if let hint = CloudSetup.hint(draft.address) { Text(hint).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(hint) }
             if let exists { Text("Already added as \(HomeLogic.cloudName(exists))").font(Typography.micro).foregroundStyle(Palette.fg).qaText("Already added") }
         }
         VStack(alignment: .leading, spacing: 6) {
             Text("Name").font(Typography.label).foregroundStyle(Palette.mutedFg)
             FieldBox {
-                TextField("Optional", text: Binding(get: { cloudName }, set: { cloudName = String($0.prefix(SettingsLimits.serverName)) }))
-                    .textFieldStyle(.plain).font(Typography.body)
+                field("Optional", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }))
                     .accessibilityLabel("Cloud name").qaID("add-cloud-server-name")
             }
         }
@@ -1566,8 +1639,7 @@ struct AddCloudSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Development email").font(Typography.label).foregroundStyle(Palette.mutedFg)
                 FieldBox {
-                    TextField(String("anna@studio.test"), text: Binding(get: { devEmail }, set: { devEmail = String($0.prefix(120)) }))
-                        .textFieldStyle(.plain).font(Typography.body)
+                    field("anna@studio.test", text: Binding(get: { draft.devEmail }, set: { draft.devEmail = String($0.prefix(120)) }))
                         .accessibilityLabel("Development email").qaID("add-cloud-dev-email")
                 }
                 Text("For a local server in DEV mode").font(Typography.micro).foregroundStyle(Palette.mutedFg)
@@ -1575,7 +1647,7 @@ struct AddCloudSheet: View {
         }
         problemLine()
         buttons("Connect", enabled: next == .signIn && exists == nil, id: "add-cloud-server-go") {
-            let name = cloudName, url = address, email = devEmail
+            let name = draft.cloudName, url = draft.address, email = draft.devEmail
             close()
             account.connectServer(model, url: url, name: name, devEmail: email)
         }
@@ -1596,23 +1668,22 @@ private struct AddCloudOption: View {
     var body: some View {
         Button(action: { if enabled { action() } }) {
             HStack(spacing: 12) {
-                AddCloudGlyph(symbol: symbol)
+                AddCloudGlyph(symbol: symbol, enabled: enabled)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(title).font(Typography.body).fontWeight(.semibold).foregroundStyle(Palette.fg).lineLimit(1).qaText(title)
-                        if alpha { Badge(text: "Alpha").qaID("add-cloud-alpha", label: "Alpha") }
+                        Text(title).font(Typography.body).fontWeight(.semibold).foregroundStyle(enabled ? Palette.fg : Palette.mutedFg).lineLimit(1).qaText(title)
+                        if alpha { ChipLabel(text: "Alpha", fill: Palette.warn.opacity(0.17), ink: Palette.fg).qaID("add-cloud-alpha", label: "Alpha") }
                     }
-                    Text(detail).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(detail)
+                    Text(detail).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(enabled ? 1 : 2).qaText(detail)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").glyph(GlyphSize.caption).foregroundStyle(Palette.mutedFg)
+                Image(systemName: "chevron.right").glyph(GlyphSize.caption).foregroundStyle(enabled ? Palette.mutedFg : Palette.disabled)
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovering && enabled ? Palette.hover : .clear))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .opacity(enabled ? 1 : 0.5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AddCloudOptionStyle())
         .disabled(!enabled)
         .accessibilityLabel(title)
         .qaID(id, label: title)
@@ -1620,11 +1691,18 @@ private struct AddCloudOption: View {
     }
 }
 
+private struct AddCloudOptionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.88 : 1)
+    }
+}
+
 private struct AddCloudGlyph: View {
     let symbol: String
+    var enabled = true
     var body: some View {
-        Image(systemName: symbol).glyph(GlyphSize.row).foregroundStyle(Palette.fg)
+        Image(systemName: symbol).glyph(GlyphSize.row).foregroundStyle(enabled ? Palette.fg : Palette.mutedFg)
             .frame(width: 30, height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.active))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(enabled ? Palette.active : Palette.hover))
     }
 }

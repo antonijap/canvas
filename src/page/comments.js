@@ -19,6 +19,7 @@ import { installConversations } from "/page/conversations.js";
 import { mentionQuery, mentionPeople, mentionTokens, mentionedYou } from "/page/mentions.js";
 import * as L from "/page/comments-logic.js";
 import * as D from "/page/dictation-logic.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 const host = window.canvasHost;
 
@@ -700,8 +701,7 @@ function start(host) {
     ta.placeholder = placeholder;
     ta.setAttribute("aria-label", placeholder);
     ta.spellcheck = true;
-    // No AutoFill (macOS offers one-time codes from Mail over the controls), autocorrect or writing suggestions.
-    for (const [k, v] of [["autocomplete", "off"], ["autocorrect", "off"], ["autocapitalize", "off"], ["writingsuggestions", "false"]]) ta.setAttribute(k, v);
+    disableTextSuggestions(ta);
     const picked = [];
     ta.mentions = () => mentionTokens(ta.value.trim(), picked);
     ta.restoreMentions = people => picked.push(...people);

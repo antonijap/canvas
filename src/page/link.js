@@ -9,6 +9,7 @@
 // - host.lastLink: the last link copied, {text, written}: the QA runner reads it instead of the system clipboard.
 
 import { boardInView, buildLink } from "/page/link-logic.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 const host = window.canvasHost;
 if (host && host.file) start(host);
@@ -55,6 +56,7 @@ function start(host) {
     try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch {}
     // An older browser, or one that refuses the async clipboard: the copy command on a hidden field.
     const ta = document.createElement("textarea");
+    disableTextSuggestions(ta);
     ta.value = text;
     ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
     document.body.append(ta);

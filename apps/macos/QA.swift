@@ -425,6 +425,11 @@ enum QA {
             HomeStore.shared.section = .recents
             HomeStore.shared.query = ""
             CloudAccount.shared.selected = nil
+            for parent in NSApp.windows {
+                if let sheet = parent.attachedSheet, sheet.identifier == CloudAlert.sheetID {
+                    parent.endSheet(sheet, returnCode: .cancel)
+                }
+            }
             SettingsWindow.shared.resetForQA()
             for w in NSApp.windows where w !== window && w.isVisible {
                 if w.contentViewController is SettingsTabs || w.isSheet || w is NSPanel || w.title == "About Canvas" { w.orderOut(nil) }
@@ -446,13 +451,17 @@ enum QA {
         }
     }
 
+    private static var alertWindow: NSWindow? {
+        NSApp.modalWindow ?? NSApp.windows.lazy.compactMap(\.attachedSheet).first { $0.identifier == CloudAlert.sheetID }
+    }
+
     /// Which window an op aims at: "main" (default), "settings", or the key window ("key").
     private static func target(_ a: [String: Any]) throws -> NSWindow {
         switch a["window"] as? String ?? "main" {
         case "main": return window
         case "key": return NSApp.keyWindow ?? window
         case "modal":
-            guard let w = NSApp.modalWindow else { throw QAError(code: "not_found", message: "no modal window") }
+            guard let w = alertWindow else { throw QAError(code: "not_found", message: "no modal window") }
             return w
         case "popover":
             // A popover the inspector opened (the paint editor, the colour picker): its own window.
@@ -784,6 +793,10 @@ enum QA {
             return ["held": true]
         }
         guard let k = a["key"] as? String, !k.isEmpty else { throw QAError(code: "invalid", message: "key needs key") }
+        if w === alertWindow, let event = QAKey.events(k, f, windowNumber: w.windowNumber).first, QAAlert.press(event, in: w) {
+            try await sleep((a["settleMs"] as? NSNumber)?.doubleValue ?? 80)
+            return [:]
+        }
         // An inactive QA app has no key window. Select the requested field's text, not the canvas behind it.
         if f.contains(.command), k.lowercased() == "a", let field = w.firstResponder as? NSTextView, field.isFieldEditor {
             field.selectAll(nil)
@@ -882,7 +895,7 @@ enum QA {
             "menu": openMenu.map { m -> [String: Any] in
                 ["items": m.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { $0.title }, "highlighted": m.highlightedItem?.title ?? NSNull()]
             } ?? NSNull(),
-            "modal": NSApp.modalWindow.map { ["title": $0.title, "class": String(describing: Swift.type(of: $0))] as [String: Any] } ?? NSNull(),
+            "modal": alertWindow.map { ["title": $0.title, "class": String(describing: Swift.type(of: $0))] as [String: Any] } ?? NSNull(),
             "webFrame": rectTL(model.webView, in: window),
         ]
     }
@@ -1109,6 +1122,10 @@ enum QA {
     /// the SDK marks CGWindowListCreateImage unavailable, the system still has it. Falls back to drawing the
     /// window's views (the web view's snapshot under the SwiftUI chrome).
     private static func capture(_ w: NSWindow) async throws -> CGImage {
+        if w === alertWindow, let image = QAAlert.capture(w) {
+            lastCaptureMethod = "alertViews"
+            return image
+        }
         if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") {
             let fn = unsafeBitCast(sym, to: WindowImageFn.self)
             // .optionIncludingWindow = 1 << 3, .boundsIgnoreFraming = 1 << 0, .bestResolution = 1 << 3
@@ -1396,7 +1413,7 @@ final class VirtualDrag: NSObject, @preconcurrency NSDraggingInfo {
     var draggedImageLocation: NSPoint { loc }
     var draggedImage: NSImage? { nil }
     var draggingPasteboard: NSPasteboard { pasteboard }
-    var draggingSource: Any? { source }
+    var draggingSource: Any? { source is QAFileDragSource ? nil : source }
     var draggingSequenceNumber: Int { sequence }
     func slideDraggedImage(to screenPoint: NSPoint) {}
     var draggingFormation: NSDraggingFormation = .none

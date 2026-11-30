@@ -21,7 +21,7 @@ import { LIMITS, supportsPrivateVoteViews, type OpEnvelope } from "../../protoco
 import { voteDesignForTree } from "../../core/votes.ts";
 import { Operations, type OpResult } from "../../core/operations.ts";
 import type { Me } from "./host.ts";
-import { blobTypeOf, checkBlobPath, FILE_CAPABILITIES_HEADER, type Action, type FileOp, insertsWhiteboard, supportsWhiteboard, WHITEBOARD_UPDATE, type AppliedAction, type FileClientMessage, type Role } from "../../protocol-files.ts";
+import { blobTypeOf, checkBlobPath, FILE_CAPABILITIES_HEADER, FILE_PROTOCOL_HEADER, FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, PAGE_BACKGROUND_UPDATE, type Action, type FileOp, insertsWhiteboard, supportsWhiteboard, usesProtocol3Pages, WHITEBOARD_UPDATE, type AppliedAction, type FileClientMessage, type Role } from "../../protocol-files.ts";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{64}$/;
 const GB = 1024 ** 3;
@@ -133,7 +133,7 @@ interface Room {
     comments: Operations;
     roles: RoleCache;
     sockets: Map<ServerSocket, Me>;
-    ready: Map<ServerSocket, boolean>;
+    ready: Map<ServerSocket, { whiteboard: boolean; protocol: number }>;
     presence: Map<ServerSocket, { socket: PresenceSocket; kept: KeptPresence }>;
     lastAction: number;
     snapshotAt: number;
@@ -361,17 +361,32 @@ export class MacFiles {
     }
     private broadcastActions(r: Room, actions: AppliedAction[]) {
         this.recheck();
-        const whiteboard = [...r.ready.values()].includes(false) && (actions.some(a => insertsWhiteboard(a.ops)) || r.core.hasWhiteboard());
+        const whiteboard = [...r.ready.values()].some(p => !p.whiteboard) && (actions.some(a => insertsWhiteboard(a.ops)) || r.core.hasWhiteboard());
+        const protocol3Pages = actions.some(a => usesProtocol3Pages(a.ops));
         const message = JSON.stringify({ type: 'applied', actions });
         for (const ws of r.sockets.keys()) {
-            const capable = r.ready.get(ws);
-            if (capable === undefined) continue;
-            if (whiteboard && !capable) {
-                r.ready.delete(ws);
-                ws.send(JSON.stringify(WHITEBOARD_UPDATE));
-                ws.close(1008, WHITEBOARD_UPDATE.message);
+            const peer = r.ready.get(ws);
+            if (!peer) continue;
+            const update = protocol3Pages && peer.protocol !== FILES_PROTOCOL ? PAGE_BACKGROUND_UPDATE :
+                whiteboard && !peer.whiteboard ? WHITEBOARD_UPDATE : undefined;
+            if (update) {
+                this.setReady(r, ws);
+                ws.send(JSON.stringify(update));
+                ws.close(1008, update.message);
             } else ws.send(message);
         }
+    }
+    private hasLegacyPeer(r: Room, except?: ServerSocket): boolean {
+        return [...r.ready].some(([ws, peer]) => ws !== except && peer.protocol === LEGACY_FILES_PROTOCOL);
+    }
+    private setReady(r: Room, ws: ServerSocket, peer?: { whiteboard: boolean; protocol: number }) {
+        const wasLegacy = this.hasLegacyPeer(r);
+        if (peer) r.ready.set(ws, peer);
+        else r.ready.delete(ws);
+        const legacyPeer = this.hasLegacyPeer(r);
+        if (legacyPeer === wasLegacy) return;
+        const message = JSON.stringify({ type: 'file.protocol', legacyPeer });
+        for (const [socket, ready] of r.ready) if (ready.protocol === FILES_PROTOCOL) socket.send(message);
     }
     private bounded<T>(r: Room, fn: () => T): T {
         this.capacity(0);
@@ -608,7 +623,7 @@ export class MacFiles {
                     const files = this.db.sql.exec<Row>("SELECT * FROM files WHERE state='live' ORDER BY updated_at DESC,id").toArray()
                         .filter(row => row.name.toLowerCase().includes(query))
                         .map(row => ({ ...row, can_delete: canDelete(row, me) }));
-                    return json(200, { files, role: me.role });
+                    return json(200, { files, role: me.role, filesProtocol: FILES_PROTOCOL });
                 }
                 if (method !== 'POST')
                     return json(405, { code: 'invalid' });
@@ -722,6 +737,8 @@ export class MacFiles {
             }
             const caps = String(req.headers[FILE_CAPABILITIES_HEADER] ?? '').split(/\s*,\s*/);
             const whiteboard = supportsWhiteboard(caps);
+            const protocol = req.headers[FILE_PROTOCOL_HEADER] === String(FILES_PROTOCOL) ? FILES_PROTOCOL : LEGACY_FILES_PROTOCOL;
+            const peer = () => ({ whiteboard, protocol, legacyPeer: this.hasLegacyPeer(r) });
             if (importBatch || (sub === 'import/complete' && method === 'POST')) {
                 if (row.created_by !== me.id || (importBatch && !batchImport)) return json(403, { code: 'forbidden' });
                 if (this.activeImports.has(file)) return json(409, { code: 'busy', message: 'Import is busy' });
@@ -741,7 +758,7 @@ export class MacFiles {
                             return json(400, { code: 'invalid', message: 'Invalid batch of import actions' });
                         this.transferQuota(editor, 'ops', actions.reduce((total, a) => total + a.ops.length, 0));
                         for (const a of actions) {
-                            const out = this.bounded(r, () => r.core.submit({ ...this.conn(editor), whiteboard }, { type: 'actions', epoch: 1, actions: [a] }, 0, true));
+                            const out = this.bounded(r, () => r.core.submit({ ...this.conn(editor), ...peer() }, { type: 'actions', epoch: 1, actions: [a] }, 0, true));
                             const refused = out.replies.find(m => m.type === 'reject' || m.type === 'error');
                             if (refused && (refused.type === 'reject' || refused.type === 'error'))
                                 return json(400, { code: refused.code, message: refused.message });
@@ -778,8 +795,10 @@ export class MacFiles {
                 return this.sendBlobBatch(res, r, me, b?.hashes);
             }
             if (sub === 'manifest' && method === 'GET') {
+                if (protocol !== FILES_PROTOCOL && r.core.requiresPageBackgroundProtocol()) return json(426, PAGE_BACKGROUND_UPDATE);
                 if (!whiteboard && r.core.hasWhiteboard()) return json(426, WHITEBOARD_UPDATE);
                 await buildSnapshot(r.core);
+                if (protocol !== FILES_PROTOCOL && r.core.requiresPageBackgroundProtocol()) return json(426, PAGE_BACKGROUND_UPDATE);
                 if (!whiteboard && r.core.hasWhiteboard()) return json(426, WHITEBOARD_UPDATE);
                 const seq = url.searchParams.get('seq');
                 const s = r.store.sql.exec<{
@@ -796,14 +815,15 @@ export class MacFiles {
                 r.roles.push(me.id, fresh.role);
                 if (b.type === 'hello') {
                     if (!this.bank.grant(fresh.id, 'messages', 1, this.now())) error(429, 'quota', 'Message quota');
-                    if (b.protocol !== 2)
-                        return json(426, { code: 'update', message: 'Update Canvas' });
+                    if (b.protocol !== LEGACY_FILES_PROTOCOL && b.protocol !== FILES_PROTOCOL)
+                        return json(426, PAGE_BACKGROUND_UPDATE);
                     await buildSnapshot(r.core);
-                    return json(200, { messages: r.core.hello(this.conn(fresh), b) });
+                    return json(200, { messages: r.core.hello({ ...this.conn(fresh), ...peer() }, b) });
                 }
                 this.edit(fresh);
+                if (protocol !== FILES_PROTOCOL && r.core.requiresPageBackgroundProtocol()) return json(426, PAGE_BACKGROUND_UPDATE);
                 if (!whiteboard && r.core.hasWhiteboard()) return json(426, WHITEBOARD_UPDATE);
-                const out = this.bounded(r, () => r.core.submit({ ...this.conn(fresh), whiteboard }, b));
+                const out = this.bounded(r, () => r.core.submit({ ...this.conn(fresh), ...peer() }, b));
                 if (out.applied.length) {
                     this.broadcastActions(r, out.applied);
                     this.changed(r);
@@ -1044,7 +1064,7 @@ export class MacFiles {
                 const presence = { socket: { session: randomUUID(), person: me.id, author: { id: me.id, name: me.name }, role: me.role }, kept: {} as KeptPresence };
                 r.presence.set(ws, presence);
                 ws.on('close', () => {
-                    r.sockets.delete(ws); r.ready.delete(ws); r.presence.delete(ws);
+                    r.sockets.delete(ws); this.setReady(r, ws); r.presence.delete(ws);
                     this.relayPresence(r, presence.socket, goneOf(presence.socket));
                 });
                 let chain = Promise.resolve(), window = this.now(), count = 0, queued = 0;
@@ -1086,24 +1106,23 @@ export class MacFiles {
                         const msg = parsed as FileClientMessage | any;
                         if (msg.type === 'hello') {
                             if (!this.bank.grant(fresh.id, 'messages', 1, this.now())) error(429, 'quota', 'Message quota');
-                            if (msg.protocol !== 2) {
-                                ws.send(JSON.stringify({ type: 'error', code: 'invalid', message: 'Update Canvas' }));
-                                ws.close(1008, 'Update Canvas');
+                            if (msg.protocol !== LEGACY_FILES_PROTOCOL && msg.protocol !== FILES_PROTOCOL) {
+                                ws.send(JSON.stringify(PAGE_BACKGROUND_UPDATE));
+                                ws.close(1008, PAGE_BACKGROUND_UPDATE.message);
                                 return;
                             }
                             await buildSnapshot(r.core);
                             if (!r.sockets.has(ws)) return;
-                            const replies = r.core.hello(this.conn(fresh), msg);
+                            const replies = r.core.hello({ ...this.conn(fresh), legacyPeer: this.hasLegacyPeer(r, ws) }, msg);
                             for (const out of replies) ws.send(JSON.stringify(out));
                             if (!replies.some(out => out.type === 'welcome')) {
-                                r.ready.delete(ws);
+                                this.setReady(r, ws);
                                 const failure = replies.find(out => out.type === 'error');
                                 if (failure?.code === 'update') ws.close(1008, failure.message);
                                 return;
                             }
-                            r.ready.delete(ws);
                             const social = r.comments.snapshot();
-                            r.ready.set(ws, supportsWhiteboard(msg.capabilities));
+                            this.setReady(r, ws, { whiteboard: supportsWhiteboard(msg.capabilities), protocol: msg.protocol });
                             this.votingSockets.delete(ws);
                             const voting = supportsPrivateVoteViews(msg.capabilities);
                             if (voting) this.votingSockets.add(ws);
@@ -1112,7 +1131,7 @@ export class MacFiles {
                             ws.send(JSON.stringify({ type: 'comments.snapshot', ...social, ...(voting && r.comments.socialView(fresh)) }));
                         }
                         else if (msg.type === 'actions' && r.ready.has(ws)) {
-                            const out = this.bounded(r, () => r.core.submit({ ...this.conn(fresh), whiteboard: r.ready.get(ws) }, msg, Buffer.byteLength(text)));
+                            const out = this.bounded(r, () => r.core.submit({ ...this.conn(fresh), ...r.ready.get(ws), legacyPeer: this.hasLegacyPeer(r) }, msg, Buffer.byteLength(text)));
                             if (out.applied.length) {
                                 this.broadcastActions(r, out.applied);
                                 this.changed(r);

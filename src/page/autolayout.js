@@ -30,6 +30,7 @@
 // The pure math is in src/page/autolayout-logic.js (node-tested).
 
 import * as A from "/page/autolayout-logic.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 const host = window.canvasHost;
 if (host && host.file) start(host);
@@ -1004,6 +1005,7 @@ function start(host) {
   function openField(h, alt, shift) {
     const inp = document.createElement("input");
     inp.type = "text";
+    disableTextSuggestions(inp);
     inp.inputMode = "numeric";
     inp.value = String(h.value);
     inp.setAttribute("aria-label", h.a.kind === "gap" ? "Gap" : "Padding");
@@ -1147,6 +1149,7 @@ function start(host) {
     clearHover: () => { if (hover && !hd) { hover = null; setCursor(""); paint(); } },
     pending: () => writes > 0 || arrowsOut > 0,
     get dragging() { return !!dg; },
+    get pointerDragging() { return !!(dg && !dg.settle && !dg.slide); },
     get state() { return dg ? { mode: dg.mode, slot: dg.slot, target: dg.target ? { kind: dg.target.kind, id: dg.target.id, slot: dg.target.slot } : null, ids: dg.ids.slice(), moved: dg.moved, drawn: dg.drawn || null } : null; },
     get hover() { return hover && hover.area ? { kind: hover.area.kind, side: hover.area.side, bar: hover.bar } : null; },
     /** A spacing handle is being dragged (radius.js keeps its corner handles away meanwhile). */

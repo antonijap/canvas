@@ -53,7 +53,7 @@ export async function runScenario(ctx: Ctx, s: Scenario): Promise<Result> {
   const start = packageBytes(file);
   const logAt = ctx.srv.log.length;
   const tab = await openTab(ctx.chrome.port);
-  const t = new T(tab.page, file, ctx.srv);
+  const t = new T(tab.page, file, ctx.srv, s.renderer);
   t.chromePort = ctx.chrome.port;
   const id = slug(s);
   const checks = Object.fromEntries(CHECKS.map((c) => [c, "n/a"])) as Record<CheckName, CheckStatus>;
@@ -107,7 +107,7 @@ export async function runScenario(ctx: Ctx, s: Scenario): Promise<Result> {
       copyDir(file, copy);
       const tab2 = await openTab(ctx.chrome.port);
       reopen = tab2;
-      const t2 = new T(tab2.page, copy, ctx.srv);
+      const t2 = new T(tab2.page, copy, ctx.srv, s.renderer);
       try {
         await tab2.page.send("Page.addScriptToEvaluateOnNewDocument", { source: NATIVE_STUB });
         await t2.open({ native: true });

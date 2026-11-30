@@ -28,7 +28,7 @@ test("Settings and Add Cloud hosting controllers deliver background clicks and k
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-sheet-click-"));
   try {
     const settings = fs.readFileSync("apps/macos/Settings.swift", "utf8").match(/let host = (\w+)\(rootView: SettingsPane/)![1];
-    const sheet = fs.readFileSync("apps/macos/CloudSettings.swift", "utf8").match(/let host = (\w+)\(rootView: AddCloudSheet/)![1];
+    const sheet = fs.readFileSync("apps/macos/CloudSettings.swift", "utf8").match(/static func makeWindow\(_ root: AddCloudSheet\).*?let host = (\w+)\(rootView: root\)/s)![1];
     const file = path.join(dir, "Click.swift"), binary = path.join(dir, "click");
     fs.writeFileSync(file, `import SwiftUI
 ${hosting}

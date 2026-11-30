@@ -6,7 +6,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { api, background, ensureServer, health, PORT, sayHello, setAgentName, staleness } from "./client.ts";
+import { api, background, ensureServer, health, PORT, sayHello, setAgentName, serverCompatibility } from "./client.ts";
 import { register as app } from "./tools/app.ts";
 import { register as camera } from "./tools/camera.ts";
 import { register as document } from "./tools/document.ts";
@@ -65,14 +65,15 @@ for (const r of [app, document, selection, camera, visuals, edits, structure, la
 server.registerResource("state", "canvas://state", { title: "Canvas state", description: "Server, app, open pages and the current selection", mimeType: "application/json" }, async (uri) => {
   if (background()) {
     await ensureServer();
-    return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ mode: "background", port: PORT(), app: { untouched: true } }) }] };
+    const h = await health();
+    return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ mode: "background", port: PORT(), ...(h ? { server: serverCompatibility(h) } : {}), app: { untouched: true } }) }] };
   }
   const h = await health();
   let body: unknown = { server: { running: false, port: PORT() } };
   if (h) {
     const s = await api("GET", "/api/bridge/status");
     const sel = s.active ? await selectionView({ includeNode: false }).catch(() => null) : null;
-    body = { server: { running: true, port: PORT(), version: h.version, ...staleness(h) }, status: s, selection: sel };
+    body = { server: { running: true, port: PORT(), version: h.version, ...serverCompatibility(h) }, status: s, selection: sel };
   }
   return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(body, null, 2) }] };
 });

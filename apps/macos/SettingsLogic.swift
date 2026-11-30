@@ -195,11 +195,12 @@ enum UsageLinks {
 enum ConnectCopy {
     /// The line under the Agents card: where to read about connecting any other app.
     static let otherApps = "Other apps: getcanvas.cc/download#connect"
+    static func showsOtherApps(_ setup: [String: Any]) -> Bool { setup["outdated"] as? Bool != true }
     static let otherAppsURL = URL(string: "https://getcanvas.cc/download#connect")!
     /// Connect worked. Sessions already open keep the MCP they started with until they restart (src/mcp-connect.ts addedMessage).
     static func added(_ agent: String) -> String { "Added. New \(agent) sessions use it; restart any that are open." }
     /// An MCP from before an update is talking to Canvas (GET /api/mcp/setup `outdated`): its agent session must restart.
-    static let outdated = "Connected (older version, restart your agent session)"
+    static let outdated = "Connected with an older version. Restart your agent session."
     /// Only an MCP of another copy of Canvas talks (`otherCopy`): not older, so no restart advice.
     static let otherCopy = "Connected (an agent runs another copy of Canvas)"
     /// The line under the Agents card for a GET /api/mcp/setup answer, nil when there is nothing to say.
