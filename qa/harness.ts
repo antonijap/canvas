@@ -29,12 +29,14 @@ export class T {
   readonly io: Input;
   readonly file: string;
   readonly srv: Scratch;
+  readonly renderer: "engine" | "dom";
   readonly a: ReturnType<typeof api>;
-  constructor(page: Page, file: string, srv: Scratch) {
+  constructor(page: Page, file: string, srv: Scratch, renderer: "engine" | "dom" = "engine") {
     this.page = page;
     this.io = new Input(page);
     this.file = file;
     this.srv = srv;
+    this.renderer = renderer;
     this.a = api(srv.base, file);
   }
   // ------------------------------------------------ page
@@ -49,7 +51,10 @@ export class T {
     throw new Fail(`timed out waiting for ${what} (last: ${JSON.stringify(last)?.slice(0, 200)})`);
   }
   async settle(ms = 15000) {
-    await this.waitFor("window.__canvas && window.__canvas.renderer === 'engine' && window.__canvas.settled() && !window.__canvas.flying", "the engine to settle", ms);
+    const settled = this.renderer === "dom"
+      ? "window.canvasHost?.doc && window.__canvas?.renderer === 'dom' && !window.__canvas.flying"
+      : "window.__canvas?.renderer === 'engine' && window.__canvas.settled() && !window.__canvas.flying";
+    await this.waitFor(settled, "the canvas to settle", ms);
     await this.frames(2);
   }
   frames(n = 2) { return this.ev(`new Promise((r) => { let k = ${n}; const f = () => (--k <= 0 ? r(1) : requestAnimationFrame(f)); requestAnimationFrame(f); })`); }
@@ -59,10 +64,10 @@ export class T {
     // the baselines are dark, whatever appearance this Mac is in (a Mac switched to light failed 122 of them).
     await this.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "dark" }] });
     if (!this.counting) { this.counting = true; await this.page.send("Page.addScriptToEvaluateOnNewDocument", { source: FETCH_COUNTER }); }
-    await this.page.goto(`${this.srv.base}/?file=${encodeURIComponent(this.file)}${opts.native ? "&shell=native" : ""}`);
+    await this.page.goto(`${this.srv.base}/?file=${encodeURIComponent(this.file)}${opts.native ? "&shell=native" : ""}${this.renderer === "dom" ? "&renderer=dom" : ""}`);
     await this.waitFor("window.canvasHost && window.canvasHost.doc && window.__canvas && window.__canvas.renderer !== 'pending'", "the page to load", 30000);
     const r = await this.ev<string>("window.__canvas.renderer");
-    if (r !== "engine") throw new Fail(`renderer is ${r} (${await this.ev("window.__canvas.note")}), not the engine`);
+    if (r !== this.renderer) throw new Fail(`renderer is ${r} (${await this.ev("window.__canvas.note")}), expected ${this.renderer}`);
     await this.settle(30000);
   }
   /** Show a page (by clicking its row in the left rail) and wait for its boards. */
@@ -159,9 +164,10 @@ export const allIds = (doc: { children: AnyNode[] }) => { const out: string[] = 
 // ---------------------------------------------------------------- scenarios
 
 /** covers: catalog pairs "feature:case" (qa/features.yaml). skip: shared checks this scenario opts out of, and why. */
-export type Scenario = { name: string; area: string; covers: string[]; skip?: OptOut; run: (t: T) => Promise<void>; kind: "scripted" | "matrix" };
+type ScenarioOptions = { covers: string[]; skip?: OptOut; renderer?: "dom"; hostedCloud?: true };
+export type Scenario = ScenarioOptions & { name: string; area: string; run: (t: T) => Promise<void>; kind: "scripted" | "matrix" };
 export const scenarios: Scenario[] = [];
-export const sc = (area: string, name: string, opts: { covers: string[]; skip?: OptOut }, run: (t: T) => Promise<void>) => { scenarios.push({ area, name, run, ...opts, kind: "scripted" }); };
+export const sc = (area: string, name: string, opts: ScenarioOptions, run: (t: T) => Promise<void>) => { scenarios.push({ area, name, run, ...opts, kind: "scripted" }); };
 export const slug = (s: { area: string; name: string }) => `${s.area}-${s.name}`.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
 /** In every QA page: how many of its /api requests are in flight (long polls and the flush itself left out). */
 const FETCH_COUNTER = `(() => { let n = 0; const f = window.fetch; window.fetch = function (input, init) { const u = String((input && input.url) || input); const c = /\\/api\\//.test(u) && !/\\/api\\/(flush|bridge\\/wait|bridge\\/events|agent\\/events|variations\\/events)/.test(u); if (c) n++; const p = f.apply(this, arguments); if (c) p.then(() => n--, () => n--); return p; }; window.__qaFetches = () => n; })();`;

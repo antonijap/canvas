@@ -5,15 +5,15 @@
 //
 // The proof: with checks on (tests: NODE_TEST_CONTEXT; `pnpm qa`'s servers: CANVAS_CHECK_ACTIONS=1), every write
 // runs its action through the shared apply (cloud/core/files/apply.ts) on the state before it, and the result must
-// match the state the edit wrote, key order included, after dropping local page appearance from the sidecar.
+// match the state the edit wrote, key order included, after dropping local page patterns from the sidecar.
 // An edit whose action falls short is refused loudly (ActionCheckError) instead of written.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { applyAction, isReject, mediaRefsOfFonts, mediaRefsOfNode, mediaRefsOfWidget, nextProps, opRunner } from "../cloud/core/files/apply.ts";
-import { stripPageAppearance } from "../cloud/core/files/state.ts";
+import { applyAction, isReject, mediaRefsOfFonts, mediaRefsOfNode, mediaRefsOfWidget, nextProps, opRunner, pageRows, validPageBackground } from "../cloud/core/files/apply.ts";
+import { stripPagePattern } from "../cloud/core/files/state.ts";
 import { DESCENDANTS_PREFIX, type DocNode, type Json } from "../cloud/core/schema.ts";
 import { actionBytes, blobTypeOf, checkBlobPath, needsExtendedBlobPaths, FILE_LIMITS, META_KEYS, type Action, type BlobPath, type FileOp, type MetaKey, type Val } from "../cloud/protocol-files.ts";
 import { DocTree, type DocLike, type Envelope } from "./cloud-files-tree.ts";
@@ -72,7 +72,7 @@ export const lastActionWrites = (file: string): Writers => ({ ...recent.get(file
 const versionEntries = (file: string): [string, string][] => Object.entries(versions.get(file) ?? {}).filter((p): p is [string, string] => typeof p[1] === "string");
 
 function remember(file: string, tree: DocTree, id: string) {
-  const writes = Object.fromEntries(Object.entries(tree.allVers()).filter(([, v]) => v === id));
+  const writes = Object.fromEntries(Object.entries(tree.allVers()).filter(([k, v]) => v === id && !k.startsWith("pl:")));
   versions.set(file, { ...versions.get(file), ...writes });
   recent.set(file, { id, writes: { ...(recent.get(file)?.id === id ? recent.get(file)!.writes : {}), ...writes } });
 }
@@ -207,6 +207,7 @@ function withPreconditions(ops: FileOp[], writers: Writers, id: string, tree: Do
       case "doc": return { ...op, if: want(`d:${op.key}`) };
       case "widget": return { ...op, if: want(`w:${op.id}`) };
       case "page": return { ...op, if: want(`p:${op.id}`) };
+      case "pageBackground": return { ...op, if: want(`pb:${op.id}`) };
       case "pageOf": return { ...op, if: want(`po:${op.board}`) };
       case "meta": return { ...op, if: want(`m:${op.key}`) };
       case "move": return { ...op, if: want(`t:${op.id}`) };
@@ -385,23 +386,16 @@ export function placements(cur: readonly string[], target: readonly string[]): {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function cloudEnvelope(envelope: Envelope): Envelope {
-  const pages = stripPageAppearance(envelope.extra.pages);
+  const pages = stripPagePattern(envelope.extra.pages);
   return pages === envelope.extra.pages ? envelope : { ...envelope, extra: { ...envelope.extra, pages } };
 }
 
-/** A page list in the shape page ops describe: {id, name, boards} each, ids unique, every board on one page. */
-export function pagesInShape(v: unknown): v is { id: string; name: string; boards: string[] }[] {
-  if (!Array.isArray(v)) return false;
-  const ids = new Set<string>(), boards = new Set<string>();
-  for (const p of v) {
-    if (!isObj(p) || Object.keys(p).join(",") !== "id,name,boards" || typeof p.id !== "string" || !p.id || ids.has(p.id) || typeof p.name !== "string" || !p.name || !Array.isArray(p.boards)) return false;
-    ids.add(p.id);
-    for (const b of p.boards) {
-      if (typeof b !== "string" || !b || boards.has(b)) return false;
-      boards.add(b);
-    }
-  }
-  return true;
+function withoutPageBackgrounds(value: unknown): unknown {
+  return Array.isArray(value) ? value.map(p => {
+    if (!isObj(p) || !Object.hasOwn(p, "background")) return p;
+    const { background, ...page } = p;
+    return page;
+  }) : value;
 }
 
 /** The file ops that take the sidecar from `before` to `after`: cards, pages and the other kept keys. */
@@ -424,9 +418,9 @@ function diffEnvelope(before: Envelope, after: Envelope): FileOp[] {
     else if (!same(old.get(id), w)) push({ k: "widget", id, value: val(w) });
   }
   // Pages.
-  const bp = before.extra.pages, ap = after.extra.pages;
+  const bp = withoutPageBackgrounds(before.extra.pages), ap = withoutPageBackgrounds(after.extra.pages);
   if (!same(bp, ap)) {
-    if ((bp === undefined || pagesInShape(bp)) && pagesInShape(ap) && ap.length) {
+    if ((bp == null || pageRows(bp)) && pageRows(ap) && ap.length) {
       // New and moved pages first, gone ones last: a file is never without a page on the way.
       const pm = new Map(placements((tree.pages() ?? []).map((p) => p.id), ap.map((p) => p.id)).map((p) => [p.id, p.after]));
       for (const p of ap) {
@@ -440,8 +434,17 @@ function diffEnvelope(before: Envelope, after: Envelope): FileOp[] {
         const now = (tree.pages() ?? []).find((x) => x.id === p.id)!.boards;
         for (const m of placements(now, p.boards)) push({ k: "pageOf", board: m.id, page: p.id, after: m.after });
       }
-      for (const p of (bp ?? []) as { id: string }[]) if (!ap.some((q) => q.id === p.id)) push({ k: "page", id: p.id, value: null });
+      for (const p of bp ?? []) if (!ap.some((q) => q.id === p.id)) push({ k: "page", id: p.id, value: null });
     } else push({ k: "meta", key: "pages", value: val(ap) });
+  }
+  const currentPages = tree.envelope.extra.pages;
+  if (Array.isArray(after.extra.pages) && !same(before.extra.pages, after.extra.pages)) {
+    const current = new Map(Array.isArray(currentPages) ? currentPages.filter(isObj).map(p => [p.id, p.background]) : []);
+    for (const p of after.extra.pages) {
+      if (!isObj(p) || typeof p.id !== "string") continue;
+      const color = validPageBackground(p.background) ? p.background : null;
+      if ((current.get(p.id) ?? null) !== color) push({ k: "pageBackground", id: p.id, value: color });
+    }
   }
   // The other kept keys, whole.
   for (const k of new Set([...Object.keys(before.extra), ...Object.keys(after.extra)])) {

@@ -18,7 +18,7 @@ import { loadManifest, type Manifest } from '../cloud/core/files/snapshots.ts';
 import { type ObjectStore, fromUtf8 } from '../cloud/core/files/objects.ts';
 import { FILE_TRANSFER, FILE_TRANSFER_PARTS, TRANSFER_HEADER_BYTES, TRANSFER_PART_BYTES, blobBatches } from '../cloud/file-transfer.ts';
 import { O_NOFOLLOW_ANY, openInPackage } from '../cloud/core/files/confine.ts';
-import { type Action, type FileServerMessage, type FileOp, type Role, CAN_EDIT, checkBlobPath, EXTENDED_BLOB_PATHS, FILE_CAPABILITIES_HEADER, hasWhiteboard, insertsWhiteboard, safeBlobPath, supportsWhiteboard, UPDATE_BLOB_PATHS_HOST, UPDATE_WHITEBOARD_HOST, WHITEBOARD } from '../cloud/protocol-files.ts';
+import { type Action, type FileServerMessage, type FileOp, type Role, CAN_EDIT, checkBlobPath, EXTENDED_BLOB_PATHS, FILE_CAPABILITIES_HEADER, FILE_PROTOCOL_HEADER, FILES_PROTOCOL, LEGACY_PAGE_BACKGROUND_PEER, hasWhiteboard, insertsWhiteboard, safeBlobPath, supportsWhiteboard, UPDATE_BLOB_PATHS_HOST, UPDATE_PAGE_BACKGROUND_HOST, UPDATE_WHITEBOARD_HOST, usesPageBackgrounds, WHITEBOARD } from '../cloud/protocol-files.ts';
 import { createPackage, targetPath } from './docpath.ts';
 import { type BlobRow } from '../cloud/core/files/seam.ts';
 import { readBodyText } from './body.ts';
@@ -81,6 +81,9 @@ interface Session {
     importing?: boolean;
     status: string;
     whiteboard?: boolean;
+    hostFilesProtocol?: number;
+    filesProtocol?: number;
+    legacyPeer?: boolean;
     extendedBlobPaths?: boolean;
     assetNotice?: string;
     voting?: boolean;
@@ -209,13 +212,26 @@ cloudFileHooks.whiteboardIssue = (file, nodes) => {
     const s = fileSession(file);
     return s && s.whiteboard !== true && hasWhiteboard(nodes) ? UPDATE_WHITEBOARD_HOST : undefined;
 };
+function pageBackgroundIssue(s: Session): string | undefined {
+    if (!CAN_EDIT[s.store.meta.role]) return 'This Cloud file is read only.';
+    if (s.updateMessage) return s.updateMessage;
+    if (s.filesProtocol !== undefined && s.filesProtocol !== FILES_PROTOCOL) return UPDATE_PAGE_BACKGROUND_HOST;
+    if (s.legacyPeer) return LEGACY_PAGE_BACKGROUND_PEER;
+    if (s.filesProtocol !== FILES_PROTOCOL || s.offline || s.ws?.readyState !== WebSocket.OPEN || !s.store.replica.joined)
+        return 'Connect to the Cloud to edit page colours.';
+}
+cloudFileHooks.pageBackgroundIssue = file => {
+    const s = fileSession(file);
+    return s && pageBackgroundIssue(s);
+};
 function waitingForHost(s: Session) {
     return s.store.replica.pending.some(({ action }) =>
         (s.whiteboard === false && insertsWhiteboard(action.ops)) ||
-        (s.extendedBlobPaths === false && usesExtendedBlobPaths(action.ops)))
+        (s.extendedBlobPaths === false && usesExtendedBlobPaths(action.ops)) ||
+        (s.filesProtocol !== undefined && s.filesProtocol !== FILES_PROTOCOL && usesPageBackgrounds(action.ops)))
         ? 'Edits are waiting for the Cloud host to update Canvas.' : undefined;
 }
-export function fileInfo(file: string, open = true) { const s = open ? fileSession(file) : sessions.get(docFile(file)); return s ? { author: s.store.meta.author, name: s.store.meta.name, cloud: s.store.meta.cloud, key: cloudKey(s.store.meta.cloud), file: s.store.meta.file, role: s.store.meta.role, status: s.status, whiteboard: s.whiteboard === true, voting: s.voting, serverTime: voteServerTime(s.voteClock), leasedConclusions: s.leasedConclusions, updateMessage: s.updateMessage, assetNotice: s.assetNotice, waitingForHost: waitingForHost(s), pending: s.store.replica.pending.length, refused: s.store.replica.refused.map(r => ({ id: r.action.id, code: r.code, message: r.message })) } : null; }
+export function fileInfo(file: string, open = true) { const s = open ? fileSession(file) : sessions.get(docFile(file)); return s ? { author: s.store.meta.author, name: s.store.meta.name, cloud: s.store.meta.cloud, key: cloudKey(s.store.meta.cloud), file: s.store.meta.file, role: s.store.meta.role, status: s.status, whiteboard: s.whiteboard === true, pageBackgroundIssue: pageBackgroundIssue(s) ?? null, voting: s.voting, serverTime: voteServerTime(s.voteClock), leasedConclusions: s.leasedConclusions, updateMessage: s.updateMessage, assetNotice: s.assetNotice, waitingForHost: waitingForHost(s), pending: s.store.replica.pending.length, refused: s.store.replica.refused.map(r => ({ id: r.action.id, code: r.code, message: r.message })) } : null; }
 
 /** Give a connected host time to answer an agent's motion edit. Offline edits still use the durable outbox. */
 export async function checkCloudMotionWrite(file: string, actionId: string | 0 | undefined) {
@@ -252,7 +268,7 @@ async function request(cloud: string, p: string, method = 'GET', body?: unknown)
         if (t.fail === 'removed') removeCaches(cloud);
         fail(503, t.fail, 'The Cloud is unavailable');
     }
-    const r = await fetch((t as any).base + p, { method, headers: { ...(t as any).headers, [FILE_CAPABILITIES_HEADER]: [WHITEBOARD, ...VOTE_CLIENT_CAPABILITIES].join(', '), ...(body === undefined ? {} : { 'content-type': body instanceof Uint8Array ? 'application/octet-stream' : 'application/json' }) }, body: body === undefined ? undefined : body instanceof Uint8Array ? body as BodyInit : JSON.stringify(body), signal: AbortSignal.timeout(30000), redirect: 'error' });
+    const r = await fetch((t as any).base + p, { method, headers: { ...(t as any).headers, [FILE_CAPABILITIES_HEADER]: [WHITEBOARD, ...VOTE_CLIENT_CAPABILITIES].join(', '), [FILE_PROTOCOL_HEADER]: String(FILES_PROTOCOL), ...(body === undefined ? {} : { 'content-type': body instanceof Uint8Array ? 'application/octet-stream' : 'application/json' }) }, body: body === undefined ? undefined : body instanceof Uint8Array ? body as BodyInit : JSON.stringify(body), signal: AbortSignal.timeout(30000), redirect: 'error' });
     checkGeneration(cloud, g);
     if (r.status === 403) {
         void r.body?.cancel().catch(() => {});
@@ -504,6 +520,18 @@ export async function receive(s: Session, m: any) {
         render(s);
         return;
     }
+    if (m.type === 'file.protocol' && s.filesProtocol === FILES_PROTOCOL) {
+        s.legacyPeer = m.legacyPeer === true;
+        fileEvents.view?.(path.join(s.store.pkg, 'document.json'));
+        if (!s.legacyPeer) await send(s);
+        return;
+    }
+    if (m.type === 'reject' && m.code === 'legacy_peer') {
+        s.legacyPeer = true;
+        await s.store.receive(m, objects(s.store.meta.cloud, s.store.meta.file));
+        fileEvents.view?.(path.join(s.store.pkg, 'document.json'));
+        return;
+    }
     if ((m.type === 'comments.snapshot' || m.type === 'comments.applied') && m.serverTime) s.voteClock = anchorVoteClock(m.serverTime);
     if (m.type === 'comments.snapshot') {
         if (m.votes) saveVoteViews(s, m.votes);
@@ -571,6 +599,8 @@ export async function receive(s: Session, m: any) {
     if(m.type==='applied'&&Number(s.store.db.prepare('SELECT COUNT(*) AS n FROM confirmed').get()!.n)>=2000)checkpointSession(s);
     if (m.type === 'welcome') {
         s.whiteboard = supportsWhiteboard(m.capabilities);
+        s.filesProtocol = m.protocol;
+        s.legacyPeer = m.legacyPeer === true;
         s.extendedBlobPaths = m.capabilities?.includes(EXTENDED_BLOB_PATHS) === true;
         s.voting = supportsCloudVotes(m.capabilities);
         s.timerCapable = supportsCloudTimers(m.capabilities);
@@ -583,7 +613,7 @@ export async function receive(s: Session, m: any) {
     await cacheBlobs(s);
     render(s);
     if (result === 'hello' || result === 'gap')
-        s.ws?.send(JSON.stringify(s.store.replica.hello(s.store.meta.file)));
+        s.ws?.send(JSON.stringify(s.store.replica.hello(s.store.meta.file, s.hostFilesProtocol)));
     else if (m.type === 'welcome' || m.type === 'applied' || m.type === 'ack')
         await send(s);
 }
@@ -597,13 +627,15 @@ function sendComments(s: Session) {
     s.ws.send(JSON.stringify({ type: 'comments', ops }));
 }
 async function send(s: Session) {
-    if (s.ws?.readyState !== WebSocket.OPEN || !s.store.replica.joined || s.stopped || s.status==='quota')
+    const ws = s.ws;
+    if (ws?.readyState !== WebSocket.OPEN || !s.store.replica.joined || s.stopped || s.status==='quota')
         return;
     sendComments(s);
     if (!CAN_EDIT[s.store.meta.role])
         return;
     const actions = s.store.replica.outgoing(100, ({ ops }) =>
-        (s.whiteboard === true || !insertsWhiteboard(ops)) && (s.extendedBlobPaths === true || !usesExtendedBlobPaths(ops)));
+        (s.whiteboard === true || !insertsWhiteboard(ops)) && (s.extendedBlobPaths === true || !usesExtendedBlobPaths(ops)) &&
+        (s.filesProtocol === FILES_PROTOCOL && !s.legacyPeer || !usesPageBackgrounds(ops)));
     s.store.commit();
     for (const a of actions) {
         for (const op of a.ops)
@@ -614,7 +646,8 @@ async function send(s: Session) {
                 const up = await cloudJson(await request(s.store.meta.cloud, `/v1/files/${s.store.meta.file}/uploads`, 'POST', op)) as any;
                 await request(s.store.meta.cloud, `/v1/files/${s.store.meta.file}/uploads/${up.id}`, 'PUT', bytes);
             }
-        s.ws.send(JSON.stringify({ type: 'actions', epoch: s.store.replica.epoch, actions: [a] }));
+        if (s.ws !== ws || ws.readyState !== WebSocket.OPEN) return; // the next welcome resets sent flags
+        ws.send(JSON.stringify({ type: 'actions', epoch: s.store.replica.epoch, actions: [a] }));
     }
 }
 function reconnect(s: Session) {
@@ -659,7 +692,7 @@ async function connect(s: Session): Promise<'missing' | void> {
     const g = generation(cloud);
     try {
         // The list predates the per-file route and reports the same Cloud role used for socket authentication.
-        const listed = await cloudFiles(cloud) as { files?: { id: string; name: string }[]; role?: Role };
+        const listed = await cloudFiles(cloud) as { files?: { id: string; name: string }[]; role?: Role; filesProtocol?: number };
         if (s.stopped || s.offline)
             return;
         if (!Array.isArray(listed.files))
@@ -692,15 +725,16 @@ async function connect(s: Session): Promise<'missing' | void> {
         }
         if (s.stopped || s.offline)
             return;
+        s.hostFilesProtocol = listed.filesProtocol;
         const ws = new WebSocket(t.base.replace(/^http/, 'ws') + `/v1/files/${s.store.meta.file}/socket`, { headers: t.headers } as unknown as string[]);
         s.ws = ws;
         ws.addEventListener('open', () => {
             if (s.stopped || generation(cloud) !== g) { ws.close(); return; }
-            ws.send(JSON.stringify(s.store.replica.hello(file)));
+            ws.send(JSON.stringify(s.store.replica.hello(file, s.hostFilesProtocol)));
         });
         ws.addEventListener('message', e => {
             s.chain = s.chain.then(() => asOneAction(doc, () => {
-                if (generation(cloud) !== g) { ws.close(); return; }
+                if (generation(cloud) !== g || s.ws !== ws) { ws.close(); return; }
                 return receive(s, JSON.parse(String(e.data)));
             })).catch(() => {
                 if (!s.stopped) {
@@ -714,7 +748,9 @@ async function connect(s: Session): Promise<'missing' | void> {
             clearPresence(s);
             s.commentsInFlight?.clear();
             s.ws = undefined;
+            s.store.replica.joined = false;
             reconnect(s);
+            if (!s.stopped) fileEvents.view?.(doc);
         });
         ws.addEventListener('error', () => ws.close());
     }
@@ -1076,7 +1112,7 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
             if (fileInfo(url.searchParams.get('file')!))
                 return out(409, { code: 'conflict', error: 'This file already belongs to a Cloud' });
             const cloud = resolveCloud(b.cloud);
-            const info = await cloudJson(await request(cloud, '/v1/info')) as { capabilities?: string[] };
+            const info = await cloudJson(await request(cloud, '/v1/info')) as { capabilities?: string[]; filesProtocol?: number };
             if (!info.capabilities?.includes(FILE_TRANSFER)) fail(426, 'update_move_host', 'Update Canvas on the host to move files');
             const requestedFile = url.searchParams.get('file')!;
             const source = docFile(movePackagePath(requestedFile));
@@ -1095,6 +1131,8 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
                     const ops: FileOp[] = [...blobs.map(v => v.op), ...importDocument(doc),
                         ...envelopeFileOps({ widgets: [], extra: {} }, { widgets: env.widgets as Record<string, unknown>[] ?? [],
                             extra: Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'widgets' && k !== 'version')) })];
+                    if (info.filesProtocol !== FILES_PROTOCOL && usesPageBackgrounds(ops))
+                        fail(426, 'update_host', UPDATE_PAGE_BACKGROUND_HOST);
                     if (!info.capabilities?.includes(EXTENDED_BLOB_PATHS) && usesExtendedBlobPaths(ops))
                         fail(426, 'update_host', UPDATE_BLOB_PATHS_HOST);
                     if (!info.capabilities?.includes(FILE_TRANSFER_PARTS) && blobs.some(blob => blob.bytes.length > IMPORT_BATCH_PAYLOAD))

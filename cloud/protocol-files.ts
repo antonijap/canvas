@@ -8,7 +8,17 @@
 
 import { sha256Hex } from "./core/files/sha256.ts";
 
-export const FILES_PROTOCOL = 2;
+export const LEGACY_FILES_PROTOCOL = 2;
+export const FILES_PROTOCOL = 3;
+export type FilesProtocol = typeof LEGACY_FILES_PROTOCOL | typeof FILES_PROTOCOL;
+export const FILE_PROTOCOL_HEADER = "x-canvas-files-protocol";
+export const PAGE_BACKGROUND_UPDATE = { type: "error", code: "update", message: "Update Canvas to open this file with shared page colours." } as const;
+export const UPDATE_PAGE_BACKGROUND_HOST = "Update Canvas on the Cloud host to edit page colours.";
+export const LEGACY_PAGE_BACKGROUND_PEER = "Someone in this file needs to update Canvas to edit page colours.";
+
+export function usesPageBackgrounds(ops: readonly FileOp[]): boolean {
+  return ops.some(op => op?.k === "pageBackground");
+}
 export const WHITEBOARD = "whiteboard";
 export const EXTENDED_BLOB_PATHS = "extended-blob-paths";
 export const UPDATE_BLOB_PATHS_HOST = "Update Canvas on the Mac that hosts this Cloud to use these assets.";
@@ -68,6 +78,8 @@ export type FileOp =
   | { k: "widget"; id: string; value: Val; after?: string | null; if?: Uuid | 0 }
   /** A page and its name (null: the page goes, and its boards are listed on none). */
   | { k: "page"; id: string; value: { v: { name: string } } | null; after?: string | null; if?: Uuid | 0 }
+  /** One page's colour. Null restores the theme colour. Its writer is independent of page names and positions. */
+  | { k: "pageBackground"; id: string; value: string | null; if?: Uuid | 0; life?: Uuid }
   /** The page a board is listed on (null: none), and where among that page's boards (undefined: last). */
   | { k: "pageOf"; board: string; page: string | null; after?: string | null; if?: Uuid | 0 }
   | { k: "meta"; key: MetaKey; value: Val; if?: Uuid | 0 }
@@ -182,11 +194,11 @@ export function actionBytes(a: Pick<Action, "ops">): number {
 
 export type Role = "owner" | "editor" | "commenter" | "viewer";
 export const CAN_EDIT: Record<Role, boolean> = { owner: true, editor: true, commenter: false, viewer: false };
-export type FileRejectCode = RejectCode | "expired" | "reset";
+export type FileRejectCode = RejectCode | "expired" | "reset" | "legacy_peer";
 
 export interface Hello {
   type: "hello";
-  protocol: 2;
+  protocol: number;
   file: Uuid;
   capabilities?: string[];
   /** The last seq this Mac holds confirmed (0: none). */
@@ -203,7 +215,8 @@ export interface ActionsMessage {
 }
 export interface Welcome {
   type: "welcome";
-  protocol: 2;
+  protocol: FilesProtocol;
+  legacyPeer?: boolean;
   capabilities?: string[];
   serverTime?: string;
   role: Role;
@@ -221,6 +234,7 @@ export type FileServerMessage =
   | { type: "ack"; id: Uuid; first: number; last: number }
   | { type: "reject"; id: Uuid; code: FileRejectCode; message: string }
   | { type: "reset"; epoch: number; reason: "restored" }
+  | { type: "file.protocol"; legacyPeer: boolean }
   | import('./core/presence.ts').PresenceServerMessage
   | { type: "error"; code: RejectCode | "update"; message: string };
 

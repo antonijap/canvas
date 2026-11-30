@@ -9,13 +9,64 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {writeBoardCheckpoint,evictClosedPackages} from '../src/cloud-files-cache.ts';
 import {FileStateStore} from '../src/cloud-files-store.ts';
 import {stateFromFiles} from '../cloud/core/files/state.ts';
-import {checkCloudMotionWrite, cloudFiles, cloudKey, fileEvents, fileSession, openCloudFile} from '../src/cloud-files.ts';
+import {checkCloudMotionWrite, cloudFiles, cloudKey, fileEvents, fileInfo, fileSession, openCloudFile} from '../src/cloud-files.ts';
 import {closeTunnel, setToken} from '../src/cloud.ts';
 import {cloudFileHooks} from '../src/cloud-files-runtime.ts';
 import {hostedUrl, resetCloudConfig, setCloudConfig} from '../src/cloud-config.ts';
 import {writeJoined} from '../src/cloud-secrets.ts';
 import {genkey, serve} from '../src/cloud-tunnel.ts';
 import {CloudHost, newSecret} from '../cloud/adapters/mac/host.ts';
+import { updatePage } from '../src/pages.ts';
+import { LEGACY_FILES_PROTOCOL, UPDATE_PAGE_BACKGROUND_HOST } from '../cloud/protocol-files.ts';
+
+test('a current client edits pages on an older host but sends no colour operation', async t => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-old-colour-host-')));
+    const cloud = 'http://127.0.0.1:9195', id = crypto.randomUUID();
+    const pkg = path.join(home, 'Library', 'Application Support', 'Canvas', 'cloud-files', cloudKey(cloud), id + '.canvas');
+    const author = { id: 'anna', name: 'Anna' };
+    const pages = [{ id: 'first', name: 'First', boards: [] }];
+    const sent: { type: string; protocol?: number; actions?: { ops: { k: string }[] }[] }[] = [];
+    t.mock.method(os, 'homedir', () => home);
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ files: [{ id, name: 'Design' }], role: 'editor' }));
+    class LegacySocket extends EventTarget {
+        readyState: number = WebSocket.OPEN;
+        constructor() { super(); setImmediate(() => this.dispatchEvent(new Event('open'))); }
+        send(text: string) {
+            const message = JSON.parse(text);
+            sent.push(message);
+            if (message.type !== 'hello' || message.protocol !== LEGACY_FILES_PROTOCOL) return;
+            this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+                type: 'welcome', protocol: LEGACY_FILES_PROTOCOL, role: 'editor', me: author, epoch: 1, seq: 0,
+                known: [], limits: { opsPerMessage: 100, actionBytes: 1024 * 1024 },
+            }) }));
+        }
+        close() { this.readyState = WebSocket.CLOSED; this.dispatchEvent(new Event('close')); }
+    }
+    t.mock.method(globalThis, 'WebSocket', function () { return new LegacySocket(); });
+    t.after(() => {
+        setCloudConfig({ clouds: [] });
+        resetCloudConfig();
+        fs.rmSync(home, { recursive: true, force: true });
+    });
+    const store = new FileStateStore(pkg, { cloud, file: id, name: 'Design', role: 'editor', author, state: stateFromFiles({ children: [] }, { pages }) });
+    store.replica.epoch = 1;
+    store.commit();
+    store.materialize();
+    store.close();
+    setCloudConfig({ clouds: [{ url: cloud, devEmail: 'anna@studio.test' }] });
+    await openCloudFile(cloud, id);
+    const session = fileSession(pkg)!;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await session.chain;
+    assert.equal(fileInfo(pkg)?.pageBackgroundIssue, UPDATE_PAGE_BACKGROUND_HOST);
+    assert.equal(sent[0].protocol, LEGACY_FILES_PROTOCOL);
+    await assert.rejects(() => updatePage(pkg, 'first', { name: 'Must wait', background: '#123456' }, () => []),
+        { message: UPDATE_PAGE_BACKGROUND_HOST });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(pkg, 'widgets.json'), 'utf8')).pages, pages);
+    await updatePage(pkg, 'first', { name: 'Renamed' }, () => []);
+    await session.chain;
+    assert.deepEqual(sent.flatMap(m => m.actions ?? []).flatMap(a => a.ops.map(op => op.k)), ['page']);
+});
 
 test('a configured Cloud opens its local replica when the host is unreachable', async (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-offline-open-')));

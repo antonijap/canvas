@@ -108,7 +108,6 @@ test('Cloud moves preserve complete packages byte for byte after JSON serializat
                 }
                 const envelope = JSON.parse(fs.readFileSync(path.join(source, 'widgets.json'), 'utf8'));
                 if (fixture === 'children first') {
-                    delete envelope.pages[0].background;
                     delete envelope.pages[0].pattern;
                 }
                 const assets = ['media', 'shaders'].flatMap(folder => fs.readdirSync(path.join(source, folder))
@@ -160,15 +159,31 @@ test('Cloud moves preserve complete packages byte for byte after JSON serializat
                             command: process.execPath, args: [path.join(ROOT, 'mcp/server.ts')], stderr: 'pipe',
                             env: { CANVAS_PORT: String(server.port), CANVAS_MCP_BACKGROUND: '1', CANVAS_MCP_NO_SPAWN: '1', CANVAS_MCP_WANT_VERSION: health.version },
                         }));
-                        for (const color of ['#456DEF', null]) {
-                            const result = await client.callTool({ name: 'set_page_background', arguments: { file: moved.file, page: 'first', color } });
-                            assert.equal(result.isError, true);
-                            assert.match(JSON.stringify(result.content), /Page colours stay on local files for now/);
-                        }
+                        const pageURL = server.base + '/api/pages/first?file=' + encodeURIComponent(moved.file);
+                        const patch = (body: object) => fetch(pageURL, {
+                            method: 'PATCH', headers: { 'x-canvas': '1', 'content-type': 'application/json' }, body: JSON.stringify(body),
+                        });
+                        const page = async () => (await (await fetch(server.base + '/api/pages?file=' + encodeURIComponent(moved.file))).json() as any).pages[0];
+                        const history = (op: string) => call('/api/history/' + op + '?file=' + encodeURIComponent(moved.file), {});
+                        const set = await client.callTool({ name: 'set_page_background', arguments: { file: moved.file, page: 'first', color: '#456DEF' } });
+                        assert.ok(!set.isError, JSON.stringify(set.content));
+                        await client.callTool({ name: 'finish_work', arguments: { file: moved.file, summary: 'Set page colour' } });
+                        await history('undo');
+                        assert.equal((await page()).background, '#123ABC');
+                        await history('redo');
+                        assert.equal((await page()).background, '#456DEF');
+                        const combined = await patch({ name: 'Recoloured', background: '#ABCDEF' });
+                        assert.equal(combined.status, 200, await combined.text());
+                        await history('undo');
+                        assert.deepEqual([(await page()).name, (await page()).background], ['First', '#456DEF']);
+                        await history('redo');
+                        assert.deepEqual([(await page()).name, (await page()).background], ['Recoloured', '#ABCDEF']);
+                        const reset = await patch({ name: 'First', background: '#123ABC' });
+                        assert.equal(reset.status, 200, await reset.text());
                         for (const pattern of [{ kind: 'blueprint', spacing: 8, major: 4, opacity: 30 }, null]) {
                             const result = await client.callTool({ name: 'set_page_pattern', arguments: { file: moved.file, page: 'first', pattern } });
                             assert.equal(result.isError, true);
-                            assert.match(JSON.stringify(result.content), /Page colours stay on local files for now/);
+                            assert.match(JSON.stringify(result.content), /Blueprint patterns stay on local files/);
                         }
                         check(moved.file);
                     } finally {

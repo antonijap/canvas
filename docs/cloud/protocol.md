@@ -63,3 +63,13 @@ A thread pins to a layer id and a point on that layer as fractions of its box, s
 Protocol 2 clients and hosts advertise `whiteboard` in the optional `capabilities` lists on `hello` and `welcome`. The Mac host also lists it at `GET /v1/info` so Canvas can check support before importing a local package. HTTP clients send `x-canvas-files-capabilities: whiteboard` when requesting a manifest or submitting file actions.
 
 A legacy client can still edit files without stickies or stickers. A file that needs whiteboard support returns `update` with an upgrade message. A connected legacy client receives that error before the first incompatible action can reach it.
+
+## Page backgrounds in Cloud files
+
+The Mac host advertises file protocol 3 as `filesProtocol` in `GET /v1/info` and `GET /v1/files`. Clients use protocol 2 with older hosts. The file protocol is separate from the comments protocol.
+
+Protocol 3 adds `pageBackground`, which sets or clears the colour for one page. Edits to different pages merge. The latest room sequence wins on the same page. Undo checks the colour's last writer independently of page names and order. Deleting a page clears its colour.
+
+The host accepts protocol 2 peers until the first colour action commits. While any protocol 2 socket is ready in the file, the host tells protocol 3 clients to disable the colour control. A colour action that races with a legacy connection stays queued as a whole and retries when the last legacy peer leaves.
+
+The first colour action records the file's minimum protocol in the same transaction as the log. This requirement remains after reset, compaction, or version restore, so a protocol 2 client gets an upgrade message before receiving a log or snapshot it cannot read. HTTP file requests identify protocol 3 with `x-canvas-files-protocol: 3`. Blueprint patterns stay in local packages.

@@ -19,22 +19,23 @@ const seed = () => new DocTree({ children: [
 ] });
 const send = (tree: DocTree, ops: FileOp[]) => applyAction(tree, makeAction(ops));
 
-test("Cloud page operations and initial state ignore local backgrounds and patterns", () => {
+test("Cloud page operations and snapshots carry colours and omit local patterns", () => {
   const envelope = (pages: Json) => ({ widgets: [], extra: { pages } });
   const page = { id: "first", name: "First", boards: ["board"] };
   const plain = envelope([page]);
   const pattern = { kind: "blueprint", spacing: 8, major: 8, opacity: 35 };
   const colored = envelope([{ ...page, background: "#123ABC", pattern }]);
   const empty = { widgets: [], extra: {} };
-  assert.equal(JSON.stringify(envelopeFileOps(empty, colored)), JSON.stringify(envelopeFileOps(empty, plain)));
-  assert.deepEqual(envelopeFileOps(plain, colored), []);
-  assert.deepEqual(envelopeFileOps(colored, plain), []);
+  const set = { k: "pageBackground", id: "first", value: "#123ABC" };
+  assert.deepEqual(envelopeFileOps(empty, colored), [...envelopeFileOps(empty, plain), set]);
+  assert.deepEqual(envelopeFileOps(plain, colored), [set]);
+  assert.deepEqual(envelopeFileOps(colored, plain), [{ ...set, value: null }]);
   const renamed = { ...page, name: "Renamed", boards: [] };
   assert.equal(
     JSON.stringify(envelopeFileOps(colored, envelope([{ ...renamed, background: "#456DEF", pattern }]))),
-    JSON.stringify(envelopeFileOps(plain, envelope([renamed]))),
+    JSON.stringify([...envelopeFileOps(plain, envelope([renamed])), { ...set, value: "#456DEF" }]),
   );
-  assert.deepEqual(stateFromFiles({}, colored.extra), stateFromFiles({}, plain.extra));
+  assert.deepEqual(stateFromFiles({}, colored.extra).pages, [{ ...page, background: "#123ABC" }]);
 });
 
 test("sidecar preserves explicit null separately from absence", () => {

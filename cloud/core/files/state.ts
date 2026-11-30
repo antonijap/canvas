@@ -3,6 +3,7 @@
 // JSON exactly when the two states are equal: the fuzz run compares these strings.
 
 import { META_KEYS, type BlobRow, type DocNode, type Json, type PageRow, type TreeAccess } from "./seam.ts";
+import { pageRow, pageRows, validPageBackground } from "./apply.ts";
 
 export const DOC_VALUE_KEYS = ["variables", "themes", "fonts"] as const;
 export type DocValueKey = (typeof DOC_VALUE_KEYS)[number];
@@ -30,16 +31,24 @@ export interface FileState {
 const isObj = (v: unknown): v is Record<string, Json> => !!v && typeof v === "object" && !Array.isArray(v);
 const PLACEHOLDERS = new Set<string>(["children", ...DOC_VALUE_KEYS]);
 
-/** Page backgrounds and patterns belong to the local package. Keep every other page field in its original order. */
-export function stripPageAppearance(pages: unknown): unknown {
+/** Keep the Cloud page fields in place and normalize colours as the Pages API does. */
+export function stripPagePattern(pages: unknown): unknown {
   if (!Array.isArray(pages)) return pages;
-  const hasAppearance = (page: unknown): page is Record<string, Json> => isObj(page) && (Object.hasOwn(page, "background") || Object.hasOwn(page, "pattern"));
-  if (!pages.some(hasAppearance)) return pages;
+  const omit = (page: unknown): page is Record<string, Json> => isObj(page) &&
+    (Object.hasOwn(page, "pattern") || (Object.hasOwn(page, "background") &&
+      (!validPageBackground(page.background) || page.background !== page.background.toUpperCase())));
+  if (!pages.some(omit)) return pages;
   return pages.map((page) => {
-    if (!hasAppearance(page)) return page;
-    const { background, pattern, ...rest } = page;
+    if (!omit(page)) return page;
+    const { pattern, ...rest } = page;
+    if (validPageBackground(rest.background)) rest.background = rest.background.toUpperCase();
+    else delete rest.background;
     return rest;
   });
+}
+
+export function hasPageBackgrounds(pages: unknown): boolean {
+  return Array.isArray(pages) && pages.some(p => isObj(p) && validPageBackground(p.background));
 }
 
 /** A Canvas document and its sidecar envelope (widgets.json) as a FileState. Pages that are not in the shape page ops
@@ -56,10 +65,9 @@ export function stateFromFiles(document: Record<string, Json>, envelope: Record<
   const children = Array.isArray(document.children) ? (document.children as DocNode[]) : [];
   const meta: Record<string, Json> = {};
   let pages: PageRow[] | null = null;
-  const rawPages = stripPageAppearance(envelope.pages) as Json | undefined;
-  if (Array.isArray(rawPages) && rawPages.every((p) => isObj(p) && typeof p.id === "string" && typeof p.name === "string" && Array.isArray(p.boards) && Object.keys(p).length === 3)) {
-    pages = rawPages.map((p) => ({ id: (p as Record<string, Json>).id as string, name: (p as Record<string, Json>).name as string, boards: [...((p as Record<string, Json>).boards as string[])] }));
-  } else if (rawPages !== undefined) meta.pages = rawPages;
+  const rawPages = stripPagePattern(envelope.pages);
+  if (pageRows(rawPages)) pages = rawPages.map(pageRow);
+  else if (rawPages !== undefined) meta.pages = rawPages as Json;
   for (const k of META_KEYS) if (k !== "pages" && envelope[k] !== undefined) meta[k] = envelope[k];
   return { top, children, doc, widgets: Array.isArray(envelope.widgets) ? envelope.widgets : [], pages, meta, blobs: {}, vers: {} };
 }
@@ -84,7 +92,7 @@ export function documentOf(tree: RoomTree): Record<string, Json> {
 export function envelopeOf(tree: RoomTree): Record<string, Json> {
   const out: Record<string, Json> = { widgets: tree.widgetIds().map((id) => tree.widget(id) ?? null) };
   const pages = tree.pages();
-  if (pages) out.pages = pages.map((p) => ({ id: p.id, name: p.name, boards: [...p.boards] }));
+  if (pages) out.pages = pages.map(pageRow);
   for (const k of META_KEYS) {
     const v = tree.meta(k);
     if (v === undefined) continue;
@@ -134,7 +142,7 @@ export function stateOf(tree: RoomTree, withBoards = true): FileState {
     children: withBoards ? tree.children(null).map((id) => tree.subtree(id)!) : [],
     doc,
     widgets: tree.widgetIds().map((id) => tree.widget(id) ?? null),
-    pages: pages ? pages.map((p) => ({ id: p.id, name: p.name, boards: [...p.boards] })) : null,
+    pages: pages ? pages.map(pageRow) : null,
     meta,
     blobs,
     vers: tree.allVers(),
