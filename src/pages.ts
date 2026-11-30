@@ -9,7 +9,7 @@ import { bodyChunks } from "./body.ts";
 // camera, in the page's localStorage), never stored here.
 
 import { asOneAction } from "./cloud-files-ops.ts";
-import { isCloudFile } from "./cloud-files-runtime.ts";
+import { cloudFileHooks, isCloudFile } from "./cloud-files-runtime.ts";
 import { randomBytes } from "node:crypto";
 import type http from "node:http";
 import { editDoc } from "./docwriter.ts";
@@ -137,7 +137,7 @@ export function listPages(file: string, boardIds: BoardIds): PagesView {
 type Opts = WriteOpts;
 
 /** One change to the stored pages (and, for a delete, the widgets on it), under the store's lock. */
-async function change<T>(file: string, boardIds: BoardIds, opts: Opts, fn: (pages: Page[], widgets: Widget[], boards: string[]) => T): Promise<PagesView & { result: T }> {
+async function change<T>(file: string, boardIds: BoardIds, opts: Opts, fn: (pages: Page[], widgets: Widget[], boards: string[]) => T, backgroundOnly?: string): Promise<PagesView & { result: T }> {
   const docFile = docFileFor(file);
   const boards = boardIds(docFile);
   const { state, result } = await storeFor(docFile).mutateEnvelope<T>((widgets, extra) => {
@@ -151,6 +151,17 @@ async function change<T>(file: string, boardIds: BoardIds, opts: Opts, fn: (page
     const implicitBefore = new Set(widgets.filter((w) => typeof w.page !== "string" || !w.page).map((w) => w.id));
     const result = fn(pages, widgets, boards);
     keepImplicitOwners(pages, widgets, boards, firstBefore, implicitBefore);
+    // A colour-only edit must leave the legacy list's shape intact so it sends no whole-list operation.
+    const raw = extra.pages;
+    if (backgroundOnly && Array.isArray(raw) && isCloudFile(docFile)) {
+      const at = raw.findIndex(p => p?.id === backgroundOnly);
+      if (at >= 0) {
+        const { background, ...page } = raw[at];
+        const color = pages.find(p => p.id === backgroundOnly)?.background;
+        raw[at] = color === undefined ? page : { ...page, background: color };
+        return { widgets, extra, result };
+      }
+    }
     return { widgets, extra: { ...extra, pages: cleanPages(pages) }, result };
   }, opts);
   return { ...view(state.rev, storedOf(state.extra), boards), result: result as T };
@@ -207,8 +218,13 @@ export async function updatePage(file: string, id: string, patch: { name?: unkno
   if (!patch || typeof patch !== "object") throw new WidgetError(400, "bad-body", "Send an object of changes");
   const changesBackground = Object.hasOwn(patch, "background");
   const changesPattern = Object.hasOwn(patch, "pattern");
-  if (changesBackground || changesPattern) requireLocalBackground(file);
+  if (changesBackground) {
+    const issue = cloudFileHooks.pageBackgroundIssue?.(docFileFor(file));
+    if (issue) throw new WidgetError(409, "page-background-unavailable", issue);
+  }
+  if (changesPattern) requireLocalPattern(file);
   const pattern = changesPattern && patch.pattern !== null ? patternOf(patch.pattern) : undefined;
+  const backgroundOnly = changesBackground && !changesPattern && patch.name === undefined && patch.index === undefined;
   return change(file, boardIds, opts, (pages) => {
     const p = pageAt(pages, id);
     if (changesBackground) {
@@ -226,7 +242,7 @@ export async function updatePage(file: string, id: string, patch: { name?: unkno
       pages.splice(clampIndex(patch.index, pages.length), 0, p);
     }
     return p.id;
-  });
+  }, backgroundOnly ? id : undefined);
 }
 
 type CopyPageBoards = (doc: CanvasDoc, ids: ReadonlySet<string>) => { ops: Op[]; copies: DocNode[] };
@@ -364,7 +380,7 @@ export async function settleBoards(file: string, fresh: string[], to: string | n
 
 export async function replacePages(file: string, pages: unknown, boardIds: BoardIds, opts: Opts = {}) {
   const next = validatePages(pages);
-  if (next.some((p) => p.background !== undefined || p.pattern !== undefined)) requireLocalBackground(file);
+  if (next.some((p) => p.pattern !== undefined)) requireLocalPattern(file);
   return change(file, boardIds, opts, (list, widgets) => {
     list.splice(0, list.length, ...next);
     // Widgets on pages that no longer exist fall back to the first page.
@@ -374,8 +390,8 @@ export async function replacePages(file: string, pages: unknown, boardIds: Board
   });
 }
 
-function requireLocalBackground(file: string): void {
-  if (isCloudFile(docFileFor(file))) throw new WidgetError(422, "invalid", "Page colours stay on local files for now");
+function requireLocalPattern(file: string): void {
+  if (isCloudFile(docFileFor(file))) throw new WidgetError(422, "invalid", "Blueprint patterns stay on local files.");
 }
 
 // ---------- HTTP: /api/pages ----------

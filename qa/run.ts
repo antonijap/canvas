@@ -48,7 +48,22 @@ async function worker(o: Opts) {
   const stop = async () => { await chrome?.stop().catch(() => {}); await srv?.stop().catch(() => {}); fs.rmSync(tmp, { recursive: true, force: true }); };
   for (const sig of ["SIGINT", "SIGTERM", "disconnect"] as const) process.once(sig as any, async () => { await stop(); process.exit(130); });
   try {
-    srv = await startServer(tmp);
+    const env: Record<string, string> = {};
+    if (process.env.QA_PORT) env.CANVAS_PORT = process.env.QA_PORT;
+    if (list.some(s => s.hostedCloud)) {
+      const tunnels = path.join(tmp, "tunnels");
+      fs.mkdirSync(tunnels);
+      Object.assign(env, {
+        HOME: tmp,
+        CANVAS_CLOUD_HOST_PORT: "0",
+        CANVAS_CLOUD_SECRETS_FILE: path.join(tmp, "cloud-secrets.json"),
+        CANVAS_TUNNEL_BIN: path.join(ROOT, "test/fixtures/fake-tunnel.sh"),
+        CANVAS_FAKE_TUNNEL_DIR: tunnels,
+        CANVAS_FAKE_TUNNEL_NODE: process.execPath,
+        CANVAS_FAKE_TUNNEL_ANY_PORT: "1",
+      });
+    }
+    srv = await startServer(tmp, env);
     process.env.CANVAS_WIDGETS_DIR = srv.widgetsDir;
     chrome = await launchChrome();
     process.send!({ type: "ready", chrome: chrome.version });
@@ -69,6 +84,7 @@ async function worker(o: Opts) {
 // ---------------------------------------------------------------- parent
 
 export function shardCount(n: number): number {
+  if (process.env.QA_PORT) return 1;
   const env = Number(process.env.QA_SHARDS);
   const want = Number.isInteger(env) && env > 0 ? env : Math.min(12, Math.max(1, Math.floor(os.cpus().length / 2)));
   return Math.max(1, Math.min(want, n));
@@ -77,11 +93,13 @@ export function shardCount(n: number): number {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (!fs.existsSync(path.join(PLAYGROUND, "document.json"))) throw new Error(`${PLAYGROUND} is missing: run node qa/playground.ts`);
-  if (!fs.existsSync(path.join(ROOT, "engine", "pkg", "canvas_engine_bg.wasm"))) throw new Error("engine/pkg is missing: run engine/build.sh (the page needs the engine)");
   // The random sequences' base seed: printed, and handed to every worker so they all build the same list.
   if (o.matrix && !process.env.QA_SEED) process.env.QA_SEED = String(1 + Math.floor(Math.random() * 999_999));
   const list = await selected(o);
   if (!list.length) { console.log("no scenarios match"); return; }
+  if (list.some(s => s.renderer !== "dom") && !fs.existsSync(path.join(process.env.CANVAS_ENGINE_PKG ?? path.join(ROOT, "engine", "pkg"), "canvas_engine_bg.wasm"))) {
+    throw new Error("engine/pkg is missing: run engine/build.sh (the page needs the engine)");
+  }
   fs.mkdirSync(OUT, { recursive: true });
   const timings: Record<string, number> = fs.existsSync(TIMINGS) ? JSON.parse(fs.readFileSync(TIMINGS, "utf8")) : {};
   // Longest first, so the last scenarios to start are short ones and the workers finish together.

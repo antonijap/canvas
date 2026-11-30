@@ -7,7 +7,7 @@ import { stateOf, type FileState } from "../cloud/core/files/state.ts";
 
 import type { DocNode, Json } from "../cloud/core/schema.ts";
 import type { BlobRow, NodeView, PageRow, TreeAccess, Ver } from "../cloud/core/files/apply.ts";
-import { orderLike, refsOfNode } from "../cloud/core/files/apply.ts";
+import { orderLike, pageRow, pageRows, refsOfNode } from "../cloud/core/files/apply.ts";
 
 export type DocLike = { children: DocNode[]; [k: string]: unknown };
 export type Envelope = { widgets: Record<string, unknown>[]; extra: Record<string, unknown> };
@@ -137,9 +137,10 @@ export class DocTree implements TreeAccess {
   }
   pages(): readonly PageRow[] | null {
     const p = this.envelope.extra.pages;
-    return Array.isArray(p) ? (p as PageRow[]) : null;
+    return pageRows(p) ? p : null;
   }
   meta(key: string): Json | undefined {
+    if (key === "pages" && this.pages()) return undefined;
     return this.envelope.extra[key] as Json | undefined;
   }
   blob(path: string): BlobRow | null {
@@ -273,7 +274,7 @@ export class DocTree implements TreeAccess {
   writePages(list: PageRow[] | null): void {
     const env = this.ownEnvelope();
     if (list === null) delete env.extra.pages;
-    else env.extra.pages = list.map((p) => ({ id: p.id, name: p.name, boards: [...p.boards] }));
+    else env.extra.pages = list.map(pageRow);
   }
   writeMeta(key: string, value: Json | undefined): void {
     const env = this.ownEnvelope();

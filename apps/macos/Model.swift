@@ -275,6 +275,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
     private var cloudNamesStarted = false
     private var cloudNameTasks: [String: Task<Void, Never>] = [:]
     @Published private(set) var isCloudFile = false
+    @Published private(set) var pageBackgroundIssue: String?
     @Published var cloudReadOnly = false
     @Published var currentFile: String?
     @Published private(set) var activeDrawTool: DrawTool?
@@ -476,6 +477,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
         if m.keys.contains("cloudFile") {
             let cloud = m["cloudFile"] as? [String: Any]
             isCloudFile = cloud != nil
+            pageBackgroundIssue = cloud?["pageBackgroundIssue"] as? String
             cloudReadOnly = (cloud?["role"] as? String).map { $0 != "owner" && $0 != "editor" } ?? false
             if let file = currentFile, cloudFileNames[file] == nil {
                 setCloudFileName(cloud?["name"] as? String, for: file)
@@ -650,6 +652,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
         sectionByFile = m.saved
         if let r = m.section { section = r }
         isCloudFile = false
+        pageBackgroundIssue = nil
         cloudReadOnly = false
         currentFile = file
         if CloudFilePath(file) != nil { fileName = name(of: file) }
@@ -1498,7 +1501,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
     /// The boards list: select the board and fly the camera to it.
     func fly(_ id: String) { run("{cmd:'fly',id:\(jsString(id))}"); focusCanvas() }
     func setPageBackground(_ color: String?, page: String) {
-        guard !isCloudFile, let file = currentFile,
+        guard pageBackgroundIssue == nil, let file = currentFile,
               let index = pages.firstIndex(where: { $0.id == page }) else { return }
         let background = color.flatMap { PaintLogic.withAlpha($0, percent: 100) }?.uppercased()
         guard color == nil || background?.range(of: "^#[0-9A-F]{6}$", options: .regularExpression) != nil else { return }
@@ -1521,9 +1524,11 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
         req.setValue("1", forHTTPHeaderField: "X-Canvas")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: patch)
-        URLSession.shared.dataTask(with: req) { _, response, _ in
+        URLSession.shared.dataTask(with: req) { data, response, _ in
             if (response as? HTTPURLResponse)?.statusCode != 200 {
-                DispatchQueue.main.async { self.flash("Could not change the page background") }
+                let error = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+                let message = error?["error"] as? String ?? "Could not change the page background"
+                DispatchQueue.main.async { self.flash(message) }
             }
         }.resume()
     }

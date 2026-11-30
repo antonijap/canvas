@@ -8,11 +8,11 @@ import { fileStorageBytes, UPLOAD_LIMITS } from "./uploads.ts";
 // the dirty boards and the room's seq. A crash anywhere before the commit leaves no trace; a resend after the commit
 // is answered from the receipt and never applies twice.
 
-import { EXTENDED_BLOB_PATHS, insertsWhiteboard, supportsWhiteboard, WHITEBOARD, WHITEBOARD_UPDATE } from "../../protocol-files.ts";
+import { EXTENDED_BLOB_PATHS, FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, LEGACY_PAGE_BACKGROUND_PEER, PAGE_BACKGROUND_UPDATE, insertsWhiteboard, supportsWhiteboard, usesPageBackgrounds, WHITEBOARD, WHITEBOARD_UPDATE } from "../../protocol-files.ts";
 import type { SqlStore } from "../sql.ts";
 import { initFileRoomSchema } from "./room-schema.ts";
 import { SqlTree, BOARD_BYTES_CAP } from "./tree-sql.ts";
-import { materialize, stateFromFiles, type FileState } from "./state.ts";
+import { hasPageBackgrounds, materialize, stateFromFiles, type FileState } from "./state.ts";
 import { transformTextOps, textEditsOf, MAX_TEXT_EDITS, type TextEdit } from "./text.ts";
 import { actionSha, CAN_EDIT, type ActionsMessage, type FileRejectCode, type FileServerMessage, type Hello, type Role, type Welcome } from "./messages.ts";
 import { applyAction as sharedApply, isReject, actionBytes, FILE_LIMITS, type Action, type AppliedAction, type ApplyFn, type Author, type FileOp, type Json, type Reject } from "./seam.ts";
@@ -31,6 +31,8 @@ export interface Conn {
   /** The role the socket was opened with; a RoleCache (when the room has one) has the last word. */
   role: Role;
   whiteboard?: boolean;
+  protocol?: number;
+  legacyPeer?: boolean;
 }
 export interface FileRoomOptions {
   store: SqlStore;
@@ -178,6 +180,7 @@ export class FileRoom {
       if (m.seq !== 0 || this.store.sql.exec("SELECT 1 FROM nodes LIMIT 1").toArray().length) throw new Error("this room already holds a file");
       this.tree.seq = 0;
       this.tree.load(state);
+      if (hasPageBackgrounds(state.pages ?? state.meta.pages)) this.requirePageBackgroundProtocol();
       this.store.sql.exec("DELETE FROM dirty_boards");
     });
     this.tree.forget();
@@ -223,12 +226,22 @@ export class FileRoom {
     `).toArray().length > 0;
   }
 
+  requiresPageBackgroundProtocol(): boolean {
+    return this.store.sql.exec("SELECT 1 FROM file_protocol WHERE version >= ? LIMIT 1", FILES_PROTOCOL).toArray().length > 0;
+  }
+
+  private requirePageBackgroundProtocol() {
+    this.store.sql.exec("INSERT OR IGNORE INTO file_protocol(version) VALUES (?)", FILES_PROTOCOL);
+  }
+
   /** A socket's hello: the welcome, then (in the same turn) the tail it is missing. */
   hello(conn: Conn, h: Hello): FileServerMessage[] {
     this.usage.messages++;
     const role = this.roleFor(conn);
     if (!role) return [{ type: "error", code: "forbidden", message: "you are not a member of this Cloud" }];
     if (!h || h.type !== "hello" || h.file !== this.file) return [{ type: "error", code: "invalid", message: "this socket is for another file" }];
+    if (h.protocol !== FILES_PROTOCOL && h.protocol !== LEGACY_FILES_PROTOCOL) return [PAGE_BACKGROUND_UPDATE];
+    if (h.protocol === LEGACY_FILES_PROTOCOL && this.requiresPageBackgroundProtocol()) return [PAGE_BACKGROUND_UPDATE];
     const whiteboard = supportsWhiteboard(h.capabilities);
     if (!whiteboard && this.hasWhiteboard()) return [WHITEBOARD_UPDATE];
     const m = this.meta();
@@ -261,7 +274,7 @@ export class FileRoom {
       if (tail.some(action => insertsWhiteboard(action.ops))) return [WHITEBOARD_UPDATE];
       snapshot = { seq: s.seq, manifest: s.manifest };
     }
-    out.push({ type: "welcome", protocol: 2, capabilities: [WHITEBOARD, EXTENDED_BLOB_PATHS, ...voteRoomCapabilities(supportsPrivateVoteViews(h.capabilities))], serverTime: new Date(this.now()).toISOString(), role, me: conn.author, epoch: m.epoch, seq: m.seq, ...(snapshot ? { snapshot } : {}), known, limits: { opsPerMessage: ROOM_LIMITS.opsPerMessage, actionBytes: ROOM_LIMITS.actionBytes } });
+    out.push({ type: "welcome", protocol: h.protocol, ...(h.protocol === FILES_PROTOCOL ? { legacyPeer: !!conn.legacyPeer } : {}), capabilities: [WHITEBOARD, EXTENDED_BLOB_PATHS, ...voteRoomCapabilities(supportsPrivateVoteViews(h.capabilities))], serverTime: new Date(this.now()).toISOString(), role, me: conn.author, epoch: m.epoch, seq: m.seq, ...(snapshot ? { snapshot } : {}), known, limits: { opsPerMessage: ROOM_LIMITS.opsPerMessage, actionBytes: ROOM_LIMITS.actionBytes } });
     if (tail.length) out.push({ type: "applied", actions: tail });
     return out;
   }
@@ -326,6 +339,9 @@ export class FileRoom {
     if (a.ops.length > ROOM_LIMITS.opsPerAction) throw new Refusal("invalid", `an action holds at most ${ROOM_LIMITS.opsPerAction} ops`);
     const shape = jsonShapeError(a, ROOM_LIMITS.jsonDepth, ROOM_LIMITS.jsonValues);
     if (shape) throw new Refusal("invalid", shape);
+    const backgrounds = usesPageBackgrounds(a.ops);
+    if (conn.protocol !== FILES_PROTOCOL && (backgrounds || this.requiresPageBackgroundProtocol()))
+      throw new Refusal("invalid", PAGE_BACKGROUND_UPDATE.message);
     if (conn.whiteboard === false && (this.hasWhiteboard() || insertsWhiteboard(a.ops)))
       throw new Refusal("invalid", WHITEBOARD_UPDATE.message);
     const sha = actionSha(a);
@@ -334,6 +350,7 @@ export class FileRoom {
       if (rec.sha === sha && rec.by_id === conn.author.id && rec.epoch === a.epoch) return { duplicate: true, first: rec.first, last: rec.last };
       throw new Refusal("invalid", "another action already has this id");
     }
+    if (backgrounds && conn.legacyPeer) throw new Refusal("legacy_peer", LEGACY_PAGE_BACKGROUND_PEER);
     if (a.baseSeq < m.receiptFloor) throw new Refusal("expired", "this edit was made on a version older than the Cloud keeps; your version is kept as a copy");
     if (a.baseSeq > m.seq) throw new Refusal("invalid", "this action names a seq the file has not reached");
     if (actionBytes(a) > ROOM_LIMITS.actionBytes) throw new Refusal("invalid", "an action holds at most 1 MB");
@@ -361,8 +378,12 @@ export class FileRoom {
         this.tree.seq = first;
         this.tree.bytesDelta = 0;
         this.tree.boardDelta.clear();
-        const r = this.apply(this.tree, { ...a, ops, at }, { by: author, seq: first, limits: FILE_LIMITS, confine: true });
+        const r = this.apply(this.tree, { ...a, ops, at }, {
+          by: author, seq: first, limits: FILE_LIMITS, confine: true,
+          pageLifeAfterBase: writer => (this.receipt(writer)?.last ?? 0) > a.baseSeq,
+        });
         if (isReject(r)) throw new Refusal(r.reject, (r as Reject).message);
+        if (backgrounds) this.requirePageBackgroundProtocol();
         this.uploadsFor(ops);
         this.faultAt("applied");
         const last = r.last;

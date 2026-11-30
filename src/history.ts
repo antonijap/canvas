@@ -14,6 +14,7 @@
 
 import type http from "node:http";
 import { repairMotionFallbacks, repairMotionSubtree } from "../cloud/core/motion.ts";
+import { pageRows } from "../cloud/core/files/apply.ts";
 import { cloudFileHooks } from './cloud-files-runtime.ts';
 import { allIds, buildIndex, findNode, loadDoc, revisionOf, stateHashOf, StaleFileError, updateNode, type Json, type DocNode } from "./engine.ts";
 import { currentDoc, editDoc, pendingEdits, writerHooks } from "./docwriter.ts";
@@ -704,11 +705,33 @@ function docKeyConflicts(doc: { children: DocNode[] }, ops: DocOp[], dir: Dir): 
   return ops.filter((op) => !sameVal(valOf(doc as unknown as Record<string, unknown>, op.key), wantOf(dir, op.b, op.a))).map((op) => `the document's ${op.key}`);
 }
 
+/** A rename or recolour can be reversed independently of edits to other page properties. */
+function pagePropertyEdits(op: PagesOp, dir: Dir) {
+  const from = wantOf(dir, op.b, op.a), to = toOf(dir, op.b, op.a);
+  if (!pageRows(from) || !pageRows(to) || from.length !== to.length) return null;
+  const edits: { id: string; key: "name" | "background"; from: string | undefined; to: string | undefined }[] = [];
+  for (const [i, page] of from.entries()) {
+    const next = to[i];
+    if (page.id !== next.id || !same(page.boards, next.boards)) return null;
+    for (const key of ["name", "background"] as const) {
+      if (page[key] !== next[key]) edits.push({ id: page.id, key, from: page[key], to: next[key] });
+    }
+  }
+  return edits.length ? edits : null;
+}
+
 function envConflicts(widgets: Widget[], extra: Record<string, unknown>, ops: Op[], dir: Dir): string[] {
   const out: string[] = [];
   for (const op of ops) {
     if (op.t === "pages") {
-      if (!same(extra.pages ?? null, wantOf(dir, op.b, op.a) ?? null)) out.push("the pages");
+      const edits = pagePropertyEdits(op, dir);
+      if (edits && pageRows(extra.pages)) {
+        const pages = extra.pages;
+        if (edits.some(edit => {
+          const current = pages.find(p => p.id === edit.id);
+          return !current || current[edit.key] !== edit.from;
+        })) out.push("the pages");
+      } else if (!same(extra.pages ?? null, wantOf(dir, op.b, op.a) ?? null)) out.push("the pages");
       continue;
     }
     if (op.t !== "widget") continue;
@@ -753,7 +776,19 @@ function applyEnv(widgets: Widget[], extra: Record<string, unknown>, ops: Op[], 
     const idx = toOf(dir, op.bi, op.ai);
     widgets.splice(idx < 0 ? widgets.length : Math.min(idx, widgets.length), 0, clone(toOf(dir, op.b, op.a)!));
   }
-  for (const op of ops) if (op.t === "pages") extra.pages = clone(toOf(dir, op.b, op.a));
+  for (const op of ops) if (op.t === "pages") {
+    const edits = pagePropertyEdits(op, dir);
+    if (!edits || !pageRows(extra.pages)) {
+      extra.pages = clone(toOf(dir, op.b, op.a));
+      continue;
+    }
+    const pages = extra.pages as Record<string, unknown>[];
+    for (const edit of edits) {
+      const page = pages.find(p => p.id === edit.id)!;
+      if (edit.to === undefined) delete page[edit.key];
+      else page[edit.key] = edit.to;
+    }
+  }
 }
 
 const refuse = (dir: Dir, e: Entry, what: string[]) =>

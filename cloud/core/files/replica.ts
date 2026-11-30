@@ -7,7 +7,7 @@ import { VOTE_CLIENT_CAPABILITIES } from "../../protocol.ts";
 // sent is never changed and is resent byte for byte; a text op is made only on a layer whose text no pending action
 // of this Mac changes, so its splice is relative to the confirmed text at its baseSeq and the room can move it.
 
-import { WHITEBOARD } from "../../protocol-files.ts";
+import { FILES_PROTOCOL, LEGACY_FILES_PROTOCOL, WHITEBOARD } from "../../protocol-files.ts";
 import { MemoryTree } from "./tree-memory.ts";
 import { treeFromManifest } from "./snapshots.ts";
 import { textEditsOf, transformTextOps, type TextEdit } from "./text.ts";
@@ -113,7 +113,15 @@ export class Replica {
     if (waiting + ops.length > PENDING_CAP.ops || this.pending.reduce((n, p) => n + JSON.stringify(p.action).length, 0) > PENDING_CAP.bytes) return { reject: "quota", message: "too many edits are waiting for the Cloud; save a copy of this file" };
     const view = this.view();
     for (const op of ops) if (op.k === "text" && !this.canType(op.id, view)) return { reject: "conflict", message: "this text has an edit waiting for the Cloud" };
-    const ops2 = ops.map((op) => (op.k === "text" ? { ...op, baseSeq: this.seq } : op));
+    const ops2 = ops.map(op => {
+      if (op.k === "text") return { ...op, baseSeq: this.seq };
+      if (op.k === "pageBackground") {
+        const life = view.ver(`pl:${op.id}`);
+        // A colour can follow a local page creation before that action has a server sequence.
+        if (life && this.pending.some(p => p.action.id === life)) return { ...op, life };
+      }
+      return op;
+    });
     const action: Action = { id: this.newId(), baseSeq: this.seq, epoch: this.epoch, at, ops: ops2 };
     if (this.pending.reduce((n,p)=>n+new TextEncoder().encode(JSON.stringify(p.action)).length,0)+new TextEncoder().encode(JSON.stringify(action)).length>PENDING_CAP.bytes) return {reject:"quota",message:"Too many edits are waiting for the Cloud; save a copy"};
     const r = this.apply(view, action, this.ctx(0));
@@ -122,10 +130,10 @@ export class Replica {
     return action;
   }
 
-  hello(file: string): Hello {
+  hello(file: string, hostProtocol?: number): Hello {
     this.joined = false;
     this.needHello = false;
-    return { type: "hello", protocol: 2, capabilities: [WHITEBOARD, ...VOTE_CLIENT_CAPABILITIES], file, since: this.seq, epoch: this.epoch, pending: this.pending.slice(0, this.helloWindow).map((p) => ({ id: p.action.id, sha: p.sha })) };
+    return { type: "hello", protocol: hostProtocol === FILES_PROTOCOL ? FILES_PROTOCOL : LEGACY_FILES_PROTOCOL, capabilities: [WHITEBOARD, ...VOTE_CLIENT_CAPABILITIES], file, since: this.seq, epoch: this.epoch, pending: this.pending.slice(0, this.helloWindow).map((p) => ({ id: p.action.id, sha: p.sha })) };
   }
 
   /** Actions to send now, in order, at most `maxOps` ops in all; they are marked sent. */
@@ -179,6 +187,7 @@ export class Replica {
   async receive(msg: FileServerMessage, objects: ObjectStore): Promise<"ok" | "gap" | "hello"> {
     switch (msg.type) {
       case 'presence': return 'ok'; // Ephemeral state belongs to the page, never the replica or its journal.
+      case 'file.protocol': return 'ok';
       case "reset":
         this.refuseAll("reset", "the file was restored; your edits are kept as a copy");
         this.epoch = 0; // the next hello asks for the restored snapshot
@@ -217,7 +226,7 @@ export class Replica {
           this.needHello = true;
           return "hello";
         }
-        if (msg.code === "quota") {
+        if (msg.code === "quota" || msg.code === "legacy_peer") {
           // Over a budget: the edit waits and goes again later, unchanged.
           const p = this.pending.find((x) => x.action.id === msg.id);
           if (p) p.sent = false;

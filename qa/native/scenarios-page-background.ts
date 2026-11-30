@@ -1,7 +1,7 @@
 import path from "node:path";
 import { NT, sc, center } from "./harness.ts";
 
-sc("page background", "local colour, reset and reopen, with Cloud controls disabled", { covers: ["page-background:set", "page-background:reset", "page-background:themes", "page-background:undo", "page-background:persistence", "page-background:empty-selection", "page-background:cloud", "pages:other-page", "undo-redo:keyboard"] }, async (t: NT) => {
+sc("page background", "local and Cloud colour, reset and reopen", { covers: ["page-background:set", "page-background:reset", "page-background:themes", "page-background:undo", "page-background:persistence", "page-background:empty-selection", "page-background:cloud", "pages:other-page", "undo-redo:keyboard"] }, async (t: NT) => {
   await t.cmd("deselect");
   if (!(await t.state()).inspectorOpen) await t.cmd("qa.mainmenu", { title: "Show Properties", perform: true });
   await t.mark({ label: "Page", exact: true });
@@ -77,33 +77,28 @@ async function checkCloudPageBackground(t: NT) {
     await t.waitState(s => s.file === file && s.pages.length > 0 && !s.selection && !s.selectedWidget, "Cloud file opened without a selection");
     if (!(await t.state()).inspectorOpen) await t.cmd("qa.mainmenu", { title: "Show Properties", perform: true });
     await t.mark({ label: "Page", exact: true });
-    await t.mark({ label: "Page colours stay on local files for now", exact: true });
-    const field = await t.fieldBelow("Background");
-    await t.click(center(field));
-    t.ok(!(await t.fieldNow(field))?.editing, "Cloud colour field cannot be edited");
-    await t.click({ x: field.x - 14, y: field.y + field.h / 2 });
-    t.ok(!(await t.state()).popoverShown, "Cloud colour picker stays closed");
+    await t.waitFor(async () => await t.js("return window.canvasCloudFile?.pageBackgroundIssue === null"), "Cloud colour field enabled");
+    await t.setField(await t.fieldBelow("Background"), "2468AC");
+    await t.waitFor(async () => await t.js("return getComputedStyle(document.getElementById('view')).backgroundColor === 'rgb(36, 104, 172)'"), "Cloud colour drawn");
     const page = (await t.state()).pages[0].id;
     await t.click(center(await t.mark({ id: "page-blueprint" })));
     t.eq(await t.js("return window.canvasHost.pages[0].pattern ?? null"), null, "Cloud Blueprint control stays off");
     const res = await fetch(t.app.base + `/api/pages/${encodeURIComponent(page)}?file=${encodeURIComponent(file)}`, {
       method: "PATCH",
       headers: { "x-canvas": "1", "content-type": "application/json" },
-      body: JSON.stringify({ background: "#2468AC" }),
+      body: JSON.stringify({ pattern: { kind: "blueprint", spacing: 8, major: 4, opacity: 30 } }),
     });
-    t.eq(res.status, 422, "Cloud colour change refused");
-    t.eq(((await res.json()) as { error: string }).error, "Page colours stay on local files for now", "Cloud colour error explains why");
-    await t.shot(path.resolve("qa/out/native/page-background-cloud-disabled.png"));
+    t.eq(res.status, 422, "Cloud pattern change refused");
+    await t.shot(path.resolve("qa/out/native/page-background-cloud.png"));
     await t.cmd("open", { file: t.file, focus: true });
     await t.waitState(s => s.file === t.file && s.pages.length > 0 && !s.selection && !s.selectedWidget, "local file reopened without a selection");
     if (!(await t.state()).inspectorOpen) await t.cmd("qa.mainmenu", { title: "Show Properties", perform: true });
-    t.eq((await t.marks({ label: "Page colours stay on local files for now", exact: true })).length, 0, "local file has no Cloud hint");
     await t.setField(await t.fieldBelow("Background"), "2468AC");
     const active = (await t.state()).activePage;
     await t.waitDisk(() => t.widgets().pages?.find((p: any) => p.id === active)?.background === "#2468AC", "local colour field works after switching");
     await t.cmd("open", { file, focus: true });
     await t.waitState(s => s.file === file && s.pages.length > 0, "Cloud tab reopened");
-    await t.mark({ label: "Page colours stay on local files for now", exact: true });
+    await t.waitFor(async () => await t.js("return getComputedStyle(document.getElementById('view')).backgroundColor === 'rgb(36, 104, 172)'"), "reopened Cloud colour drawn");
   } finally {
     if (cloudFile) await t.cmd("close", { file: cloudFile }).catch(() => {});
     await post("/api/cloud/host/stop", { hostId: host.hostId });
