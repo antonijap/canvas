@@ -742,6 +742,8 @@ private struct ToastButton: View {
             }
             .foregroundStyle(Palette.fg)
             .padding(.horizontal, 12).frame(height: Metric.control)
+            // Never cut: the toast's text gives way first (Restart to Update was cut to "Restart to Upd...").
+            .fixedSize(horizontal: true, vertical: false)
             .background(Capsule().fill(hovering ? Palette.active : Palette.hover))
             .contentShape(Capsule())
         }
