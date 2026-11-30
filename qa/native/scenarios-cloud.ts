@@ -190,8 +190,7 @@ sc("settings", "Two Clouds: sharing a file asks which one, the file goes to the 
       return st[a.url]?.status === "connected" && st[b.url]?.status === "connected";
     }, "both Clouds connected", 20_000);
     // Back to the file, then File > Share Comments to Cloud: a question with the Clouds in a menu.
-    await t.key("1", ["cmd"]).catch(() => {});
-    await t.app.cmd({ op: "open", args: { file: t.file }, timeoutMs: 15_000 });
+    await t.app.openShown(t.file);
     await t.waitState((s) => s.file === t.file && !s.homeShown, "the file", 10_000);
     const share = () => t.cmd("qa.mainmenu", { title: "Share Comments to Cloud…", perform: true }, 4000);
     t.ok((await share()).enabled, "Share returns from the bridge while the question is open");

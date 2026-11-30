@@ -65,6 +65,7 @@ sc("inspector", "Fill + asks for the type: Linear gradient goes on top; the swat
   await openFillMenu(t);
   const items = (await t.marks({ id: "fill-type", window: "popover" })).map((mark) => mark.label);
   t.eq(items.sort(), ["Solid", "Linear gradient", "Radial gradient", "Angular gradient", "Image…", "Shader"].sort(), "the Fill choices");
+  await t.shot(path.join(OUT, "fills-type-menu.png"), "popover");
   await pickFillType(t, "Linear gradient");
   const g = await t.waitDisk(() => { const f = list(t.node("pt_solid")?.fill); return f.length === 2 && f[1]?.type === "gradient" && f; }, "a gradient on top");
   t.eq(g[1].colors.map((c: any) => c.color), ["#D9D9D9", "#D9D9D900"], "from #D9D9D9 to itself transparent");
