@@ -38,6 +38,17 @@ enum PillPadding {
 
 /// One field instance may finish only its own live editing session.
 struct TabRenameSession {
+    enum Key { case commit, cancel }
+
+    static func key(_ keyCode: UInt16, modifiers: NSEvent.ModifierFlags, ownsEditor: Bool, composing: Bool) -> Key? {
+        guard ownsEditor, !composing, modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
+        switch keyCode {
+        case 36, 76: return .commit // Return and keypad Enter
+        case 53: return .cancel
+        default: return nil
+        }
+    }
+
     private var finished = false
     mutating func retire() { finished = true }
     mutating func finish(attached: Bool, editing: Bool) -> Bool {

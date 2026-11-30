@@ -21,7 +21,7 @@ struct ShellLogicTests {
         numericExpr(); mixedKeys(); snapLimits(); secrets(); undoRouting(); throttle(); availableWeights(); overrideLabels(); pageDrag()
         fieldMath(); mixedEach(); menuSpec(); drawToolPalette(); panelMemory(); tabPool(); sidebarPeek(); repeatHint(); exportNaming(); pasteImage(); canvasLink(); toastActions(); firstRun(); exportSettings(); copyAsAndZoom()
         bottomBars(); sidebarResize(); powerScrubAspect(); layoutGuides(); timelineMenu(); typeDetails(); fieldResets(); aboutInfo(); arrangeActions()
-        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); recentlyClosedTabs(); pillPadding()
+        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); tabRenameKeys(); recentlyClosedTabs(); pillPadding()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -104,6 +104,18 @@ struct ShellLogicTests {
         check(history.files == ["Pricing"], "reopened files leave the list")
         for n in 1...12 { history.record("File \(n)") }
         check(history.files == (3...12).reversed().map { "File \($0)" }, "only the ten latest closures are kept")
+    }
+
+    static func tabRenameKeys() {
+        func intent(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], focused: Bool = true, composing: Bool = false) -> TabRenameSession.Key? {
+            TabRenameSession.key(code, modifiers: flags, ownsEditor: focused, composing: composing)
+        }
+        check(intent(36) == .commit, "the focused tab commits Return before the editor can insert it")
+        check(intent(76) == .commit, "the focused tab also commits keypad Enter")
+        check(intent(53) == .cancel, "the focused tab cancels Escape")
+        check(intent(36, focused: false) == nil, "another responder keeps its Return")
+        check(intent(36, composing: true) == nil && intent(53, composing: true) == nil, "IME composition owns Return and Escape")
+        check(intent(36, .command) == nil && intent(0) == nil, "normal typing and command shortcuts keep their keys")
     }
 
     static func tabRenameFocus() {
