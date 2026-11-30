@@ -8,6 +8,7 @@
 // Its own module and styles (vx-), apart from the composer's: magic is grey, single-line labels at line height 100%.
 
 import { captionLayout, lineText, visibleSets } from "/page/variations-logic.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 /** World units between copies (GAP in src/variations.ts). */
 const GAP = 80;
@@ -256,6 +257,7 @@ function start(host) {
     view.appendChild(bg);
     sheet = bg;
     const ta = bg.querySelector("textarea");
+    disableTextSuggestions(ta);
     ta.value = brief ? brief.text : "";
     const close = () => { bg.remove(); sheet = null; };
     const save = () => api(`/api/variations/brief`, { file, text: ta.value }).then(() => { close(); tell("Product brief saved"); }).catch((e) => tell(e.message));

@@ -10,6 +10,7 @@ import { pageName, pageWidth, PAGE_PADDING } from "./widget-page.js";
 import { noteEditor } from "./note-editor.js";
 import { NOTE_MAX } from "./note-doc.js";
 import { chartCard } from "./charts.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 export const ROW_H = 32;
@@ -95,6 +96,7 @@ function todo(ctx) {
   const more = h("div", "td-more");
   const add = nodrag(h("div", "td-row td-add"));
   const addInput = h("input");
+  disableTextSuggestions(addInput);
   addInput.placeholder = "New to-do";
   addInput.setAttribute("aria-label", "New to-do");
   const plus = h("span", "td-plus");
@@ -221,6 +223,7 @@ function todo(ctx) {
 
   function makeRow(id) {
     const row = h("div", "td-row"), cb = checkbox(), input = nodrag(h("input"));
+    disableTextSuggestions(input);
     input.setAttribute("aria-label", "To-do");
     input.maxLength = 500;
     row.append(cb, input);

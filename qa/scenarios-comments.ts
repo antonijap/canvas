@@ -271,12 +271,14 @@ sc("comments", "the comment and reply fields opt out of AutoFill, autocorrect an
   await t.io.click(r.x + r.w / 2, r.y + r.h / 2);
   await t.waitFor(`!!document.querySelector(".cm-comp:not([hidden]) textarea")`, "the composer");
   t.eq(await attrs(".cm-comp textarea"), OFF, "the new comment field");
+  await shot(t, "comments-autofill-composer");
   await t.io.type("Check the spacing");
   await t.io.key("Enter");
   await until(t, () => !!file(t)?.threads?.length, "the thread");
   await t.io.key("Escape");
   await openThread(t, file(t).threads[0].id);
   t.eq(await attrs(".cm-pop .cm-field"), OFF, "the reply field");
+  await shot(t, "comments-autofill-reply");
   t.eq(await t.ev(`[...document.querySelectorAll(".cm-comp textarea, .cm-pop textarea, .cm-pop input")].filter((e) => e.getAttribute("autocomplete") !== "off").length`), 0, "no comment field is left to AutoFill");
 });
 

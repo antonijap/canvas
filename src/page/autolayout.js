@@ -30,6 +30,7 @@
 // The pure math is in src/page/autolayout-logic.js (node-tested).
 
 import * as A from "/page/autolayout-logic.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 const host = window.canvasHost;
 if (host && host.file) start(host);
@@ -1004,6 +1005,7 @@ function start(host) {
   function openField(h, alt, shift) {
     const inp = document.createElement("input");
     inp.type = "text";
+    disableTextSuggestions(inp);
     inp.inputMode = "numeric";
     inp.value = String(h.value);
     inp.setAttribute("aria-label", h.a.kind === "gap" ? "Gap" : "Padding");

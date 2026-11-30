@@ -1,3 +1,4 @@
+import { disableTextSuggestions } from "./text-suggestions.js";
 // Find and replace: Cmd+F (Edit > Find and Replace in the app, also in Cmd+K) opens a small bar over
 // the canvas. It finds text in every text layer of the file, on every page (GET /api/search/text, src/search.ts),
 // literally, with Match case and Whole words. Return goes to the next match (Shift+Return the previous one): its
@@ -75,16 +76,18 @@ export function attach(host) {
   bar.id = "findBar";
   bar.setAttribute("role", "dialog");
   bar.setAttribute("aria-label", "Find and replace");
-  bar.innerHTML = `<div class="r"><input class="q" type="text" placeholder="Find" spellcheck="false" autocomplete="off" aria-label="Find"><span class="n"></span>`
+  bar.innerHTML = `<div class="r"><input class="q" type="text" placeholder="Find" spellcheck="false" aria-label="Find"><span class="n"></span>`
     + `<button class="ic prev" title="Previous match (Shift+Return)" aria-label="Previous match">${ICON.up}</button><button class="ic next" title="Next match (Return)" aria-label="Next match">${ICON.down}</button>`
     + `<button class="case" title="Match case" aria-pressed="false">Aa</button><button class="word" title="Whole words" aria-pressed="false">W</button>`
     + `<button class="ic close" title="Close (Esc)" aria-label="Close">${ICON.close}</button></div>`
-    + `<div class="r"><input class="rep" type="text" placeholder="Replace with" spellcheck="false" autocomplete="off" aria-label="Replace with">`
+    + `<div class="r"><input class="rep" type="text" placeholder="Replace with" spellcheck="false" aria-label="Replace with">`
     + `<button class="fill one" title="Replace this match (Return in this field)">Replace</button><button class="fill all" title="Replace every match on every page">Replace all</button></div>`
     + `<div class="sn"></div>`;
   document.body.appendChild(bar);
   const $ = (s) => bar.querySelector(s);
   const qIn = $(".q"), repIn = $(".rep"), count = $(".n"), snip = $(".sn");
+  disableTextSuggestions(qIn);
+  disableTextSuggestions(repIn);
   for (const ev of ["keydown", "keyup", "pointerdown", "mousedown", "click", "dblclick", "wheel", "copy", "cut", "paste"]) bar.addEventListener(ev, (e) => e.stopPropagation());
 
   const st = { open: false, matches: [], total: 0, layers: 0, i: -1, matchCase: false, wholeWord: false, busy: false, ask: 0 };

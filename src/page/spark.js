@@ -16,6 +16,7 @@
 
 import * as L from "/page/spark-logic.js";
 import { boardInView } from "/page/link-logic.js";
+import { disableTextSuggestions } from "./text-suggestions.js";
 
 const host = window.canvasHost;
 if (host && host.file) start(host);
@@ -439,7 +440,9 @@ function start(host) {
   field.rows = 1;
   field.setAttribute("aria-label", "Ask about this selection");
   // No system text affordances drawn over the field (inline predictions, autocorrect and Writing Tools badges).
-  for (const [k, v] of [["autocomplete", "off"], ["autocorrect", "off"], ["autocapitalize", "off"], ["spellcheck", "false"], ["writingsuggestions", "false"], ["data-writing-tools", "false"]]) field.setAttribute(k, v);
+  disableTextSuggestions(field);
+  field.spellcheck = false;
+  field.setAttribute("data-writing-tools", "false");
   field.writingSuggestions = "false";
   // The field's height comes from a hidden copy of its text, so it can animate (no height:auto jump).
   const mirror = document.createElement("div");
