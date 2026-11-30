@@ -68,10 +68,10 @@
     trash:  `<svg viewBox="0 0 24 24" ${P}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`,
   };
   const rows = {
-    r1: [["move","Move files to a Cloud and back"],["drop","Drag or right-click"],["file","Media in subfolders"],["cloud","Large batches"]],
-    r2: [["spark","Hover animations on boards"],["gauge","Keyframe timeline"],["select","Keyframes button for any layer"],["list",'Timeline <span class="key">\u2318</span><span class="key">\u2325</span><span class="key">T</span>']],
-    r3: [["pin","Comments in the right sidebar"],["pen","New timer, vote and sticker popovers"],["select","Matching toolbar icons"],["align","Zoom matches the toolbar"]],
-    r4: [["eye","Page colors and text styles"],["copy","Export boards from the page"],["sync","Fewer stuck loads"],["undo","Quit stops the server too"]],
+    r1: [["cursor","Click a layer to vote"],["move","Drag it to move it"],["pin","Works during a dot vote"],["select","Even when votes run out"]],
+    r2: [["text","New fonts show up right away"],["sync","No restart"],["file","Install a font, use it now"],["eye","Font picker stays current"]],
+    r3: [["spark","Shader cards keep their picture"],["eye","Video cards too"],["gauge","At any zoom"],["text","No name label over the art"]],
+    r4: [["tab","Tidier file tabs"],["align","First tab closer to the sidebar"],["align","Same gap on the side and the top"],["select","Even space around tab icons"]],
   };
   const q = new URLSearchParams(location.search);
   const layer = q.get("layer") || "bg";
