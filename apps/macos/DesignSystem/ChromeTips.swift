@@ -117,7 +117,10 @@ private struct TipAnchor: NSViewRepresentable {
         let size = host.fittingSize
         let origin: CGPoint
         if let at = anchor?.placement {
-            origin = TipPlacement.below(control: at.control, size: size, bounds: at.bounds)
+            // The panel has clear shadow room around the bubble: place the bubble, not the panel, under the control.
+            let room = TipLabel.shadowRoom
+            let bubble = TipPlacement.below(control: at.control, size: CGSize(width: size.width - 2 * room, height: size.height - 2 * room), bounds: at.bounds)
+            origin = CGPoint(x: bubble.x - room, y: bubble.y - room)
         } else {
             let mouse = NSEvent.mouseLocation
             let screen = NSScreen.screens.first { $0.frame.contains(mouse) }?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
@@ -131,7 +134,7 @@ private struct TipAnchor: NSViewRepresentable {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = true
+        p.hasShadow = false
         p.ignoresMouseEvents = true
         p.level = .popUpMenu
         p.isReleasedWhenClosed = false
@@ -159,6 +162,8 @@ private struct TipAnchor: NSViewRepresentable {
 /// The tip itself: AppKit's tooltip look, in the shell's palette.
 struct TipLabel: View {
     private static let base: CGFloat = 7
+    /// Clear space around the bubble inside the panel, so its shadow is not clipped.
+    static let shadowRoom: CGFloat = 16
     private static let labelGap = PillPadding.gap(vertical: TooltipInsets.vertical, horizontal: base, font: Typography.microFont)
     let text: String
     var shortcut: String? = nil
@@ -175,6 +180,10 @@ struct TipLabel: View {
             .frame(maxWidth: 280, alignment: .leading)
         }
         .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.popover))
+        // Our own layered shadow: the window's shadow drew a light rim around the bubble in dark mode, which read as a border.
+        .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+        .padding(Self.shadowRoom)
         .frame(maxHeight: .infinity, alignment: .top)
     }
 }
