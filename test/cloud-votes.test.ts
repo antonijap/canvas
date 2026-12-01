@@ -6,7 +6,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { Operations } from "../cloud/core/operations.ts";
 import { SqliteStore } from "../cloud/adapters/mac/sqlite.ts";
-import { LIMITS, type Op, type Role } from "../cloud/protocol.ts";
+import { checkEnvelope, LIMITS, type Op, type Role } from "../cloud/protocol.ts";
 
 const anna = { id: "anna-person", email: "anna@studio.test", name: "Anna" };
 const ben = { id: "ben-person", email: "ben@studio.test", name: "Ben" };
@@ -52,8 +52,25 @@ test("room filters anonymous hidden ballots from peers, history and exports", t 
   const voter = createHmac("sha256", Buffer.from(key, "hex")).update(JSON.stringify([vote, ben.id])).digest("hex");
   assert.equal(JSON.parse(privateData).ballots[0].voter.id, voter);
   assert.equal(submit({ kind: "vote.end", vote }, anna, "editor").acks.length, 1);
-  assert.deepEqual(ops.voteView(anna)[0].totals, [{ layer: "sticky", count: 1, names: [] }]);
+  assert.deepEqual(ops.voteView(anna)[0].totals, [{ layer: "sticky", count: 1, against: 0, names: [] }]);
   assert.deepEqual(ops.voteView(ben)[0].ballots, []);
+});
+
+test("vote.cast only accepts a boolean against field", () => {
+  const valid = envelope({ ...cast, against: true });
+  assert.equal(checkEnvelope(valid), null);
+  for (const against of ["true", 1, null])
+    assert.match(checkEnvelope({ ...valid, op: { ...valid.op, against } }) ?? "", /against/i);
+});
+
+test("open room views separate peer and own ballots by direction", t => {
+  const { ops, submit } = room(t);
+  submit({ ...start, hidden: false, anonymous: false });
+  submit(cast, anna);
+  submit({ ...cast, ballot: randomUUID(), against: true }, ben, "viewer");
+  assert.deepEqual(ops.voteView(anna)[0].totals, [{ layer: "sticky", count: 0, against: 1, names: ["Ben"] }]);
+  assert.equal(ops.voteView(ben)[0].ballots[0].against, true);
+  assert.equal(ops.voteView(ben)[0].done, 2);
 });
 
 test("room enforces current roles, scope, targets, allowance and retract ownership", t => {
@@ -123,19 +140,21 @@ test("anonymous open voting shows progress only and erases live linkage at end",
   const second = randomUUID();
   submit({ ...start, hidden: false });
   submit({ ...start, vote: second, scope: { page: "page-2" } });
-  submit(cast, ben, "viewer");
+  submit({ ...cast, against: true }, ben, "viewer");
   assert.equal(ops.voteView(anna)[0].totals, undefined);
   assert.equal(ops.voteView(anna)[0].done, 1);
   const raw = (id: string) => JSON.parse(store.sql.exec<{ json: string }>("SELECT json FROM room_votes WHERE id = ?", id).one().json);
   const live = raw(vote);
   assert.ok(live.anonymousKey);
+  assert.equal(live.ballots[0].against, true);
   assert.notEqual(live.anonymousKey, raw(second).anonymousKey);
   submit({ kind: "vote.end", vote });
   const ended = raw(vote);
   assert.equal(ended.anonymousKey, undefined);
   assert.notEqual(ended.ballots[0].voter.id, live.ballots[0].voter.id);
   assert.notEqual(ended.ballots[0].id, ballot);
-  assert.deepEqual(ops.voteView(anna)[0].totals, [{ layer: "sticky", count: 1, names: [] }]);
+  assert.equal(ended.ballots[0].against, true);
+  assert.deepEqual(ops.voteView(anna)[0].totals, [{ layer: "sticky", count: 0, against: 1, names: [] }]);
 });
 
 test("reading an idle room expires its timer without a submitted op", t => {
@@ -278,7 +297,7 @@ test("a migrated anonymous conclusion becomes claimable again", t => {
   store.sql.exec("UPDATE room_votes SET json = ? WHERE id = ?", JSON.stringify(legacy), vote);
   const migrated = new Operations(store);
   assert.equal(migrated.voteView(anna)[0].needsConclusion, true);
-  assert.deepEqual(migrated.voteView(anna)[0].totals, [{ layer: "sticky", count: 1, names: [] }]);
+  assert.deepEqual(migrated.voteView(anna)[0].totals, [{ layer: "sticky", count: 1, against: 0, names: [] }]);
 });
 
 test("a full room returns a permanent timer refusal distinct from rate limiting", t => {

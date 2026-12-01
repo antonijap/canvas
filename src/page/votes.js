@@ -5,6 +5,8 @@ import { STICKY_COLORS, WHITEBOARD_PAINT } from "./whiteboard-model.js";
 
 const NIL_DOC = "00000000-0000-4000-8000-000000000000";
 const VOTE_ICON = icon("M4 21h16M6 21V7h12v14m-9-8 2 2 4-4");
+const FOR_ICON = icon("m5 12 4 4L19 6");
+const AGAINST_ICON = icon("M18 6 6 18M6 6l12 12");
 const HIDE_ICON = icon("m3 3 18 18M10 10a3 3 0 0 0 4 4m-2-5a3 3 0 0 1 3 3M10.6 5.1c.5-.1.9-.1 1.4-.1 5 0 8.3 4.7 10 7a16 16 0 0 1-3.2 3.5M6.2 6.2A21 21 0 0 0 2 12c1.7 2.3 5 7 10 7a9 9 0 0 0 4.2-1.2");
 const ANONYMOUS_ICON = icon("M3 21v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1zM12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm4-1a2.5 2.5 0 1 1 4 2c-1 .6-1.5 1-1.5 2m0 3h.01");
 const PAUSE_ICON = icon("M9 5v14m6-14v14");
@@ -77,8 +79,15 @@ function start(host) {
   view.append(layer);
   layer.addEventListener("pointerdown", e => e.stopPropagation());
   const marks = el("div", "vote-marks");
-  const candidate = el("span", "vote-affordance");
-  candidate.innerHTML = icon("M12 5v14M5 12h14");
+  const candidate = el("div", "vote-affordance");
+  candidate.dataset.whiteboardUi = "";
+  const castCandidate = against => {
+    const b = button(against ? "Vote against" : "Vote for", "vote-choice", () => castAt({ id: hovered, vote: current()?.id }, against));
+    b.innerHTML = against ? AGAINST_ICON : FOR_ICON;
+    return b;
+  };
+  const againstButton = castCandidate(true);
+  candidate.append(castCandidate(false), againstButton);
   candidate.hidden = true;
   layer.append(marks, candidate);
 
@@ -139,7 +148,7 @@ function start(host) {
   results.dataset.voteResults = "";
   layer.append(results);
 
-  let canVote = true, canStart = true, canTimer = true, cloud = false, message, timerMessage, people = [];
+  let canVote = true, canVoteAgainst = true, canStart = true, canTimer = true, cloud = false, message, timerMessage, people = [];
   let clockTime = Date.now(), clockSample = performance.now();
   const hostTime = () => clockTime + performance.now() - clockSample;
   const checkedDeadlines = new Set();
@@ -246,6 +255,8 @@ function start(host) {
     standalone = data.timer;
     cloud = data.canVote !== undefined;
     canVote = data.canVote ?? true;
+    canVoteAgainst = data.canVoteAgainst ?? !cloud;
+    againstButton.hidden = !canVoteAgainst;
     canStart = data.canStart ?? true;
     people = data.people ?? [];
     message = data.message;
@@ -259,6 +270,10 @@ function start(host) {
     if (data.waitingForTimerSupport && !shownErrors.has(timerMessage)) {
       shownErrors.add(timerMessage);
       host.toast(timerMessage);
+    }
+    if (data.waitingForVoteAgainstSupport && !shownErrors.has(data.voteAgainstMessage)) {
+      shownErrors.add(data.voteAgainstMessage);
+      host.toast(data.voteAgainstMessage);
     }
     const v = current();
     for (const vote of votes) if (vote.timedOut && activeBefore.has(vote.id)) playEnd(vote.id);
@@ -508,9 +523,11 @@ function start(host) {
   }
 
   const voteTotal = count => count + (count === 1 ? " vote" : " votes");
+  const splitCounts = ({ count, against }) => `${count} for, ${against} against`;
 
   async function copy(v) {
-    const rows = v.results.map(({ rank, name, count }) => `${rank}. ${name} (${voteTotal(count)})`);
+    const showAgainst = v.results.some(row => row.against > 0);
+    const rows = v.results.map(row => `${row.rank}. ${row.name} (${showAgainst ? splitCounts(row) : voteTotal(row.count)})`);
     const text = rows.join("\n");
     try {
       if (host.native) host.post({ clipboard: text });
@@ -526,6 +543,7 @@ function start(host) {
     results.append(el("h2", "vote-title", "Results"),
       el("p", "vote-muted", v.anonymous ? "Anonymous, counts only" : (v.scopeName || (v.voters ? `${voteTotal(v.total)} from ${v.voters} ${v.voters === 1 ? "person" : "people"}` : voteTotal(v.total)))));
     const list = el("ol", "vote-result-list");
+    const showAgainst = v.results.some(row => row.against > 0);
     for (const row of v.results) {
       const item = el("li", "vote-result-row" + (row.rank === 1 ? " vote-winner" : ""));
       const label = el("span", "vote-result-label", row.name);
@@ -533,7 +551,8 @@ function start(host) {
       const swatch = el("span", "vote-result-swatch");
       if (Object.hasOwn(STICKY_COLORS, row.color)) swatch.style.setProperty("--vote-swatch", STICKY_COLORS[row.color]);
       const voters = avatars(row.names.map(name => ({ name })));
-      item.append(el("span", "vote-muted", String(row.rank)), swatch, label, voters, el("strong", "", String(row.count)));
+      item.append(el("span", "vote-muted", String(row.rank)), swatch, label, voters,
+        el("strong", "", showAgainst ? splitCounts(row) : String(row.count)));
       list.append(item);
     }
     if (list.childElementCount) results.append(list);
@@ -559,25 +578,38 @@ function start(host) {
       }
       return byLayer.get(layerId);
     };
+    const paintDot = (mark, against) => {
+      mark.classList.toggle("vote-against", !!against);
+      mark.innerHTML = against ? AGAINST_ICON : FOR_ICON;
+      return mark;
+    };
     if (v.state === "ended") {
       for (const row of v.results) {
         const group = groupFor(row.layer);
         group.dataset.voteCount = "";
-        group.setAttribute("aria-label", voteTotal(row.count));
+        group.setAttribute("aria-label", row.against ? splitCounts(row) : voteTotal(row.count));
         if (row.rank === 1) group.classList.add("vote-primary");
         group.innerHTML = VOTE_ICON;
         group.append(document.createTextNode(String(row.count)));
+        if (row.against) {
+          const count = el("span", "vote-against-count");
+          count.dataset.voteAgainstCount = "";
+          count.innerHTML = AGAINST_ICON;
+          count.append(document.createTextNode(String(row.against)));
+          group.append(count);
+        }
       }
     } else {
-      for (const { layer, count } of v.peerTotals ?? []) {
+      for (const { layer, count, against } of v.peerTotals ?? []) {
         const group = groupFor(layer);
-        for (let i = 0; i < Math.min(count, 10); i++) group.append(el("span", "vote-dot vote-peer"));
+        for (let i = 0; i < Math.min(count, 10); i++) group.append(paintDot(el("span", "vote-dot vote-peer"), false));
+        for (let i = 0; i < Math.min(against, 10); i++) group.append(paintDot(el("span", "vote-dot vote-peer"), true));
       }
       for (const ballot of v.ballots) {
         const mark = ballot.own ? button("Remove your vote", "vote-dot", () => send({ kind: "vote.retract", vote: v.id, ballot: ballot.id })) : el("span", "vote-dot vote-peer");
         mark.dataset.voteMark = "";
         if (ballot.name && !ballot.own) mark.title = ballot.name;
-        groupFor(ballot.layer).append(mark);
+        groupFor(ballot.layer).append(paintDot(mark, ballot.against));
       }
     }
     positionMarks();
@@ -646,11 +678,11 @@ function start(host) {
   // the press goes on to the canvas as a normal one, so every layer still moves by dragging while a vote runs.
   let press = null;
   const replayed = new WeakSet();
-  function castAt(p) {
+  function castAt(p, against = false) {
     const v = current();
-    if (!p.id || !v || v.id !== p.vote || v.state !== "active" || busy || (v.timer?.endsAt && !v.timer.pausedAt && Date.parse(v.timer.endsAt) <= hostTime())) return;
+    if (!p.id || !canVote || (against && !canVoteAgainst) || !v || v.id !== p.vote || v.state !== "active" || busy || (v.timer?.endsAt && !v.timer.pausedAt && Date.parse(v.timer.endsAt) <= hostTime())) return;
     if (v.mine >= v.perPerson) { host.toast("You have no votes left. Click one of your dots to remove it."); return; }
-    void send({ kind: "vote.cast", vote: v.id, ballot: crypto.randomUUID(), layer: p.id });
+    void send({ kind: "vote.cast", vote: v.id, ballot: crypto.randomUUID(), layer: p.id, ...(against && { against }) });
   }
   addEventListener("pointerdown", e => {
     if (replayed.has(e)) return;
@@ -684,7 +716,7 @@ function start(host) {
   }, true);
   addEventListener("pointercancel", () => { press = null; }, true);
   addEventListener("pointermove", e => {
-    if (!active()) return;
+    if (!active() || candidate.contains(e.target)) return;
     const hit = view.contains(e.target) ? targetAt(e, current()) : null;
     if (hit !== hovered) { hovered = hit; host.requestFrame(); }
   }, true);

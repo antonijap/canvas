@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type http from "node:http";
 import path from "node:path";
-import { applyStandaloneTimer, needsCloudTimers, timerExpired, UPDATE_TIMER_HOST, applyOp, checkEnvelope, isVoteOp, mayApply, UPDATE_VOTE_HOST, type Author, type CommentsFile, type OpEnvelope, type Role, type Vote, type VoteOp, type VoteView } from "../cloud/protocol.ts";
+import { applyStandaloneTimer, needsCloudTimers, timerExpired, UPDATE_TIMER_HOST, UPDATE_VOTE_AGAINST_HOST, applyOp, checkEnvelope, isVoteOp, mayApply, UPDATE_VOTE_HOST, type Author, type CommentsFile, type OpEnvelope, type Role, type Vote, type VoteOp, type VoteView } from "../cloud/protocol.ts";
 import { readBodyText } from "./body.ts";
 import { CommentsError, emptyComments, readCommentsFile, writeCommentsFile } from "./comments-file.ts";
 import { packageOf } from "./comments.ts";
@@ -42,10 +42,10 @@ function validateTarget(docFile: string, doc: CanvasDoc, votes: Pick<Vote, "id" 
 
 export function voteResults(vote: Vote | VoteView, doc: CanvasDoc) {
   const totals = "host" in vote ? voteTotals(vote) : vote.totals ?? [];
-  const counts = [...totals].sort((a, b) => b.count - a.count);
+  const counts = totals.map(row => ({ ...row, score: row.count - (row.against ?? 0) })).sort((a, b) => b.score - a.score);
   let rank = 1;
-  return counts.map(({ layer, count, names }, i) => {
-    if (i && count !== counts[i - 1].count) rank = i + 1;
+  return counts.map(({ layer, count, against = 0, names, score }, i) => {
+    if (i && score !== counts[i - 1].score) rank = i + 1;
     const node = docNode(doc, layer)?.node;
     const text = typeof node?.content === "string" ? node.content : Array.isArray(node?.content)
       ? node.content.map(s => s && typeof s === "object" && "content" in s ? s.content : "").join("")
@@ -53,7 +53,7 @@ export function voteResults(vote: Vote | VoteView, doc: CanvasDoc) {
     const label = typeof node?.name === "string" ? node.name : "";
     const type = typeof node?.type === "string" ? node.type : "Deleted layer";
     const name = (text || label || type).replace(/\s+/g, " ").trim().slice(0, 120) || "Untitled sticky";
-    return { layer, count, name, rank, names: vote.anonymous ? [] : [...names], ...(node?.type === "sticky" && { color: node.color }) };
+    return { layer, count, against, name, rank, names: vote.anonymous ? [] : [...names], ...(node?.type === "sticky" && { color: node.color }) };
   });
 }
 
@@ -68,7 +68,7 @@ function pendingCloudVotes(file: CommentsFile): VoteView[] {
     }
     if (vote?.state !== "active") continue;
     if (op.kind === "vote.cast" && vote.ballots.length < vote.perPerson && !vote.ballots.some(b => b.id === op.ballot))
-      vote.ballots.push({ id: op.ballot, layer: op.layer });
+      vote.ballots.push({ id: op.ballot, layer: op.layer, ...(op.against && { against: true }) });
     if (op.kind === "vote.retract") vote.ballots = vote.ballots.filter(b => b.id !== op.ballot);
   }
   return votes;
@@ -92,13 +92,13 @@ function visibleCloudVotes(file: CommentsFile, doc: CanvasDoc, role: Role | unde
       ballots: live ? v.ballots.map(b => ({ ...b, own: true })) : [],
       ...(live ? {
         people: [...progress.values()].slice(0, 8), done: v.done ?? 0,
-        ...(!v.hidden && !v.anonymous && v.totals && { peerTotals: v.totals.map(({ layer, count }) => ({ layer, count })) }),
+        ...(!v.hidden && !v.anonymous && v.totals && { peerTotals: v.totals.map(({ layer, count, against = 0 }) => ({ layer, count, against })) }),
       } : { results: voteResults(v, doc), total: totalOf(v), voters: v.voters }),
     };
   });
 }
 
-const totalOf = (vote: Vote | VoteView) => "host" in vote ? vote.ballots.length : (vote.totals ?? []).reduce((n, row) => n + row.count, 0);
+const totalOf = (vote: Vote | VoteView) => "host" in vote ? vote.ballots.length : (vote.totals ?? []).reduce((n, row) => n + row.count + (row.against ?? 0), 0);
 
 export function visibleVotes(file: CommentsFile, id: string, doc: CanvasDoc, local = false) {
   return (file.votes ?? []).filter(v => v.state !== "dismissed").map(v => {
@@ -106,6 +106,7 @@ export function visibleVotes(file: CommentsFile, id: string, doc: CanvasDoc, loc
     const live = v.state === "active";
     const visible = live ? (v.hidden || v.anonymous ? mine : v.ballots).map(b => ({
       layer: b.layer, own: b.voter.id === id, ...(b.voter.id === id && { id: b.id }),
+      ...(b.against && { against: b.against }),
       ...(!v.anonymous && !v.hidden && b.voter.name && { name: b.voter.name }),
     })) : [];
     const { scope, on, perPerson, hidden, anonymous, state, timer, timedOut } = v;
@@ -122,6 +123,7 @@ export function visibleVotes(file: CommentsFile, id: string, doc: CanvasDoc, loc
 const resultColor = TOKENS.light;
 function conclusion(docFile: string, doc: CanvasDoc, vote: Vote | VoteView): StructureBody {
   const rows = voteResults(vote, doc);
+  const showAgainst = rows.some(row => row.against > 0);
   const width = 424, rowHeight = 38, height = 80 + Math.max(1, rows.length) * rowHeight;
   const page = pageOf(docFile, doc, vote.scope.page);
   const boards = doc.children.filter(node => page?.boards.includes(String(node.id)));
@@ -144,8 +146,10 @@ function conclusion(docFile: string, doc: CanvasDoc, vote: Vote | VoteView): Str
   for (const [i, row] of rows.entries()) {
     const rowY = 72 + i * rowHeight, winner = row.rank === 1;
     if (winner) children.push({ type: "frame", layout: "none", x: 12, y: rowY, width: width - 24, height: rowHeight - 2, fill: resultColor.componentSoft, cornerRadius: 8 });
-    children.push(text(`${row.rank}. ${row.name}`, 24, rowY, width - 95, 14, resultColor.fg, winner ? "700" : "500"));
-    children.push(text(String(row.count), width - 65, rowY, 43, 14, winner ? resultColor.selInk : resultColor.fg, "700", "right"));
+    const countWidth = showAgainst ? 150 : 43;
+    const count = showAgainst ? `${row.count} for, ${row.against} against` : String(row.count);
+    children.push(text(`${row.rank}. ${row.name}`, 24, rowY, width - countWidth - 52, 14, resultColor.fg, winner ? "700" : "500"));
+    children.push(text(count, width - countWidth - 22, rowY, countWidth, 14, winner ? resultColor.selInk : resultColor.fg, "700", "right"));
   }
   if (!rows.length) children.push(text("No votes cast", 20, 72, width - 40, 14, resultColor.mutedFg));
   return {
@@ -292,7 +296,6 @@ export async function handleVotesRoute(req: http.IncomingMessage, res: http.Serv
     const cloud = !!shared || isShared(sidecar);
     const capable = shared ? shared.voting : sidecar.voteCapable;
     const role = shared?.role ?? sidecar.voteRole;
-    const timerCapable = sidecar.timerCapable;
     const me = shared?.author ?? sidecar.me;
     const present = [...(me?.name ? [me as Author] : []), ...filePeers(file).filter(p => !p.gone && !p.by.agent).map(p => ({ ...p.by, name: p.by.name ?? "Someone" }))];
     const people = [...new Map(present.map(p => [p.id || p.email || p.name, p])).values()];
@@ -309,9 +312,12 @@ export async function handleVotesRoute(req: http.IncomingMessage, res: http.Serv
           ...visibleVotes({ ...f, votes: archived }, "", doc, true).map(v => ({ ...v, archived: true, pendingConclusion: false })),
         ],
         timer: f.cloudTimer ?? null,
-        canTimer: timerCapable === true,
-        waitingForTimerSupport: timerCapable === false && f.outbox.some(({ op }) => needsCloudTimers(op)),
-        timerMessage: timerCapable === false ? UPDATE_TIMER_HOST : "Connect to the Cloud to check for timer support.",
+        canVoteAgainst: f.voteAgainstCapable === true,
+        waitingForVoteAgainstSupport: f.voteAgainstCapable === false && f.outbox.some(({ op }) => op.kind === "vote.cast" && op.against),
+        voteAgainstMessage: UPDATE_VOTE_AGAINST_HOST,
+        canTimer: f.timerCapable === true,
+        waitingForTimerSupport: f.timerCapable === false && f.outbox.some(({ op }) => needsCloudTimers(op)),
+        timerMessage: f.timerCapable === false ? UPDATE_TIMER_HOST : "Connect to the Cloud to check for timer support.",
         people: people.slice(0, 8).map(p => ({ id: p.id || p.email, name: p.name, done: false })),
         canStart: role === "owner" || role === "editor", canVote: capable === true, serverTime: shared?.serverTime ?? legacyVoteServerTime(pkg),
         message: capable === false ? UPDATE_VOTE_HOST : capable === undefined ? "Connect to the Cloud to check for voting support." : undefined,
@@ -353,6 +359,7 @@ export async function handleVotesRoute(req: http.IncomingMessage, res: http.Serv
     }
     if (cloud) {
       const actualRole = fileInfo(file)?.role ?? latestState.voteRole;
+      if (op.kind === "vote.cast" && op.against && !latestState.voteAgainstCapable) return reply(426, { error: UPDATE_VOTE_AGAINST_HOST });
       if (needsCloudTimers(op) && !latestState.timerCapable) return reply(426, { error: cloudView(latestState).timerMessage });
       if (capable !== true) return reply(426, { error: cloudView(latestState).message });
       if (!actualRole || !mayApply(op, actualRole, me as Author, []))

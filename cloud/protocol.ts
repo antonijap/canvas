@@ -5,6 +5,9 @@
 export const CLOUD_VOTES = "cloud-votes";
 export const PRIVATE_VOTE_VIEWS = "private-vote-views";
 export const PER_VOTE_DESIGN = "per-vote-design";
+export const VOTE_AGAINST = "vote-against";
+export const UPDATE_VOTE_AGAINST_HOST = "Update Canvas on the host to vote against.";
+export const supportsVoteAgainst = (capabilities: unknown) => Array.isArray(capabilities) && capabilities.includes(VOTE_AGAINST);
 export const VOTE_CLIENT_CAPABILITIES = [CLOUD_VOTES, PRIVATE_VOTE_VIEWS];
 export const CLOUD_TIMERS = "cloud-timers";
 export const UPDATE_TIMER_HOST = "Update Canvas on the host to use Cloud timers.";
@@ -17,7 +20,7 @@ export const supportsCloudVotes = (capabilities: unknown) =>
   supportsPrivateVoteViews(capabilities) || (Array.isArray(capabilities) && capabilities.includes(CLOUD_VOTES));
 export const supportsPerVoteDesign = (capabilities: unknown) => Array.isArray(capabilities) && capabilities.includes(PER_VOTE_DESIGN);
 export const UPDATE_VOTE_CLIENT = "Update Canvas on this Mac to use Cloud voting.";
-export const voteRoomCapabilities = (privateViews: boolean) => privateViews ? [PRIVATE_VOTE_VIEWS, CLOUD_TIMERS] : [];
+export const voteRoomCapabilities = (privateViews: boolean) => privateViews ? [PRIVATE_VOTE_VIEWS, CLOUD_TIMERS, VOTE_AGAINST] : [];
 
 export const PROTOCOL_VERSION = 1;
 
@@ -105,7 +108,7 @@ export interface Thread {
 
 export interface VoteScope { page: string; frame?: string }
 export interface Voter { id: string; name?: string }
-export interface VoteBallot { id: Uuid; voter: Voter; layer: string }
+export interface VoteBallot { id: Uuid; voter: Voter; layer: string; against?: true }
 export interface VoteTimer { ms: number; startedAt?: Iso; pausedAt?: Iso; endsAt?: Iso; remainingMs?: number }
 export interface StandaloneTimer extends VoteTimer { id: Uuid; endedAt?: Iso }
 export interface Vote {
@@ -127,11 +130,12 @@ export interface Vote {
   timedOut?: boolean;
 }
 
-export interface VoteTotal { layer: string; count: number; names: string[] }
+/** Older rooms and cached totals omit against when all ballots are for. */
+export interface VoteTotal { layer: string; count: number; against?: number; names: string[] }
 export interface VoteProgress { id: string; name: string; done: boolean }
 /** Only this member's ballot IDs ever leave the room. Other people appear as totals and optional display names. */
 export interface VoteView extends Pick<Vote, "id" | "scope" | "on" | "perPerson" | "hidden" | "anonymous" | "state" | "timer" | "timedOut"> {
-  ballots: Pick<VoteBallot, "id" | "layer">[];
+  ballots: Pick<VoteBallot, "id" | "layer" | "against">[];
   totals?: VoteTotal[];
   progress?: VoteProgress[];
   done?: number;
@@ -147,7 +151,7 @@ export interface VoteDesign {
 
 export type VoteOp =
   | ({ kind: "vote.start"; vote: Uuid; showName?: boolean; timerMs?: number } & Pick<Vote, "scope" | "on" | "perPerson" | "hidden" | "anonymous">)
-  | { kind: "vote.cast"; vote: Uuid; ballot: Uuid; layer: string; showName?: boolean }
+  | { kind: "vote.cast"; vote: Uuid; ballot: Uuid; layer: string; showName?: boolean; against?: boolean }
   | { kind: "vote.retract"; vote: Uuid; ballot: Uuid }
   | { kind: "vote.end"; vote: Uuid; expired?: boolean }
   | { kind: "vote.clear"; vote: Uuid }
@@ -254,6 +258,7 @@ export interface CommentsFile {
   timer?: StandaloneTimer | null;
   cloudTimer?: StandaloneTimer | null;
   timerCapable?: boolean;
+  voteAgainstCapable?: boolean;
   voteCapable?: boolean;
   voteRole?: Role;
   /** Local vote conclusions still being placed in the design. */
@@ -349,7 +354,10 @@ export function checkEnvelope(e: unknown): string | null {
       if (!Number.isInteger(op.perPerson) || op.perPerson < 1 || op.perPerson > LIMITS.votesPerPerson) return "invalid number of votes each";
       if (op.timerMs !== undefined && !validTimerMs(op.timerMs)) return "invalid vote timer";
       return typeof op.hidden === "boolean" && typeof op.anonymous === "boolean" ? checkShowName(op.showName) : "vote preferences need booleans";
-    case "vote.cast": return !isUuid(op.vote) || !isUuid(op.ballot) || !layerId(op.layer) ? "vote and ballot need uuids and a layer" : checkShowName(op.showName);
+    case "vote.cast":
+      if (!isUuid(op.vote) || !isUuid(op.ballot) || !layerId(op.layer)) return "vote and ballot need uuids and a layer";
+      if (op.against !== undefined && typeof op.against !== "boolean") return "against must be a boolean";
+      return checkShowName(op.showName);
     case "vote.retract": return !isUuid(op.vote) || !isUuid(op.ballot) ? "vote and ballot need uuids" : null;
     case "timer.set":
       if (!isUuid(op.vote) || (op.standalone !== undefined && op.standalone !== true)) return "invalid timer";
@@ -517,10 +525,11 @@ export function applyVote(votes: Vote[], op: VoteOp, by: Author, at: Iso, manage
     return null;
   }
   if (vote.retracted?.includes(op.ballot)) return null;
-  if (ballot) return ballot.voter.id === id && ballot.layer === op.layer ? null : "Ballot already exists";
+  if (ballot) return ballot.voter.id === id && ballot.layer === op.layer && !!ballot.against === !!op.against ? null : "Ballot already exists";
   if (vote.ballots.filter(b => b.voter.id === id).length >= vote.perPerson) return "You have no votes left";
   if (vote.ballots.length >= LIMITS.ballotsPerVote || vote.ballots.length + (vote.retracted?.length ?? 0) >= LIMITS.voteChangesPerVote) return "The vote is full";
-  vote.ballots.push({ id: op.ballot, voter: { id, ...(!vote.anonymous && op.showName !== false && by.name ? { name: by.name } : {}) }, layer: op.layer });
+  vote.ballots.push({ id: op.ballot, voter: { id, ...(!vote.anonymous && op.showName !== false && by.name ? { name: by.name } : {}) },
+    layer: op.layer, ...(op.against === true && { against: true }) });
   return null;
 }
 

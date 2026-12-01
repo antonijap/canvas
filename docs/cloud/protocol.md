@@ -33,6 +33,8 @@ The winning editor has two minutes to save the conclusion card and send `vote.co
 
 Hosts send member-specific views only to clients advertising `private-vote-views` in `hello` or the REST capability header. Hosts list it in `welcome` and `/v1/info`. The headers are `x-canvas-comments-capabilities` for comments-only rooms and `x-canvas-files-capabilities` for file rooms. Current clients also advertise `cloud-votes` for older hosts. Legacy clients keep the comment stream and receive an update message if they submit a vote. On upgrade, verified queued votes move to the current account’s private store. Unverified operations wait for explicit Retry.
 
+Hosts advertise `vote-against` in `welcome` and `/v1/info`. A `vote.cast` with `against: true` spends one vote from the same allowance and stores that flag on the ballot. An absent or false flag casts a vote for. In vote views, `count` is the number for and `against` is the number against, defaulting to zero for older views. Results rank by the difference. Canvas holds queued votes that need this capability and requires host support to share or move a file with votes against.
+
 ## Timers
 
 A vote may start with `vote.start.timerMs`. A file can also have one standalone timer. It lives beside votes in the comments data and stays out of design exports and undo. Both timers use `timer.set` on the comments stream. Standalone operations set `standalone: true` and put the timer ID in the `vote` field. The server stamps the start and deadline, keeps remaining time while paused, and adds one minute on extend, up to the duration limit. Owners and editors manage both timers. Everyone can read them. Standalone expiry publishes a completion state without changing the design.

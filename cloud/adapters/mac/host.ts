@@ -23,7 +23,7 @@ import { EXTENDED_BLOB_PATHS, FILES_PROTOCOL, WHITEBOARD } from "../../protocol-
 import type { AddressInfo, Socket } from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { CLOUD_TIMERS, PER_VOTE_DESIGN, PRIVATE_VOTE_VIEWS, COMMENTS_CAPABILITIES_HEADER, LIMITS, PROTOCOL_VERSION, supportsPrivateVoteViews, voteRoomCapabilities } from "../../protocol.ts";
+import { PER_VOTE_DESIGN, COMMENTS_CAPABILITIES_HEADER, LIMITS, PROTOCOL_VERSION, supportsPrivateVoteViews, voteRoomCapabilities } from "../../protocol.ts";
 import type { Applied, Role, ServerInfo, ServerMessage } from "../../protocol.ts";
 import { Operations, type Identity } from "../../core/operations.ts";
 import { ranks } from "../../core/people.ts";
@@ -527,7 +527,7 @@ export class CloudHost {
     }
     if (!transfer && !this.team.allowMessage(me.device)) return json(429, { code: "quota", message: "Too many requests in one minute" });
     if (await this.files.route(req, res, url, me, () => this.body(req, 1024 * 1024, me.device))) return;
-    if (p === "/v1/info" && method === "GET") return json(200, { protocol: PROTOCOL_VERSION, filesProtocol: FILES_PROTOCOL, server: SERVER_VERSION, capabilities: ["comments", "hosted", "files", FILE_TRANSFER, FILE_TRANSFER_PARTS, EXTENDED_BLOB_PATHS, WHITEBOARD, PRIVATE_VOTE_VIEWS, CLOUD_TIMERS, PER_VOTE_DESIGN], hostId: this.hostId() } as ServerInfo);
+    if (p === "/v1/info" && method === "GET") return json(200, { protocol: PROTOCOL_VERSION, filesProtocol: FILES_PROTOCOL, server: SERVER_VERSION, capabilities: ["comments", "hosted", "files", FILE_TRANSFER, FILE_TRANSFER_PARTS, EXTENDED_BLOB_PATHS, WHITEBOARD, ...voteRoomCapabilities(true), PER_VOTE_DESIGN], hostId: this.hostId() } as ServerInfo);
     if (p === "/v1/members" && method === "GET") return json(200, this.people().filter(p => p.devices.length).map(p => ({ id: p.id, name: p.label, role: p.role })));
     if (p === "/v1/me" && method === "GET") return json(200, { id: me.id, email: me.email, name: me.name, role: me.role, hostId: this.hostId() });
     if (p === "/v1/docs" && method === "POST") {

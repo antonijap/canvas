@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
-import { VOTE_CLIENT_CAPABILITIES, isRateRefusal, isVoteOp, PROTOCOL_VERSION, supportsCloudTimers, supportsCloudVotes, supportsPerVoteDesign, supportsPrivateVoteViews, UPDATE_VOTE_HOST, type Applied, type Author, type ClientMessage, type Rejected, type ServerMessage, type Thread, type CommentsFile, type Role } from "../cloud/protocol.ts";
+import { VOTE_CLIENT_CAPABILITIES, supportsVoteAgainst, UPDATE_VOTE_AGAINST_HOST, isRateRefusal, isVoteOp, PROTOCOL_VERSION, supportsCloudTimers, supportsCloudVotes, supportsPerVoteDesign, supportsPrivateVoteViews, UPDATE_VOTE_HOST, type Applied, type Author, type ClientMessage, type Rejected, type ServerMessage, type Thread, type CommentsFile, type Role } from "../cloud/protocol.ts";
 import { readBodyText } from "./body.ts";
 import { addCloud, bump, cleanServerUrl, cloudConfigs, devEmailFor, generation, hostedId, hostedUrl, hostOf, isConfigured, isLocalDev, onCloudsChanged, parseInvite, removeCloud } from "./cloud-config.ts";
 import { hostsHere, hostStatus, hostStatusAll, invite, localHost, removePerson, startHosting, stopHosting, wipeHosting } from "./cloud-host.ts";
@@ -216,7 +216,7 @@ export function setToken(url: string, token: string | null): void {
 
 // ---------- the server ----------
 
-interface ServerState { status: Status; email?: string; name?: string; role?: string; id?: string; server?: string; protocol?: number; voting?: boolean; timerCapable?: boolean; at: number; devEmail: string }
+interface ServerState { status: Status; email?: string; name?: string; role?: string; id?: string; server?: string; protocol?: number; voting?: boolean; timerCapable?: boolean; voteAgainstCapable?: boolean; at: number; devEmail: string }
 
 /**
  * How long a status answer is reused, so the team's server is not asked on every look. A connected server is asked
@@ -299,7 +299,7 @@ export async function checkServer(origin: string, force = false, fresh = false):
   const me = await request(origin, "/v1/me");
   if (me.fail) return set({ status: me.fail, protocol });
   if (!me.res.ok) return set({ status: "offline", protocol });
-  return set({ status: "connected", id: me.json?.id, email: me.json?.email, name: me.json?.name, role: me.json?.role, protocol, server: info.json?.server, voting: supportsCloudVotes(info.json?.capabilities), timerCapable: supportsCloudTimers(info.json?.capabilities) });
+  return set({ status: "connected", id: me.json?.id, email: me.json?.email, name: me.json?.name, role: me.json?.role, protocol, server: info.json?.server, voting: supportsCloudVotes(info.json?.capabilities), timerCapable: supportsCloudTimers(info.json?.capabilities), voteAgainstCapable: supportsVoteAgainst(info.json?.capabilities) });
 }
 
 // ---------- one room per shared file ----------
@@ -485,6 +485,7 @@ function onMessage(s: Session, m: ServerMessage): void {
         if (m.votes) receiveVoteViews(f, m.votes, f.outbox, s.leasedConclusions);
         f.voteCapable = supportsCloudVotes(m.capabilities);
         f.timerCapable = supportsCloudTimers(m.capabilities);
+        f.voteAgainstCapable = supportsVoteAgainst(m.capabilities);
         if (m.timer !== undefined) f.cloudTimer = m.timer;
         f.voteRole = m.role;
         f.me = m.me;
@@ -560,7 +561,7 @@ export function flush(s: Session): void {
   const now = Date.now();
   s.sentAt = s.sentAt.filter((t) => now - t < 60_000);
   const room = OPS_PER_MINUTE - s.sentAt.length;
-  const todo = sendableCommentOps(f.outbox, s.role, f.voteCapable, f.timerCapable).filter(e => !s.inflight.has(e.opId));
+  const todo = sendableCommentOps(f.outbox, s.role, f.voteCapable, f.timerCapable, f.voteAgainstCapable).filter(e => !s.inflight.has(e.opId));
   const batch = !s.inflight.size && room > 0 ? todo.slice(0, Math.min(MAX_BATCH, room)) : [];
   if (todo.length && room <= 0) delayFlush(s, s.sentAt[0] + 60_000 - now + 50);
   const deliver = () => {
@@ -741,7 +742,7 @@ export function vouch(pkg: string, f: SyncFile): boolean {
 hooks.vouch = vouch;
 
 function hasLegacyVoteData(f: CommentsFile) {
-  return Boolean(f.cloudVotes || f.cloudTimer !== undefined || f.timer !== undefined || f.timerCapable !== undefined ||
+  return Boolean(f.cloudVotes || f.cloudTimer !== undefined || f.timer !== undefined || f.timerCapable !== undefined || f.voteAgainstCapable !== undefined ||
     f.votes || f.voteConclusions || f.voteCapable !== undefined || f.voteRole || f.outbox.some(e => isVoteOp(e.op)) ||
     f.rejected?.some(r => isVoteOp(r.envelope.op)));
 }
@@ -875,6 +876,8 @@ async function shareOnce(pkg: string, display: string | null, to?: string | null
   const me: Author = { id: st.id, email: st.email, name: st.name ?? localName() };
   const voteOps = voteOpsForTransfer(voteOpsForShare(fresh, fresh.votes?.length ? voterId() : ""), st.voting === true && st.timerCapable === true);
   if (voteOps.length && !st.voting) throw new CloudError(426, "version", UPDATE_VOTE_HOST);
+  if (!st.voteAgainstCapable && voteOps.some(({ op }) => op.kind === "vote.cast" && op.against))
+    throw new CloudError(426, "version", UPDATE_VOTE_AGAINST_HOST);
   const ops = [...opsForShare(fresh), ...voteOps];
   const shared = shareLocal({ ...fresh, outbox: fresh.outbox.filter(e => !isVoteOp(e.op)) }, url, me, ops);
   markKnown(knownKey(pkg, shared)); // shared from this Mac: its ops are this person's
