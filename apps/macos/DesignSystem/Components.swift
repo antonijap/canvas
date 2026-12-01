@@ -374,7 +374,11 @@ struct FadingScroller<Content: View>: View {
 
 extension View {
     func swatchSurface() -> some View {
-        background { Checkerboard(cell: Metric.swatchCheckerCell) }
+        // The checker stops 1 pt short of the edge: drawn to the edge, its white showed as a light rim around opaque colours.
+        background {
+            Checkerboard(cell: Metric.swatchCheckerCell)
+                .clipShape(RoundedRectangle(cornerRadius: max(Metric.swatchRadius - 1, 0), style: .continuous)).padding(1)
+        }
             .clipShape(RoundedRectangle(cornerRadius: Metric.swatchRadius, style: .continuous))
             .shadow(color: .black.opacity(0.25), radius: 0.5)
     }
