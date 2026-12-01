@@ -10,6 +10,8 @@ struct InputLogicTests {
         precondition(scale.parse("bad%", current: 100) == nil)
         precondition(!scale.commitsOnBlur && !scale.scrubs)
         precondition(scale.stepped(from: 100, by: -1) == 99)
+        precondition(!scale.arrowSteps, "arrow keys must not scale again on every press")
+        precondition(NumberFieldStyle.tracking(fontSize: 40).arrowSteps && NumberFieldStyle.integer(step: 1).arrowSteps)
 
         let tracking = NumberFieldStyle.tracking(fontSize: 40)
         precondition(tracking.parse("-2%", current: 0) == -0.8)

@@ -97,7 +97,7 @@ struct NumberField: View {
                 .focused($focused).disabled(!live)
                 .onSubmit(commit)
                 .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                    guard live else { return .ignored }
+                    guard live, style.arrowSteps else { return .ignored }
                     step(by: NumericInput.step(press.modifiers) * (press.key == .upArrow ? 1 : -1))
                     return .handled
                 }

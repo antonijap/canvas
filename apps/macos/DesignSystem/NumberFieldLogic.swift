@@ -7,6 +7,8 @@ enum NumberFieldStyle: Equatable {
     case integer(step: Int)
 
     var commitsOnBlur: Bool { self != .scale }
+    /// Arrow keys step the value. Not for scale: each step would scale again on top of the last.
+    var arrowSteps: Bool { self != .scale }
     var scrubs: Bool {
         switch self {
         case .expression, .tracking: true

@@ -56,6 +56,8 @@ struct TextInputField: View {
         .onChange(of: focused) { _, f in if !f { commit() } }
         .onChange(of: appearsActive) { _, active in if !active && flushWhenHidden { commit() } }
         .onDisappear { if flushWhenHidden { commit() } }
+        // Cmd+Q with the field focused sends no blur and no disappear: save the draft before the app goes.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in commit() }
     }
 
     @ViewBuilder private var editor: some View {

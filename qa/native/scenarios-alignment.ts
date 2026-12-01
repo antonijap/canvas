@@ -108,8 +108,8 @@ sc("settings", "alignment: General, Cloud (with and without a server) and Agents
         await t.click(center(await t.mark({ id: "comment-name", window: "settings" }, 4000)), { window: "settings" });
         await t.key("a", ["cmd"], { window: "settings" });
         await t.type("Anna Lee", { window: "settings" });
-        await t.key("Tab", [], { window: "settings" });
-        await t.waitState((st) => st.prefs.commentName === "Anna Lee", "the name to save on blur");
+        await t.key("Return", [], { window: "settings" });
+        await t.waitState((st) => st.prefs.commentName === "Anna Lee", "the name to save on Return");
       }
       let s = await grab(t, "settings");
       let k = new AlignChecker("native-settings", theme, s.img, s.k);

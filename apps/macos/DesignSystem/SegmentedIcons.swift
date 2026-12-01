@@ -91,13 +91,14 @@ struct SegmentedIcons<Tag: Hashable>: View {
         @Environment(\.isEnabled) private var enabled
 
         @ViewBuilder var body: some View {
-            let highlighted = selected || (hovering && enabled && item.enabled)
+            let hovered = !selected && hovering && enabled && item.enabled
             let button = Button(action: action) {
                 label
-                    .foregroundStyle(highlighted ? Palette.fg : Palette.mutedFg)
+                    .foregroundStyle(selected || hovered ? Palette.fg : Palette.mutedFg)
                     .frame(maxWidth: .infinity).frame(height: height)
+                    // Hover is lighter than the selected fill, so pointing at a segment never looks like a second choice.
                     .background(RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous)
-                        .fill(highlighted ? Palette.active : .clear))
+                        .fill(selected ? Palette.active : hovered ? Palette.hover : .clear))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
