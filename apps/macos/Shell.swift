@@ -931,10 +931,8 @@ private struct SidebarSectionMenu: View {
                             .frame(width: 12).opacity(selection == item ? 1 : 0).accessibilityHidden(true)
                         Text(item.rawValue).font(SidebarStyle.text)
                         Spacer(minLength: 12)
-                        HStack(spacing: 6) {
-                            keycap("\u{2325}")
-                            keycap(item.shortcut)
-                        }
+                        Keycaps(keys: ["\u{2325}", item.shortcut], size: .small, tone: .sidebar)
+                            .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 6)
                     .frame(height: 24)
@@ -968,14 +966,6 @@ private struct SidebarSectionMenu: View {
         let index = items.firstIndex(of: keyboardItem ?? selection)!
         keyboardItem = items[(index + step + items.count) % items.count]
         hovered = nil
-    }
-
-    private func keycap(_ key: String) -> some View {
-        Text(key).font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, PillPadding.text(height: 16, radius: 4, base: 0))
-            .frame(width: 16, height: 16)
-            .background(SidebarStyle.selection, in: RoundedRectangle(cornerRadius: 4))
-            .accessibilityHidden(true)
     }
 }
 
@@ -1242,6 +1232,7 @@ private struct ToolPalette: View {
     }
 
     private func tooltipOffset(for index: Int) -> CGFloat {
+        // The overlay is bottom-aligned, so this offset sets the gap from the tooltip's bottom edge.
         let rowsAbove = compact ? CGFloat(index) * BottomBarStyle.rowSpacing : 0
         let rowsBelow = compact ? CGFloat(Self.groups.count - index - 1) * BottomBarStyle.rowSpacing : 0
         let clearance = tooltipClearance - BottomBarLayout.bottomMargin - BottomBarStyle.padding - rowsBelow
@@ -1275,11 +1266,6 @@ private struct ToolPalette: View {
     }
 
     private struct ToolButton: View {
-        private static let tooltipHeight: CGFloat = 28
-        private static let keycapHeight: CGFloat = 18
-        private static let tooltipBase: CGFloat = 7
-        private static let tooltipGap = PillPadding.gap(vertical: (tooltipHeight - keycapHeight) / 2,
-                                                       horizontal: tooltipBase, font: Typography.labelFont)
         let item: Item
         let tooltipOffset: CGFloat
         let selected: Bool
@@ -1305,24 +1291,11 @@ private struct ToolPalette: View {
             .onHover { hovering = $0 }
             .overlay(alignment: .bottom) {
                 if showsTooltip {
-                    HStack(spacing: Self.tooltipGap) {
-                        Text(item.title)
-                        Text(item.keycap)
-                            .padding(.horizontal, PillPadding.text(height: Self.keycapHeight, radius: 4, base: 3))
-                            .frame(minWidth: Self.keycapHeight, minHeight: Self.keycapHeight, maxHeight: Self.keycapHeight)
-                            .background(Palette.fg.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                    }
-                    .font(Typography.label)
-                    .foregroundStyle(Palette.fg)
-                    .padding(.leading, PillPadding.text(height: Self.tooltipHeight, radius: 8, base: Self.tooltipBase))
-                    .padding(.trailing, PillPadding.icon(height: Self.tooltipHeight, icon: Self.keycapHeight))
-                    .frame(height: Self.tooltipHeight)
-                    .fixedSize()
-                    .glassBar(in: RoundedRectangle(cornerRadius: 8))
-                    .qaID("tool-tooltip", label: item.title)
-                    .offset(y: -tooltipOffset)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    TipBubble(text: item.title, keys: [item.keycap])
+                        .qaID("tool-tooltip", label: item.title)
+                        .offset(y: -tooltipOffset)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .accessibilityLabel(item.title)

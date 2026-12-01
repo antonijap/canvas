@@ -755,7 +755,7 @@ private struct BatchRenamePanel: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     field("New name", $to, .to, label: "Rename to")
-                    FieldButton(title: "Rename", symbol: nil, prominent: true, action: apply).fixedSize()
+                    FieldButton(title: "Rename", symbol: nil, style: .prominent, action: apply).fixedSize()
                 }
                 if showMatch { field("Match: text or a pattern", $match, .match, label: "Match") }
                 HStack(spacing: 6) {

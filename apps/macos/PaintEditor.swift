@@ -288,20 +288,14 @@ struct AddPaintMenu: View {
         .buttonStyle(.plain)
         .disabled(!enabled).opacity(enabled ? 1 : 0.4)
         .accessibilityLabel("Add \(noun)")
+        .accessibilityAddTraits(open ? .isSelected : [])
         .qaID("add-paint", label: noun)
         .onHover { hovering = $0 }
         .task { if !strokes { model.fetchPaperShaders() } }
     }
 
     private var trigger: some View {
-        let height: CGFloat = 24, glyph: CGFloat = 12
-        return Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-            .foregroundStyle(hovering || open ? Palette.fg : Palette.mutedFg)
-            .frame(width: glyph)
-            .padding(.horizontal, PillPadding.icon(height: height, icon: glyph))
-            .frame(height: height)
-            .background(Circle().fill(hovering || open ? Palette.hover : .clear))
-            .contentShape(Circle())
+        MiniButtonFace(symbol: "plus", active: open, hovering: hovering)
     }
 
     private func pick(_ kind: PaintLogic.PaintKind, shader: String? = nil) {
@@ -733,19 +727,20 @@ struct ImageFillEditor: View {
             if mode == .crop {
                 Text("Double-click the image on the canvas to crop it").font(Typography.micro).foregroundStyle(Palette.mutedFg).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
-                    FieldWellButton(title: "Crop on canvas") {
+                    FieldButton(title: "Crop on canvas", symbol: nil) {
                         guard let id = model.selection?.id, let data = try? JSONSerialization.data(withJSONObject: ["cmd": "cropImage", "id": id]),
                               let js = String(data: data, encoding: .utf8) else { return }
                         model.afterWrites { model.run(js) }
-                    }
+                    }.fixedSize()
                     Spacer(minLength: 0)
-                    FieldWellButton(title: "Reset") {
+                    FieldButton(title: "Reset", symbol: nil) {
                         var v = d; v.removeValue(forKey: "crop"); write(PaintLogic.withImageMode(v, .crop, box: box, image: imageSize))
-                    }
+                    }.fixedSize()
                 }
             }
             HStack(spacing: 6) {
-                FieldWellButton(title: "Choose image\u{2026}") { model.chooseImage { u in var v = d; v["url"] = u; v.removeValue(forKey: "crop"); write(v) } }
+                FieldButton(title: "Choose image\u{2026}", symbol: nil) { model.chooseImage { u in var v = d; v["url"] = u; v.removeValue(forKey: "crop"); write(v) } }
+                    .fixedSize()
                 Spacer(minLength: 0)
                 NumberField(prefix: "", symbol: "drop.halffull", value: PaintLogic.paintOpacity(paint), suffix: "%", minimum: 0, maximum: 100) { write(PaintLogic.withPaintOpacity(paint, percent: $0)) }
                     .frame(width: 84).help("Image opacity")
@@ -984,7 +979,8 @@ extension InspectorBody {
                     if x == 0 { model.update([:], remove: ["cornerSmoothing"]) } else { model.update(["cornerSmoothing": x]) }
                 }
                 .help("Corner smoothing")
-                FieldWellButton(title: "iOS") { model.update(["cornerSmoothing": 0.6]) }.help("Corner smoothing 60%, as iOS draws its corners").disabled(!editable)
+                FieldButton(title: "iOS", symbol: nil) { model.update(["cornerSmoothing": 0.6]) }
+                    .fixedSize().help("Corner smoothing 60%, as iOS draws its corners").disabled(!editable)
                     .qaID("corner-smoothing-preset")
             }
         }
@@ -1027,22 +1023,5 @@ struct SelectionColorsSection: View {
         .onAppear { store.load(model, ids: ids) }
         .onChange(of: ids) { _, v in store.load(model, ids: v) }
         .onChange(of: model.revision) { _, _ in store.load(model, ids: ids) }
-    }
-}
-
-/// A button the height of a field, in a field's well: it sits in a row of fields (Choose image, Reset, iOS).
-struct FieldWellButton: View {
-    let title: String
-    let action: () -> Void
-    @State private var hovering = false
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(Typography.body).foregroundStyle(Palette.fg).lineLimit(1).fixedSize()
-                .padding(.horizontal, 10).frame(height: Metric.field)
-                .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(hovering ? Palette.active : Palette.field))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
     }
 }

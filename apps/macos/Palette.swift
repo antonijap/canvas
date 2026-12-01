@@ -658,7 +658,6 @@ private struct PalettePanel: View {
 
 }
 
-/// ListRow's look (DesignSystem/Components.swift), with the matched letters in bold and a shortcut on the right.
 private struct PaletteRow: View {
     let item: PaletteItem
     let active: Bool
@@ -696,7 +695,7 @@ private struct PaletteRow: View {
                 }
             }
             .padding(.horizontal, 12).frame(height: Metric.row)
-            .background(RoundedRectangle(cornerRadius: Metric.radiusRow, style: .continuous).fill(active ? Palette.active : hovering ? Palette.hover : .clear))
+            .rowBackground(selected: active, hovering: hovering)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

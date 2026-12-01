@@ -236,22 +236,11 @@ extension CanvasModel {
 
 // MARK: Views
 
-extension View {
-    /// Layered soft shadows instead of a border: a hairline of depth, a tight one and a wide one.
-    func cardShadow(_ lift: Bool = false) -> some View {
-        shadow(color: .black.opacity(0.05), radius: 0.5, y: 0.5)
-            .shadow(color: .black.opacity(lift ? 0.10 : 0.06), radius: lift ? 5 : 3, y: lift ? 2 : 1)
-            .shadow(color: .black.opacity(lift ? 0.10 : 0.05), radius: lift ? 18 : 12, y: lift ? 8 : 6)
-    }
-}
-
 enum HomeMetric {
     static let gutter: CGFloat = 28
     static let cardMin: CGFloat = 220
     static let cardMax: CGFloat = 340
     static let gap: CGFloat = 20
-    static let thumbRatio: CGFloat = 1.6
-    static let radiusCard: CGFloat = 12
     /// The status line's cap height (13 pt medium): a dot beside it sits on its capitals' middle.
     static let bodyCapHeight = NSFont.systemFont(ofSize: 13, weight: .medium).capHeight
 }
@@ -478,7 +467,7 @@ private struct HomeRow: View {
                 }
             }
             .padding(.horizontal, 8).frame(height: SidebarStyle.row)
-            .background(RoundedRectangle(cornerRadius: SidebarStyle.radius, style: .continuous).fill(selected ? Palette.active : hovering ? Palette.hover : .clear))
+            .rowBackground(sidebar: true, selected: selected, hovering: hovering)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -604,7 +593,7 @@ private struct HomeHeader: View {
             Text(title).font(Typography.display).lineLimit(1).foregroundStyle(Palette.fg).qaText(title)
             Spacer(minLength: 8)
             FieldButton(title: "Open", symbol: "folder") { model.openDocument() }.qaID("home-open", label: "Open")
-            FieldButton(title: "New file", symbol: "plus", prominent: true) { model.newCanvas() }.qaID("home-new", label: "New file")
+            FieldButton(title: "New file", symbol: "plus", style: .prominent) { model.newCanvas() }.qaID("home-new", label: "New file")
         }
         .frame(height: height)
     }
@@ -651,7 +640,7 @@ struct HomeSignIn: View {
                     }
                 } else {
                     VStack(spacing: 10) {
-                        FieldButton(title: state.button, symbol: nil, prominent: true, action: signIn).qaID("home-signin", label: state.button)
+                        FieldButton(title: state.button, symbol: nil, style: .prominent, action: signIn).qaID("home-signin", label: state.button)
                         if let error = state.error {
                             Text(error).font(Typography.label).foregroundStyle(Palette.danger).multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 360)
@@ -674,7 +663,6 @@ private struct HomeCardView: View {
     let card: HomeCard
     /// A shared file's cloud before its time (off on a Cloud's own page, where every file is that Cloud's).
     var showWhere = true
-    @State private var hovering = false
     @State private var renaming = false
     @State private var draft = ""
 
@@ -683,57 +671,40 @@ private struct HomeCardView: View {
     var body: some View {
         let where_ = HomeLogic.whereLabel(server: card.server, clouds: model.prefs.clouds)
         let package = card.exists ? CloudMove.localPackage(URL(fileURLWithPath: card.path)) : nil
-        VStack(alignment: .leading, spacing: 10) {
-            Button { if card.exists, NSApp.currentEvent?.type != .rightMouseUp { model.open(card.path) } } label: {
-                HomeThumbnail(store: store, card: card)
-                    .aspectRatio(HomeMetric.thumbRatio, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: HomeMetric.radiusCard, style: .continuous))
-                    .cardShadow(hovering && card.exists)
-                    .contentShape(RoundedRectangle(cornerRadius: HomeMetric.radiusCard, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .help(card.exists ? "Open \(card.name)" : "\(card.name) was moved or deleted")
-            .accessibilityLabel(card.name)
-            .qaID("home-card", label: card.name)
-
-            VStack(alignment: .leading, spacing: 7) {
-                Text(card.name).font(Typography.body).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(Palette.fg).qaText(card.name)
-                if card.exists {
-                    let when = HomeLogic.whenLabel(opened: card.opened, modified: card.modified, now: Date().timeIntervalSince1970)
-                    HStack(spacing: 8) {
-                        // The time alone; a file on a Cloud server gets a cloud before it, and names the server in its tooltip.
-                        HStack(spacing: 4) {
-                            if card.shared && showWhere {
-                                Image(systemName: where_.symbol).glyph(GlyphSize.row).foregroundStyle(Palette.mutedFg).qaID("home-card-where-glyph", label: where_.text)
-                            }
-                            Text(when).font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(when)
+        let thumbnail = card.exists && store.thumbVersion >= 0 ? store.thumbnail(card.path) : nil
+        FileCard(title: card.name, thumbnail: thumbnail, thumbnailQAID: "home-card", open: card.exists ? { model.open(card.path) } : nil) {
+            if card.exists {
+                let when = HomeLogic.whenLabel(opened: card.opened, modified: card.modified, now: Date().timeIntervalSince1970)
+                HStack(spacing: 8) {
+                    // A shared file shows its Cloud before the time and names it in the tooltip.
+                    HStack(spacing: 4) {
+                        if card.shared && showWhere {
+                            Image(systemName: where_.symbol).glyph(GlyphSize.row).foregroundStyle(Palette.mutedFg).qaID("home-card-where-glyph", label: where_.text)
                         }
-                        .help(card.shared ? "On \(where_.text)" : "")
-                        .layoutPriority(1)
-                        Spacer(minLength: 0)
-                        if card.openComments > 0 {
-                            HStack(spacing: 3) {
-                                Image(systemName: "bubble.left").glyph(GlyphSize.row).foregroundStyle(Palette.mutedFg).qaID("home-card-comments-glyph")
-                                Text(HomeLogic.commentBadge(card.openComments)).font(Typography.label).monospacedDigit().foregroundStyle(Palette.fg.opacity(0.8))
-                                    .qaID("home-card-count", label: HomeLogic.commentBadge(card.openComments))
-                            }
-                            .help("\(card.openComments) open comments")
-                            .qaID("home-comments", label: HomeLogic.commentBadge(card.openComments))
-                        }
+                        Text(when).font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(when)
                     }
-                    .frame(height: 16)
-                } else {
+                    .help(card.shared ? "On \(where_.text)" : "")
+                    .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    if card.openComments > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "bubble.left").glyph(GlyphSize.row).foregroundStyle(Palette.mutedFg).qaID("home-card-comments-glyph")
+                            Text(HomeLogic.commentBadge(card.openComments)).font(Typography.label).monospacedDigit().foregroundStyle(Palette.fg.opacity(0.8))
+                                .qaID("home-card-count", label: HomeLogic.commentBadge(card.openComments))
+                        }
+                        .help("\(card.openComments) open comments")
+                        .qaID("home-comments", label: HomeLogic.commentBadge(card.openComments))
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 7) {
                     Text("Moved or deleted").font(Typography.label).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText("Moved or deleted")
                     FieldButton(title: "Remove from recents", symbol: nil) { store.remove(card.path) }
                         .qaID("home-remove", label: "Remove from recents")
                 }
             }
         }
-        .contentShape(Rectangle())
         .modifier(FileCardDrag(provider: package.map { url in { NSItemProvider(object: url as NSURL) } }))
-        .opacity(card.exists ? 1 : 0.55)
-        .onHover { h in withAnimation(Motion.fast) { hovering = h } }
         .contextMenu {
             Button("Open") { model.open(card.path) }.disabled(!card.exists)
             if local {
@@ -755,34 +726,6 @@ private struct HomeCardView: View {
             TextField("Name", text: $draft)
             Button("Cancel", role: .cancel) {}
             Button("Rename") { model.renameFile(card.path, to: draft) }
-        }
-    }
-}
-
-/// The card's picture, or a neutral tile with the file's initial.
-private struct HomeThumbnail: View {
-    @ObservedObject var store: HomeStore
-    let card: HomeCard
-
-    var body: some View {
-        Color.clear.overlay {
-            if card.exists, store.thumbVersion >= 0, let img = store.thumbnail(card.path) {
-                Image(nsImage: img).resizable().scaledToFill()
-            } else {
-                HomeFilePlaceholder(name: card.name)
-            }
-        }
-        .clipped()
-        .saturation(card.exists ? 1 : 0)
-    }
-}
-
-/// Home and Cloud files share the same tile until a thumbnail is available.
-struct HomeFilePlaceholder: View {
-    let name: String
-    var body: some View {
-        Palette.muted.overlay {
-            Text(HomeLogic.initial(name + ".canvas")).font(.system(size: 34, weight: .semibold)).foregroundStyle(Palette.mutedFg.opacity(0.7))
         }
     }
 }
