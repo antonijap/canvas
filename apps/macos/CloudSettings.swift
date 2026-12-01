@@ -1474,7 +1474,7 @@ struct AddCloudSheet: View {
         return HStack(spacing: 8) {
             Spacer()
             FieldButton(title: "Cancel", symbol: nil) { close() }.qaID("add-cloud-cancel", label: "Cancel")
-            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, style: .prominent, action: action)
+            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, style: canSubmit ? .prominent : .plain, action: action)
                 .disabled(!canSubmit)
                 .qaID(id, label: primary)
         }
