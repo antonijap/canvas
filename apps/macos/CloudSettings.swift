@@ -44,7 +44,10 @@ final class CloudPrompt: ObservableObject {
 
     func ask(on parent: NSWindow?, title: String, message: String = "", button: String,
              role: ButtonRole? = nil, field: Field? = nil) async -> String? {
-        guard let parent, parent.attachedSheet == nil, request == nil else { return nil }
+        guard let parent, parent.attachedSheet == nil else { return nil }
+        // No sheet is up, so a request still set is one whose dismissal never reached finish: answer it as Cancel
+        // instead of refusing every later prompt until relaunch.
+        if let stale = request { finish(nil, id: stale.id) }
         return await withCheckedContinuation { reply in
             self.parent = parent
             draft = field?.value ?? ""
@@ -848,7 +851,7 @@ final class CloudAccount: ObservableObject {
                 guard await model.cloudPrompt.ask(on: model.webView.window,
                     title: "Move \(HomeLogic.name(package.path)) to \(HomeLogic.cloudName(first))",
                     message: "Everyone in this Cloud can open its files. The verified local package goes to the Trash.",
-                    button: "Move", role: .destructive) != nil else { return }
+                    button: "Move") != nil else { return }
                 chosen = first
             } else {
                 guard let picked = await CloudAccount.pick(choices, on: model.webView.window, move: true) else { return }
@@ -880,7 +883,7 @@ final class CloudAccount: ObservableObject {
             defer { self.busy.remove(cloud.url) }
             guard await model.cloudPrompt.ask(on: model.webView.window, title: "Move \(file.name) to Local Files",
                     message: "Everyone in this Cloud loses access to it. Votes and timers stay in the Cloud.",
-                    button: "Move", role: .destructive) != nil else { return }
+                    button: "Move") != nil else { return }
             let fm = FileManager.default
             guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
                 model.flash("Could not find the Documents folder")

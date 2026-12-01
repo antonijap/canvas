@@ -139,6 +139,7 @@ struct PagesSection: View {
             Button("Delete", role: .destructive) {
                 if model.currentFile == file { model.deletePage(page.id) }
             }
+            .keyboardShortcut(.defaultAction)
         } message: { page in
             Text("\"\(page.name)\" and everything on it will be deleted. Undo brings it back.")
         }
