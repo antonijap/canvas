@@ -347,9 +347,7 @@ sc('cloud-files', 'Home New File, live remote edit, offline catch-up, view mode,
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
-sc('cloud-files', 'Viewer opens from Home with disabled editing, then offline membership removal closes the file', {
-    covers: ['home:clouds', 'settings:cloud', 'cloud-files:viewer', 'cloud-files:removed'], startEmpty: true,
-}, async (t: NT) => {
+sc('cloud-files', 'Viewer opens from Home with disabled editing, then offline membership removal closes the file', { covers: ['home:clouds', 'settings:cloud', 'cloud-files:viewer', 'cloud-files:removed'] }, async (t: NT) => {
     await t.cmd('qa.cloud', { clouds: [], commentName: 'Anna' });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-native-viewer-'));
     let host: Scratch | undefined;

@@ -215,7 +215,12 @@ sc("inspector", "a text layer's colour picker rates contrast against what is beh
   await popoverOpen(t);
   const wcag = await t.mark({ id: "contrast-wcag", window: "popover" }, 8000);
   const apca = await t.mark({ id: "contrast-apca", window: "popover" }, 8000);
-  t.ok(/^\d+(?:\.\d+)?:1\s/.test(wcag.label ?? ""), "the WCAG ratio and rating show");
+  const level = /^(\d+(?:\.\d+)?):1 (AAA|AA Large|AA|Fail)$/.exec(wcag.label ?? "");
+  t.ok(!!level, `the WCAG ratio and rating show: ${wcag.label}`);
+  if (level) {
+    const r = Number(level[1]);
+    t.ok(level[2] === (r >= 7 ? "AAA" : r >= 4.5 ? "AA" : r >= 3 ? "AA Large" : "Fail"), `the rating matches the ratio: ${wcag.label}`);
+  }
   t.ok(/^Lc -?\d+$/.test(apca.label ?? ""), "the APCA score shows");
   await t.shot(path.join(OUT, "fills-contrast.png"), "popover");
   await closePopover(t);
