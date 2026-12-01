@@ -55,8 +55,15 @@ struct FieldButton: View {
             .qaID("field-button", label: title)
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FieldButtonPress())
         .opacity(isEnabled ? 1 : 0.5)
         .onHover { h in withAnimation(Motion.fast) { hovering = h } }
+    }
+}
+
+/// Pressed feedback only: `.plain` also fades a disabled label, on top of the button's own disabled look.
+private struct FieldButtonPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
