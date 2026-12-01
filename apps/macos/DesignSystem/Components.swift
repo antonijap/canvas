@@ -23,7 +23,7 @@ extension Image {
         symbolRenderingMode(.hierarchical).font(.system(size: size, weight: .medium))
     }
 
-    /// The rail's look (IconButton): 15 pt, medium, one tone. Monochrome, because the rail's own symbols have one
+    /// The rail's glyph: 15 pt, medium, one tone. Monochrome, because the rail's own symbols have one
     /// layer, while kinds like checklist or a chart's axes have two that .hierarchical draws in two shades.
     func railGlyph() -> some View {
         symbolRenderingMode(.monochrome).font(.system(size: Metric.icon, weight: .medium))
@@ -159,46 +159,6 @@ struct GlassIsland<Content: View>: View {
 }
 
 // MARK: Buttons
-
-struct IconButton: View {
-    let symbol: String
-    var active = false
-    var help: String = ""
-    var shortcut: String? = nil
-    /// Bump to bounce the glyph (an add action just landed). Ignored under Reduce Motion.
-    var bounce = 0
-    var filled = false
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var fill: Color {
-        if filled {
-            if active { return Palette.fg.opacity(0.18) }
-            return hovering ? Palette.active : Palette.hover
-        }
-        return active ? Palette.active : (hovering ? Palette.hover : .clear)
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .symbolRenderingMode(.hierarchical)
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                .symbolEffect(.bounce, value: reduceMotion ? 0 : bounce)
-                .font(.system(size: Metric.icon, weight: .medium))
-                .foregroundStyle(active ? Palette.fg : Palette.mutedFg)
-                .frame(width: Metric.control, height: Metric.control)
-                .background(Circle().fill(fill))
-                .contentShape(RoundedRectangle(cornerRadius: Metric.control / 2))
-        }
-        .buttonStyle(.plain)
-        .chromeHelp(help, shortcut: shortcut)
-        .accessibilityLabel(help.isEmpty ? symbol : help)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .onHover { h in withAnimation(Motion.fast) { hovering = h } }
-    }
-}
 
 struct TopBarIconButton: View {
     let symbol: String
@@ -467,8 +427,7 @@ struct ListRow: View {
                 }
             }
             .padding(.horizontal, sidebar ? 6 : 12).frame(height: sidebar ? SidebarStyle.row : Metric.row)
-            .background(RoundedRectangle(cornerRadius: sidebar ? SidebarStyle.radius : Metric.radiusRow, style: .continuous)
-                .fill(active ? (sidebar ? SidebarStyle.selection : Palette.active) : hovering ? Palette.hover : .clear))
+            .rowBackground(sidebar: sidebar, selected: active, hovering: hovering)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1193,30 +1152,25 @@ struct MiniButton: View {
     let symbol: String
     var help = ""
     var enabled = true
+    var active = false
     /// Sits next to a field: same height as the field and a rounded-square highlight, so the two line up.
     var inRow = false
     /// Sits inside a field's trailing edge: a small rounded square with its own inset.
     var inField = false
     /// Optical nudge, in points down: a symbol whose drawing sits off its glyph box's middle (the hexagon draws half a point low).
     var glyphNudge: CGFloat = 0
+    var radius: CGFloat? = nil
     let action: () -> Void
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        let side: CGFloat = inField ? 22 : inRow ? Metric.field : 24
-        let shape = RoundedRectangle(cornerRadius: inField ? 6 : inRow ? Metric.radiusField : side / 2, style: .continuous)
         Button(action: action) {
-            Image(systemName: symbol).symbolRenderingMode(.hierarchical)
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(hovering ? Palette.fg : Palette.mutedFg)
-                .offset(y: glyphNudge)
-                .frame(width: side, height: side)
-                .background(shape.fill(hovering || inField ? (inRow || inField ? Palette.active : Palette.hover) : .clear))
-                .contentShape(shape)
+            MiniButtonFace(symbol: symbol, active: active, hovering: hovering, inRow: inRow, inField: inField,
+                           radius: radius, glyphNudge: glyphNudge)
         }
-        .buttonStyle(.plain).help(help).opacity(enabled ? 1 : 0.4).disabled(!enabled)
+        .buttonStyle(.plain).chromeHelp(help).opacity(enabled ? 1 : 0.4).disabled(!enabled)
         .accessibilityLabel(help.isEmpty ? symbol : help)
+        .accessibilityAddTraits(active ? .isSelected : [])
         .onHover { h in withAnimation(Motion.fast) { hovering = h } }
     }
 }

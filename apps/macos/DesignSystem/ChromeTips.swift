@@ -161,30 +161,15 @@ private struct TipAnchor: NSViewRepresentable {
 
 /// The tip itself: AppKit's tooltip look, in the shell's palette.
 struct TipLabel: View {
-    private static let base: CGFloat = 7
     /// Clear space around the bubble inside the panel, so its shadow is not clipped.
     static let shadowRoom: CGFloat = 16
-    private static let labelGap = PillPadding.gap(vertical: TooltipInsets.vertical, horizontal: base, font: Typography.microFont)
     let text: String
     var shortcut: String? = nil
 
     var body: some View {
-        TooltipInsets(radius: 5, base: Self.base, trailingIcon: shortcut == nil ? nil : Keycaps.height) {
-            HStack(spacing: Self.labelGap) {
-                Text(text)
-                    .font(Typography.micro)
-                    .foregroundStyle(Palette.fg)
-                    .lineLimit(4)
-                if let shortcut { Keycaps(keys: [shortcut]).fixedSize() }
-            }
-            .frame(maxWidth: 280, alignment: .leading)
-        }
-        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.popover))
-        // Our own layered shadow: the window's shadow drew a light rim around the bubble in dark mode, which read as a border.
-        .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-        .padding(Self.shadowRoom)
-        .frame(maxHeight: .infinity, alignment: .top)
+        TipBubble(text: text, keys: shortcut.map { [$0] } ?? [])
+            .padding(Self.shadowRoom)
+            .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 

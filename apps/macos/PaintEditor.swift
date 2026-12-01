@@ -288,20 +288,14 @@ struct AddPaintMenu: View {
         .buttonStyle(.plain)
         .disabled(!enabled).opacity(enabled ? 1 : 0.4)
         .accessibilityLabel("Add \(noun)")
+        .accessibilityAddTraits(open ? .isSelected : [])
         .qaID("add-paint", label: noun)
         .onHover { hovering = $0 }
         .task { if !strokes { model.fetchPaperShaders() } }
     }
 
     private var trigger: some View {
-        let height: CGFloat = 24, glyph: CGFloat = 12
-        return Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-            .foregroundStyle(hovering || open ? Palette.fg : Palette.mutedFg)
-            .frame(width: glyph)
-            .padding(.horizontal, PillPadding.icon(height: height, icon: glyph))
-            .frame(height: height)
-            .background(Circle().fill(hovering || open ? Palette.hover : .clear))
-            .contentShape(Circle())
+        MiniButtonFace(symbol: "plus", active: open, hovering: hovering)
     }
 
     private func pick(_ kind: PaintLogic.PaintKind, shader: String? = nil) {

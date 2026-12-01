@@ -225,28 +225,18 @@ struct AspectLockButton: View {
     @ObservedObject var model: CanvasModel
     let s: Selection
     let editable: Bool
-    @State private var hovering = false
 
     var body: some View {
         let on = s.ids.count <= 1 && AspectLock.isOn(s.node)
         let enabled = editable && s.ids.count <= 1
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        Button {
+        MiniButton(symbol: on ? "lock" : "lock.open", help: on ? "Unlock aspect ratio" : "Lock aspect ratio",
+                   enabled: enabled, active: on, radius: 6) {
             if let m = AspectLock.metadata(s.node["metadata"], on: !on) { model.update(["metadata": m]) }
             else { model.update([:], remove: ["metadata"]) }
-        } label: {
-            Image(systemName: on ? "lock" : "lock.open").font(.system(size: 11, weight: .medium))
-                .foregroundStyle(on || hovering ? Palette.fg : Palette.mutedFg)
-                .frame(width: 24, height: 24)
-                .background(shape.fill(on ? Palette.active : hovering ? Palette.hover : .clear))
-                .contentShape(shape)
         }
-        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4)
-        .help(on ? "Unlock aspect ratio" : "Lock aspect ratio")
         .accessibilityLabel("Lock aspect ratio")
         .accessibilityValue(on ? "On" : "Off")
-        .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
-        .onHover { h in withAnimation(Motion.fast) { hovering = h } }
+        .accessibilityAddTraits(.isToggle)
     }
 }
 

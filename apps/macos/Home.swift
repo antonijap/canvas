@@ -467,7 +467,7 @@ private struct HomeRow: View {
                 }
             }
             .padding(.horizontal, 8).frame(height: SidebarStyle.row)
-            .background(RoundedRectangle(cornerRadius: SidebarStyle.radius, style: .continuous).fill(selected ? Palette.active : hovering ? Palette.hover : .clear))
+            .rowBackground(sidebar: true, selected: selected, hovering: hovering)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

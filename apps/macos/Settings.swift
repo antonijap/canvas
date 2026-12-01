@@ -384,11 +384,7 @@ struct AgentSettings: View {
             }
             .disabled(offer == nil)
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium))
-                .foregroundStyle(hoveredMenu == key ? Palette.fg : Palette.mutedFg)
-                .frame(width: Metric.field, height: Metric.field)
-                .background(Circle().fill(hoveredMenu == key ? Palette.hover : .clear))
-                .contentShape(Circle())
+            MiniButtonFace(symbol: "ellipsis", hovering: hoveredMenu == key, side: Metric.field, glyphSize: 13)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .onHover { on in withAnimation(Motion.fast) { hoveredMenu = on ? key : (hoveredMenu == key ? nil : hoveredMenu) } }
@@ -769,34 +765,6 @@ struct StepperField: View {
             .frame(width: unit == nil ? 56 : 84)
             MiniButton(symbol: "plus", help: "More", enabled: value < range.upperBound, inRow: true) { onChange(min(range.upperBound, value + step)) }
         }
-    }
-}
-
-/// A shortcut as tight keycaps: one cap per key, SF Symbols for modifiers, Return and arrows.
-struct Keycaps: View {
-    static let height: CGFloat = 20
-    private static let radius: CGFloat = 5
-    let keys: [String]
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(keys.enumerated()), id: \.offset) { _, k in
-                Group {
-                    if let s = ShortcutCatalog.symbols[k] {
-                        Image(systemName: s).font(.system(size: 10, weight: .semibold))
-                    } else {
-                        Text(k).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                    }
-                }
-                .foregroundStyle(Palette.fg)
-                .frame(minWidth: k.count > 1 ? Self.height : nil)
-                .padding(.horizontal, ShortcutCatalog.symbols[k] == nil
-                         ? PillPadding.text(height: Self.height, radius: Self.radius, base: k.count > 1 ? 5 : 0) : 0)
-                .frame(minWidth: Self.height, minHeight: Self.height)
-                .background(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(Palette.active))
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(keys.joined(separator: " "))
     }
 }
 
