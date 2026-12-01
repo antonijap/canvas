@@ -526,8 +526,14 @@ export function applyVote(votes: Vote[], op: VoteOp, by: Author, at: Iso, manage
   }
   if (vote.retracted?.includes(op.ballot)) return null;
   if (ballot) return ballot.voter.id === id && ballot.layer === op.layer && !!ballot.against === !!op.against ? null : "Ballot already exists";
-  if (vote.ballots.filter(b => b.voter.id === id).length >= vote.perPerson) return "You have no votes left";
+  // One direction per person per layer: voting the other way replaces that person's ballots there and costs no extra vote.
+  const flipped = vote.ballots.filter(b => b.voter.id === id && b.layer === op.layer && !!b.against !== !!op.against);
+  if (!flipped.length && vote.ballots.filter(b => b.voter.id === id).length >= vote.perPerson) return "You have no votes left";
   if (vote.ballots.length >= LIMITS.ballotsPerVote || vote.ballots.length + (vote.retracted?.length ?? 0) >= LIMITS.voteChangesPerVote) return "The vote is full";
+  if (flipped.length) {
+    (vote.retracted ??= []).push(...flipped.map(b => b.id));
+    vote.ballots = vote.ballots.filter(b => !flipped.includes(b));
+  }
   vote.ballots.push({ id: op.ballot, voter: { id, ...(!vote.anonymous && op.showName !== false && by.name ? { name: by.name } : {}) },
     layer: op.layer, ...(op.against === true && { against: true }) });
   return null;

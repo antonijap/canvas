@@ -231,11 +231,12 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
   await t.io.move(target.x, target.y);
   await click('[aria-label="Vote against"]');
   await t.waitFor('document.querySelector("[data-vote-mark].vote-against svg")', "the X button casts an X dot");
-  t.eq(await t.ev('document.querySelector(".vote-budget").getAttribute("aria-label")'), "1 votes left", "checks and Xs use the same allowance");
+  t.eq(await t.ev('document.querySelectorAll("[data-vote-mark]").length'), 1, "the X replaces my check on the same object");
+  t.eq(await t.ev('document.querySelector(".vote-budget").getAttribute("aria-label")'), "2 votes left", "switching a vote costs no extra vote");
   fs.writeFileSync("qa/out/vote-active.png", await t.shot());
   t.eq(t.disk(), original, "casting and removing dots leave the design unchanged");
   await click("[data-vote-end]");
-  await t.waitFor('document.querySelector("[data-vote-count]")?.getAttribute("aria-label") === "1 for, 1 against"', "result badge");
+  await t.waitFor('document.querySelector("[data-vote-count]")?.getAttribute("aria-label") === "0 for, 1 against"', "result badge");
   t.eq(await t.ev('document.querySelector("[data-vote-against-count]")?.textContent'), "1", "the badge shows the X count");
   const badge = await t.ev<{ height: number; inset: number; icon: number; border: string }>(`(() => {
     const badge = document.querySelector('[data-vote-count]'), css = getComputedStyle(badge);
@@ -245,7 +246,8 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
   t.near(badge.inset, Math.round(badge.height - badge.icon) / 2, 0.05, "the vote icon inset rounds to half pixels");
   t.eq(badge.border, "0px", "the result badge has no border");
   await t.waitFor('document.querySelector("[data-vote-results]:not([hidden])")?.textContent.includes("Results")', "results panel");
-  t.eq(await t.ev('document.querySelector(".vote-result-row strong")?.textContent'), "1 for, 1 against", "the result row shows both counts");
+  t.eq(await t.ev('document.querySelector(".vote-result-row strong")?.textContent'), "0 for, 1 against", "the result row shows both counts");
+  t.eq(await t.ev('document.querySelectorAll(".vote-winner, [data-vote-count].vote-primary").length'), 0, "a negative score has no winner");
   await t.waitFor('document.querySelector(".vote-avatar")?.title === "Anna"', "the name from Settings");
   fs.writeFileSync("qa/out/vote-reveal.png", await t.shot());
   await t.flush();
@@ -254,11 +256,11 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
     [0, "lay_nest", "anything", "ended", "r_free"], "the selected frame with no stickies is open to any object");
   const cards = () => t.disk().children.filter((n) => n.name === "Vote conclusion");
   t.eq(cards().length, 1, "one conclusion on the canvas");
-  t.ok(cards()[0].children?.some((node: any) => node.type === "text" && node.content === "1. Free rect"), "the conclusion has the ranked object");
-  t.ok(cards()[0].children?.some(node => node.content === "1 for, 1 against"), "the conclusion has both counts");
+  t.ok(cards()[0].children?.some((node: any) => node.type === "text" && node.content === "2. Free rect"), "the conclusion ranks a negative score below first");
+  t.ok(cards()[0].children?.some(node => node.content === "0 for, 1 against"), "the conclusion has both counts");
   await t.ev('Object.defineProperty(navigator.clipboard, "writeText", { value: async (text) => { window.__copiedVote = text; } })');
   await click("[data-vote-copy]");
-  await t.waitFor('window.__copiedVote === "1. Free rect (1 for, 1 against)"', "copied ranked list");
+  await t.waitFor('window.__copiedVote === "2. Free rect (0 for, 1 against)"', "copied ranked list");
   await click("[data-vote-done]");
   await t.undo();
   t.eq(cards().length, 0, "one undo removes the conclusion");

@@ -138,7 +138,7 @@ sc("sidebar", "section menu switches panels and remembers the selection", {
   t.near(shown.y + shown.h, (await t.state()).window.height, 1, "sidebar reaches the bottom of the window");
   const sectionButton = await header(t);
   t.near(sectionButton.y, METRICS.topBar, 0.5, "sidebar content starts below the top bar");
-  t.near(sectionButton.h, 28, 0.5, "section button is 28 pt tall");
+  t.near(sectionButton.h, 32, 0.5, "section button is the 32 pt control height (Metric.control)");
 
   const open = await t.mark({ id: "sidebar-toggle", label: "Hide panel", exact: true });
   const w = await freeWidth(t);

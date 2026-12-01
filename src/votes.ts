@@ -44,6 +44,8 @@ export function voteResults(vote: Vote | VoteView, doc: CanvasDoc) {
   const totals = "host" in vote ? voteTotals(vote) : vote.totals ?? [];
   const counts = totals.map(row => ({ ...row, score: row.count - (row.against ?? 0) })).sort((a, b) => b.score - a.score);
   let rank = 1;
+  // Only a positive score wins: when no row has one, the ranks start at 2 so nothing takes rank 1.
+  const noWinner = (counts[0]?.score ?? 0) > 0 ? 0 : 1;
   return counts.map(({ layer, count, against = 0, names, score }, i) => {
     if (i && score !== counts[i - 1].score) rank = i + 1;
     const node = docNode(doc, layer)?.node;
@@ -53,7 +55,7 @@ export function voteResults(vote: Vote | VoteView, doc: CanvasDoc) {
     const label = typeof node?.name === "string" ? node.name : "";
     const type = typeof node?.type === "string" ? node.type : "Deleted layer";
     const name = (text || label || type).replace(/\s+/g, " ").trim().slice(0, 120) || "Untitled sticky";
-    return { layer, count, against, name, rank, names: vote.anonymous ? [] : [...names], ...(node?.type === "sticky" && { color: node.color }) };
+    return { layer, count, against, name, rank: rank + noWinner, names: vote.anonymous ? [] : [...names], ...(node?.type === "sticky" && { color: node.color }) };
   });
 }
 
@@ -67,8 +69,11 @@ function pendingCloudVotes(file: CommentsFile): VoteView[] {
       votes.push({ id: op.vote, scope, on, perPerson, hidden, anonymous, state: "active", ballots: [] });
     }
     if (vote?.state !== "active") continue;
-    if (op.kind === "vote.cast" && vote.ballots.length < vote.perPerson && !vote.ballots.some(b => b.id === op.ballot))
-      vote.ballots.push({ id: op.ballot, layer: op.layer, ...(op.against && { against: true }) });
+    if (op.kind === "vote.cast" && !vote.ballots.some(b => b.id === op.ballot)) {
+      const flipped = vote.ballots.filter(b => b.layer === op.layer && !!b.against !== !!op.against);
+      if (flipped.length) vote.ballots = vote.ballots.filter(b => !flipped.includes(b));
+      if (vote.ballots.length < vote.perPerson) vote.ballots.push({ id: op.ballot, layer: op.layer, ...(op.against && { against: true }) });
+    }
     if (op.kind === "vote.retract") vote.ballots = vote.ballots.filter(b => b.id !== op.ballot);
   }
   return votes;

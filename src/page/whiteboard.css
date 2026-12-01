@@ -119,6 +119,7 @@
 .vote-layer .vote-dot:hover{scale:1.15}
 .vote-layer .vote-peer{background:var(--wb-avatar)}
 .vote-layer .vote-dot.vote-against{background:var(--c-danger-fill)}
+.vote-layer .vote-peer.vote-against{background:var(--wb-avatar);color:var(--c-danger-fill)}
 .vote-layer .vote-count{--pill-height:25.4;--pill-base:7;--pill-py:4;--pill-start-icon:16;column-gap:var(--pill-gap);padding-block:calc(var(--pill-py) * 1px);border-radius:999px;background:var(--c-island);color:var(--c-fg);box-shadow:var(--pill-shadow);font-size:var(--c-size-xs);font-weight:700;transform-origin:top right;translate:-100% 0}
 .vote-layer .vote-count.vote-primary{background:var(--c-sel);color:var(--wb-white)}
 .vote-against-count{display:flex;align-items:center;gap:var(--pill-gap);padding-inline-start:var(--pill-gap);border-inline-start:1px solid currentColor}
