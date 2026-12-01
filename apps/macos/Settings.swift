@@ -180,12 +180,14 @@ struct GeneralSettings: View {
         SettingsStack {
             SettingsCard(title: "Appearance") {
                 SettingsRow("Theme") {
-                    SettingsSegments(items: AppTheme.allCases.map { ($0.title, $0) }, selection: model.theme) { model.theme = $0 }.frame(width: 240)
+                    SegmentedIcons(textItems: AppTheme.allCases.map { ($0.title, $0) }, selection: model.theme, textFont: Typography.label) { model.theme = $0 }.frame(width: 240)
+                        .environment(\.fieldFill, Palette.field.opacity(0.6))
                 }
             }
             SettingsCard(title: "Zoom") {
                 SettingsRow("Open files at") {
-                    SettingsSegments(items: OpenView.allCases.map { ($0.title, $0) }, selection: model.prefs.openView) { model.prefs.openView = $0 }.frame(width: 280)
+                    SegmentedIcons(textItems: OpenView.allCases.map { ($0.title, $0) }, selection: model.prefs.openView, textFont: Typography.label) { model.prefs.openView = $0 }.frame(width: 280)
+                        .environment(\.fieldFill, Palette.field.opacity(0.6))
                 }
                 SettingsDivider()
                 SettingsRow("Scroll to zoom", detail: "Scrolling zooms; \u{2318} and scroll pans") {
@@ -194,10 +196,9 @@ struct GeneralSettings: View {
             }
             SettingsCard(title: "Comments") {
                 SettingsRow("Your name in comments", detail: "Shown on the comments you write") {
-                    FieldBox {
-                        TextField("Name", text: Binding(get: { model.prefs.commentName }, set: { model.prefs.commentName = String($0.prefix(60)) }))
-                            .textFieldStyle(.plain).font(Typography.body)
-                            .accessibilityLabel("Your name in comments").qaID("comment-name")
+                    TextInputField(placeholder: "Name", value: model.prefs.commentName, limit: 60,
+                                   flushWhenHidden: true, accessibilityTitle: "Your name in comments", fieldID: "comment-name") {
+                        model.prefs.commentName = $0
                     }
                     .frame(width: 200)
                 }
@@ -228,7 +229,7 @@ struct CanvasSettings: View {
             }
             SettingsCard(title: "Nudge") {
                 SettingsRow("Big nudge", detail: "Shift and an arrow key") {
-                    StepperField(value: model.snap.bigNudge, range: 1...1000, step: 1, unit: "px", label: "Big nudge") { model.snap.bigNudge = SnapLimits.bigNudge($0) }
+                    NumberField(value: model.snap.bigNudge, range: 1...1000, step: 1, unit: "px", label: "Big nudge") { model.snap.bigNudge = SnapLimits.bigNudge($0) }
                 }
             }
             SettingsCard(title: "Boards") {
@@ -266,18 +267,20 @@ struct AgentSettings: View {
                     SettingsDivider()
                 }
                 SettingsRow("Default agent") {
-                    SettingsSegments(items: AgentHarness.allCases.map { ($0.title, $0) }, selection: model.prefs.harness) { model.prefs.harness = $0 }.frame(width: 200)
+                    SegmentedIcons(textItems: AgentHarness.allCases.map { ($0.title, $0) }, selection: model.prefs.harness, textFont: Typography.label) { model.prefs.harness = $0 }.frame(width: 200)
+                        .environment(\.fieldFill, Palette.field.opacity(0.6))
                 }
                 SettingsDivider()
                 SettingsRow("Show the agent\u{2019}s cursor") { SettingsSwitch(isOn: $model.prefs.agentCursor) }
                 SettingsDivider()
                 SettingsRow("Cursor speed") {
-                    SettingsSegments(items: CursorSpeed.allCases.map { ($0.title, $0) }, selection: model.prefs.cursorSpeed) { model.prefs.cursorSpeed = $0 }
+                    SegmentedIcons(textItems: CursorSpeed.allCases.map { ($0.title, $0) }, selection: model.prefs.cursorSpeed, textFont: Typography.label) { model.prefs.cursorSpeed = $0 }
+                        .environment(\.fieldFill, Palette.field.opacity(0.6))
                         .frame(width: 200).disabled(!model.prefs.agentCursor).opacity(model.prefs.agentCursor ? 1 : 0.5)
                 }
                 SettingsDivider()
                 SettingsRow("Stop a run after") {
-                    StepperField(value: model.prefs.runCapMin, range: SettingsLimits.runCap, step: 1, unit: "min", label: "Run time cap in minutes") { model.prefs.runCapMin = $0 }
+                    NumberField(value: model.prefs.runCapMin, range: SettingsLimits.runCap, step: 1, unit: "min", label: "Run time cap in minutes") { model.prefs.runCapMin = $0 }
                 }
             }
             // Only an older MCP of this copy talks to Canvas (its agent session must restart), or only another copy's.
@@ -524,13 +527,13 @@ struct PerformanceSettings: View {
         SettingsStack {
             SettingsCard(title: "Tabs") {
                 SettingsRow("Tabs kept open", detail: "Switch back instantly; each one uses memory") {
-                    StepperField(value: model.prefs.keptTabs, range: SettingsLimits.keptTabs, step: 1, unit: nil, label: "Tabs kept open") { model.prefs.keptTabs = $0 }
+                    NumberField(value: model.prefs.keptTabs, range: SettingsLimits.keptTabs, step: 1, unit: nil, label: "Tabs kept open") { model.prefs.keptTabs = $0 }
                 }
             }
             SettingsCard(title: "Board snapshots") {
                 SettingsRow("Cache size", detail: used) {
                     HStack(spacing: 8) {
-                        StepperField(value: model.prefs.snapshotMB, range: SettingsLimits.snapshotMB, step: SettingsLimits.snapshotStep, unit: "MB", label: "Snapshot cache size in megabytes") { model.prefs.snapshotMB = $0 }
+                        NumberField(value: model.prefs.snapshotMB, range: SettingsLimits.snapshotMB, step: SettingsLimits.snapshotStep, unit: "MB", label: "Snapshot cache size in megabytes") { model.prefs.snapshotMB = $0 }
                         FieldButton(title: "Clear", symbol: nil) { model.snapshots("clear") }
                     }
                 }
@@ -710,61 +713,6 @@ struct SettingsSwitch: View {
     var body: some View {
         // Neutral when on: blue belongs to the canvas selection.
         Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(SettingsSwitch.on).frame(height: Metric.field)
-    }
-}
-
-/// Text segments in one field-height well; the chosen one is neutral grey (never the accent).
-struct SettingsSegments<Tag: Hashable>: View {
-    let items: [(String, Tag)]
-    let selection: Tag
-    let onSelect: (Tag) -> Void
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { i in
-                let (title, tag) = items[i]
-                Button { onSelect(tag) } label: {
-                    Text(title).font(Typography.label).lineLimit(1).qaText(title)
-                        .foregroundStyle(selection == tag ? Palette.fg : Palette.mutedFg)
-                        .capCentered(12, weight: .medium)
-                        .frame(maxWidth: .infinity).frame(height: Metric.field - 4)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous)
-                            .fill(selection == tag ? Palette.popover : .clear)
-                            .shadow(color: .black.opacity(selection == tag ? 0.12 : 0), radius: 1, y: 0.5))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(title)
-                .accessibilityAddTraits(selection == tag ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.field.opacity(0.6)))
-    }
-}
-
-/// A number you can type or step: the field and its minus and plus share the field height.
-struct StepperField: View {
-    let value: Int
-    let range: ClosedRange<Int>
-    let step: Int
-    let unit: String?
-    let label: String
-    let onChange: (Int) -> Void
-
-    var body: some View {
-        HStack(spacing: 4) {
-            MiniButton(symbol: "minus", help: "Less", enabled: value > range.lowerBound, inRow: true) { onChange(max(range.lowerBound, value - step)) }
-            FieldBox {
-                TextField("", value: Binding(get: { value }, set: { onChange(SettingsLimits.clamp($0, range)) }), format: .number)
-                    .textFieldStyle(.plain).font(Typography.body).monospacedDigit().multilineTextAlignment(.trailing)
-                    .accessibilityLabel(label)
-                if let unit { Text(unit).font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1) }
-            }
-            .frame(width: unit == nil ? 56 : 84)
-            MiniButton(symbol: "plus", help: "More", enabled: value < range.upperBound, inRow: true) { onChange(min(range.upperBound, value + step)) }
-        }
     }
 }
 

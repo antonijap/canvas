@@ -148,7 +148,7 @@ struct PagesSection: View {
                 HStack(spacing: 8) {
                     Image(systemName: "doc").symbolRenderingMode(.hierarchical)
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.mutedFg).frame(width: 16)
-                    TextField("Page name", text: $draft)
+                    TextField("Page name", text: $draft, prompt: Text("Page name").foregroundStyle(Palette.placeholder))
                         .textFieldStyle(.plain).font(SidebarStyle.text).foregroundStyle(Palette.fg)
                         .focused($focused)
                 }

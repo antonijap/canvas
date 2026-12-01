@@ -101,36 +101,6 @@ struct CanvasOnlyTag: View {
     }
 }
 
-/// A row of text choices, one selected (SegmentedIcons with words).
-struct TextSegments<Tag: Hashable>: View {
-    let items: [(title: String, tag: Tag)]
-    let selection: Tag?
-    var enabled = true
-    var showsTrack = true
-    let onSelect: (Tag) -> Void
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { i in
-                let item = items[i]
-                Button { onSelect(item.tag) } label: {
-                    Text(item.title).font(Typography.micro).lineLimit(1).minimumScaleFactor(0.85).qaText(item.title)
-                        .foregroundStyle(selection == item.tag ? Palette.fg : Palette.mutedFg)
-                        .frame(maxWidth: .infinity).frame(height: Metric.field - 4)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous)
-                            .fill(selection == item.tag ? Palette.active : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == item.tag ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(showsTrack ? Palette.sidebarField : .clear))
-        .opacity(enabled ? 1 : 0.5).disabled(!enabled)
-    }
-}
-
 /// A chevron that opens a field's menu, the height of a field.
 private struct FieldMenu<Items: View>: View {
     var help = ""
@@ -185,7 +155,7 @@ struct LayoutPositionFields: View {
             coordinate("x", placed ? probe.offset.map { Double($0.x) } : num(n["x"]), placed: placed, flip: placed || multi ? 0 : flipShift("flipX", "width"))
             coordinate("y", placed ? probe.offset.map { Double($0.y) } : num(n["y"]), placed: placed, flip: placed || multi ? 0 : flipShift("flipY", "height"))
             if parentFlows {
-                ToggleIcons(items: [("pin", !placed, placed ? "Ignore auto layout" : "Ignore auto layout (on): placed by X and Y")],
+                SegmentedIcons(toggleItems: [("pin", !placed, placed ? "Ignore auto layout" : "Ignore auto layout (on): placed by X and Y")],
                             enabled: editable && (!placed || probe.offset != nil)) { _, on in
                     if on, let o = probe.offset {
                         // Leaves the flow where it is drawn now: its x/y inside the frame.
@@ -423,7 +393,7 @@ struct AutoLayoutSection: View {
                            selection: mixed("layout") ? nil : flow, enabled: editable) { f in
                 if f != flow || mixed("layout") { model.apply(L.setFlow(n, f)) }
             }
-            ToggleIcons(items: [("arrow.turn.down.left", L.wraps(n), "Wrap")], enabled: editable) { _, v in model.layoutSettings(s, v ? ["wrap": true] : ["wrap": nil, "crossGap": nil, "crossAuto": nil]) }
+            SegmentedIcons(toggleItems: [("arrow.turn.down.left", L.wraps(n), "Wrap")], enabled: editable) { _, v in model.layoutSettings(s, v ? ["wrap": true] : ["wrap": nil, "crossGap": nil, "crossAuto": nil]) }
                 .frame(width: Metric.field + 16)
         }
     }
@@ -561,12 +531,18 @@ struct AutoLayoutSection: View {
                       onDetach: { if let d = tokenNumber(name) { write(.num(d)) } })
                 .help(help)
         } else {
-            PadNumberField(model: model, symbol: symbol, value: v?.number, placeholder: v == nil ? "Mixed" : "",
-                           enabled: editable, highlighted: allSides,
-                           onCommit: { write(.num($0)) },
-                           onList: { vals in model.update(["padding": L.setPaddingList(n["padding"], vals)]); allSides = false },
-                           onBind: { write(.token("$" + $0)) },
-                           onCmdClick: { allSides = true })
+            NumberField(prefix: "", symbol: symbol, value: v?.number, placeholder: v == nil ? "Mixed" : "",
+                        enabled: editable, minimum: 0, defaultValue: 0, highlighted: allSides,
+                        writesUnchanged: allSides, recordsRelative: false, onText: { text in
+                guard let values = L.paddingList(text) else { return false }
+                model.update(["padding": L.setPaddingList(n["padding"], values)])
+                allSides = false
+                return true
+            }) { write(.num($0)) }
+                .simultaneousGesture(TapGesture().onEnded {
+                    if NSEvent.modifierFlags.contains(.command) { allSides = true }
+                })
+                .modifier(BindOnHover(model: model, enabled: editable, onBind: { write(.token("$" + $0)) }))
                 .help(help + ". Cmd+click for all sides; type 1,2,3,4 for top, right, bottom, left.")
         }
     }
@@ -585,12 +561,12 @@ struct AutoLayoutSection: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Auto layout settings").font(Typography.label).foregroundStyle(Palette.fg)
             settingRow("Strokes") {
-                TextSegments(items: [("Included", true), ("Excluded", false)], selection: mixed("layoutIncludeStroke") ? nil : L.strokesIncluded(n), enabled: editable) { v in
+                SegmentedIcons(textItems: [("Included", true), ("Excluded", false)], selection: mixed("layoutIncludeStroke") ? nil : L.strokesIncluded(n), enabled: editable) { v in
                     if v { model.update(["layoutIncludeStroke": true]) } else { model.update([:], remove: ["layoutIncludeStroke"]) }
                 }
             }
             settingRow("Canvas stacking", tag: L.firstOnTop(n) ? "first on top stacking" : nil) {
-                TextSegments(items: [("First on top", true), ("Last on top", false)], selection: L.firstOnTop(n), enabled: editable) { v in
+                SegmentedIcons(textItems: [("First on top", true), ("Last on top", false)], selection: L.firstOnTop(n), enabled: editable) { v in
                     model.layoutSettings(s, ["stacking": v ? "first" : nil])
                 }
             }
@@ -601,7 +577,7 @@ struct AutoLayoutSection: View {
                 }
             }
             settingRow("Auto gap spacing", tag: L.gapMode(n) == .evenly ? "space evenly" : nil) {
-                TextSegments(items: L.GapMode.allCases.map { ($0.title.replacingOccurrences(of: "Space ", with: "").capitalized, $0) },
+                SegmentedIcons(textItems: L.GapMode.allCases.map { ($0.title.replacingOccurrences(of: "Space ", with: "").capitalized, $0) },
                              selection: L.gapMode(n), enabled: editable && L.gapMode(n) != nil) { m in
                     model.layoutSettings(s, ["gapMode": m.rawValue])
                 }
@@ -714,79 +690,5 @@ private struct AlignmentBox: View {
             }
             .frame(width: 12, height: 12, alignment: Alignment(horizontal: .center, vertical: align))
         }
-    }
-}
-
-// MARK: padding field
-
-/// A padding number: scrubs, steps and takes arithmetic like every number field, plus "1,2,3,4" (top, right,
-/// bottom, left) and Cmd+click to edit every side at once. Binds a token on hover.
-private struct PadNumberField: View {
-    @ObservedObject var model: CanvasModel
-    let symbol: String
-    let value: Double?
-    var placeholder = ""
-    let enabled: Bool
-    let highlighted: Bool
-    let onCommit: (Double) -> Void
-    let onList: ([Double]) -> Void
-    let onBind: (String) -> Void
-    let onCmdClick: () -> Void
-    @Environment(\.editTarget) private var target
-    @State private var text = ""
-    @State private var draft = FieldDraft()
-    @State private var scrub: ScrubSession?
-    @State private var hovering = false
-    @State private var picking = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        FieldBox(disabled: !enabled) {
-            ScrubHandle(enabled: enabled && value != nil, begin: {
-                scrub = ScrubSession(start: NumericInput.evaluate(text, current: value) ?? value ?? 0, min: 0, max: nil, write: onCommit)
-            }, move: { dx, step in if let s = scrub { text = NumberField.format(s.move(dx, step: step)) } },
-               end: { scrub?.end(); scrub = nil }) {
-                Image(systemName: symbol).glyph(11).foregroundStyle(highlighted ? Palette.sel : Palette.mutedFg)
-            }
-            .padding(.leading, -4).padding(.trailing, -2)
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain).font(Typography.body).monospacedDigit()
-                .focused($focused).disabled(!enabled)
-                .onSubmit(commit)
-                .modifier(NumericKeys(text: $text, current: { value }, min: 0, max: nil,
-                                      apply: { v in if enabled { onCommit(v) } }, revert: { sync(); focused = false }))
-        }
-        .overlay(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).stroke(Palette.sel, lineWidth: highlighted ? 1 : 0))
-        .overlay { OptionScrub(enabled: enabled && value != nil, begin: {
-            scrub = ScrubSession(start: NumericInput.evaluate(text, current: value) ?? value ?? 0, min: 0, max: nil, write: onCommit)
-        }, move: { dx, step, speed in if let s = scrub { text = NumberField.format(s.move(dx, step: step, speed: speed)) } },
-           end: { scrub?.end(); scrub = nil }) }
-        .simultaneousGesture(TapGesture().onEnded { if NSEvent.modifierFlags.contains(.command) { onCmdClick() } })
-        .modifier(BindOnHover(model: model, enabled: enabled, hovering: $hovering, picking: $picking, onBind: onBind))
-        .modifier(FieldValueMenu.number(value, enabled: enabled, defaultValue: 0) { raw in
-            let v = NumericInput.clean(max(0, raw))
-            text = NumberField.format(v)
-            draft.show(text, for: target)
-            if v != value || highlighted { onCommit(v) }
-        })
-        .onAppear(perform: sync)
-        .onChange(of: value) { _, _ in if (!focused || !draft.edited(text)) && scrub == nil { sync() } }
-        .onChange(of: target) { _, _ in if scrub == nil { sync() } }
-        .onChange(of: focused) { _, f in if !f { commit() } }
-    }
-
-    private func sync() { text = value.map(NumberField.format) ?? ""; draft.show(text, for: target) }
-
-    private func commit() {
-        guard draft.commits(text, target: target) else { sync(); return }
-        guard enabled else { sync(); return }
-        if let list = LayoutLogic.paddingList(text) { onList(list); return }
-        guard let raw = NumericInput.evaluate(text, current: value) else { sync(); return }
-        let v = NumericInput.clean(max(0, raw))
-        // The same number with every side picked still writes: the other sides take it.
-        guard v != value || highlighted else { sync(); return }
-        text = NumberField.format(v)
-        draft.show(text, for: target)
-        onCommit(v)
     }
 }

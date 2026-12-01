@@ -180,11 +180,9 @@ struct CloudFilesView: View {
             Text(HomeLogic.cloudName(entry)).font(Typography.display).lineLimit(1).frame(height: 22).foregroundStyle(Palette.fg).qaText(HomeLogic.cloudName(entry))
             Spacer(minLength: 8)
             if !files.isEmpty {
-                FieldBox {
-                    Image(systemName: "magnifyingglass").glyph(GlyphSize.field).foregroundStyle(Palette.mutedFg)
-                    TextField("Search files", text: $query).textFieldStyle(.plain).font(Typography.label).lineLimit(1)
-                        .accessibilityLabel("Search Cloud files")
-                }.frame(width: 180, height: Metric.field).qaID("cloud-files-search", label: "Search files")
+                SearchField(prompt: "Search files", text: $query, size: .compact, font: Typography.label,
+                            fill: Palette.field, accessibilityTitle: "Search Cloud files")
+                    .frame(width: 180).qaID("cloud-files-search", label: "Search files")
             }
             if canEdit {
                 FieldButton(title: "New file", symbol: "plus", style: .prominent) { account.newFile(model, in: entry) }
@@ -258,7 +256,7 @@ struct CloudFilesView: View {
         .contentShape(Rectangle())
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $targeted, perform: drop)
         .alert("Rename File", isPresented: Binding(get: { renameItem != nil }, set: { if !$0 { renameItem = nil } }), presenting: renameItem) { item in
-            TextField("Name", text: $renameDraft)
+            TextField("Name", text: $renameDraft, prompt: Text("Name").foregroundStyle(Palette.placeholder))
             Button("Cancel", role: .cancel) {}
             Button("Rename") {
                 let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)

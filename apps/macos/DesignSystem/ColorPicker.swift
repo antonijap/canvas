@@ -65,7 +65,7 @@ struct ColorPickerPopover: View {
                 }
                 BeforeAfterSwatch(before: original, after: rgba) { set(original, commit: true) }
             }
-            ColorModeTabs(mode: $mode)
+            SegmentedIcons(textItems: ColorInputMode.allCases.map { ($0.rawValue, $0) }, selection: mode, compact: true) { mode = $0 }
             ColorInputs(mode: mode, color: rgba, hsv: hsv) { c, keepHue in set(c, commit: true, keepHue: keepHue) }
             if let bg = background { ContrastLine(color: rgba, background: bg) }
             Rectangle().fill(Palette.stroke).frame(height: 1).padding(.horizontal, -12)
@@ -349,26 +349,6 @@ private struct BeforeAfterSwatch: View {
 enum ColorInputMode: String, CaseIterable, Identifiable {
     case hex = "Hex", rgb = "RGB", hsl = "HSL", oklch = "OKLCH"
     var id: String { rawValue }
-}
-
-private struct ColorModeTabs: View {
-    @Binding var mode: ColorInputMode
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(ColorInputMode.allCases) { m in
-                Button { mode = m } label: {
-                    Text(m.rawValue).font(Typography.micro).fontWeight(mode == m ? .semibold : .regular)
-                        .foregroundStyle(mode == m ? Palette.fg : Palette.mutedFg)
-                        .frame(maxWidth: .infinity).frame(height: 20)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous).fill(mode == m ? Palette.active : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.field))
-    }
 }
 
 /// The fields for one mode. `set(color, keepHue)` applies a new colour; keepHue is true when the edit did not touch hue.

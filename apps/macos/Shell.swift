@@ -887,16 +887,9 @@ struct LeftColumn: View {
 
             VStack(spacing: 0) {
                 if section == .tokens && searchOpen {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Palette.mutedFg)
-                        TextField(searchPrompt, text: $query).textFieldStyle(.plain)
-                            .font(SidebarStyle.text).focused($searchFocused).qaText(searchPrompt)
-                            .onAppear { searchFocused = true }
-                            .onExitCommand { closeSearch(); model.focusCanvas() }
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(Palette.hover, in: RoundedRectangle(cornerRadius: 6))
+                    SearchField(prompt: searchPrompt, text: $query, size: .compact, font: SidebarStyle.text,
+                                focus: $searchFocused, onEscape: { closeSearch(); model.focusCanvas() })
+                    .onAppear { searchFocused = true }
                     .padding(.horizontal, 8).padding(.bottom, 4)
                 }
                 // The opening preview can show saved rows before the live list arrives.
@@ -1070,8 +1063,9 @@ private struct SidePanel: View {
                             }
                         }
                     case .tokens:
-                        TextSegments(items: [("Text", TokenTab.text), ("Variables", .variables), ("Fonts", .fonts)],
-                                     selection: tokenTab, showsTrack: false) { tokenTab = $0 }
+                        SegmentedIcons(textItems: [("Text", TokenTab.text), ("Variables", .variables), ("Fonts", .fonts)],
+                                     selection: tokenTab) { tokenTab = $0 }
+                            .environment(\.fieldFill, .clear)
                             .padding(.horizontal, 4).padding(.bottom, 6)
                         switch tokenTab {
                         case .text: TokenLibrary(model: model, styles: true, query: query)

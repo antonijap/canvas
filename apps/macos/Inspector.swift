@@ -74,20 +74,6 @@ private struct PageInspector: View {
         model.setPagePattern(pattern, page: page.id)
     }
 
-    private func modeButton(_ label: String, blueprint: Bool) -> some View {
-        let selected = (page.pattern != nil) == blueprint
-        return Button {
-            guard !selected else { return }
-            model.setPagePattern(blueprint ? BlueprintPattern() : nil, page: page.id)
-        } label: {
-            Text(label).font(Typography.label).frame(maxWidth: .infinity).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: Metric.radiusField).fill(selected ? Palette.active : .clear))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .qaID(blueprint ? "page-blueprint" : "page-color")
-    }
-
     private func gridNumber(_ label: String, key: WritableKeyPath<BlueprintPattern, Int>, value: Int, min: Double, max: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(Typography.label).foregroundStyle(Palette.mutedFg).qaText(label)
@@ -186,12 +172,13 @@ private struct PageInspector: View {
                 }
                 .inspectorActionColumn()
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 2) {
-                        modeButton("Color", blueprint: false)
-                        modeButton("Blueprint", blueprint: true)
+                    SegmentedIcons(segments: [
+                        .init(content: .text("Color"), tag: false, label: "Color", qaID: "page-color"),
+                        .init(content: .text("Blueprint"), tag: true, label: "Blueprint", qaID: "page-blueprint")
+                    ], selected: [page.pattern != nil], textFont: Typography.label) { blueprint in
+                        guard (page.pattern != nil) != blueprint else { return }
+                        model.setPagePattern(blueprint ? BlueprintPattern() : nil, page: page.id)
                     }
-                    .padding(2)
-                    .background(RoundedRectangle(cornerRadius: Metric.radiusField).fill(Palette.sidebarField))
                     if let pattern = page.pattern { gridControls(pattern) }
                 }
                 .disabled(model.isCloudFile)
@@ -422,10 +409,11 @@ struct InspectorBody: View {
                             onRelative: { model.relativeEach("rotation", $0) },
                             normalize: FieldMath.angle, defaultValue: 0) { model.update(["rotation": $0]) }
                     .help("Rotation").qaID("rotation-value")
-                ToggleIcons(items: [("arrow.left.and.right.righttriangle.left.righttriangle.right", n["flipX"] as? Bool == true, "Flip horizontal"),
-                                    ("arrow.up.and.down.righttriangle.up.righttriangle.down", n["flipY"] as? Bool == true, "Flip vertical")],
-                            enabled: structural) { i, on in
-                    let key = i == 0 ? "flipX" : "flipY"
+                SegmentedIcons(toggleItems: [
+                    ("arrow.left.and.right.righttriangle.left.righttriangle.right", n["flipX"] as? Bool == true, "Flip horizontal"),
+                    ("arrow.up.and.down.righttriangle.up.righttriangle.down", n["flipY"] as? Bool == true, "Flip vertical")
+                ], enabled: structural) { index, on in
+                    let key = index == 0 ? "flipX" : "flipY"
                     if on { model.update([key: true]) } else { model.update([:], remove: [key]) }
                 }
             }
@@ -452,7 +440,10 @@ struct InspectorBody: View {
             // Evenly spaced layers (a smart selection): the space between them, two fields (src/page/smart.js).
             if multi, let sp = model.smartSpacing { smartSpacingFields(sp) }
             // Scale: the layer and everything inside it by a percent, one step (src/page/live.js scaleBy; K on the canvas).
-            ScaleField(enabled: structural) { f in model.run("{cmd:'scale',factor:\(f)}") }
+            NumberField(prefix: "", symbol: "arrow.up.left.and.arrow.down.right", value: 100, suffix: "%",
+                        enabled: structural, minimum: 1, maximum: 10000, style: .scale) { percent in
+                model.run("{cmd:'scale',factor:\(percent / 100)}")
+            }
                 .help("Scale layer and contents  K")
             if isText {
                 Text("Resizing").font(Typography.micro).foregroundStyle(Palette.mutedFg)
@@ -623,7 +614,7 @@ struct InspectorBody: View {
                         numberToken("letterSpacing", symbol: "textformat.characters.arrow.left.and.right", suffix: "px").help("Letter spacing")
                     }
                 } else {
-                    TrackingField(value: num(n["letterSpacing"]), size: fontSize,
+                    LetterSpacingControl(value: num(n["letterSpacing"]), size: fontSize,
                                   family: family, auto: auto, enabled: editable, onManual: manualTracking, onAuto: { on in
                         // Off keeps the computed value as your own, so the text does not jump.
                         if on { model.update(["metadata": AutoTracking.metadata(n["metadata"], on: true) ?? [:]]) } else { manualTracking(num(n["letterSpacing"]) ?? 0) }
@@ -877,18 +868,8 @@ struct FontPicker: View {
     var body: some View {
         let list = shown
         VStack(spacing: 6) {
-            HStack(spacing: SearchField.labelGap) {
-                Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
-                TextField("Search \(fonts.families.count) fonts", text: $query)
-                    .textFieldStyle(.plain).font(Typography.body).focused($searchFocused)
-                    .onSubmit(choose)
-                    .onKeyPress(.downArrow) { move(1); return .handled }
-                    .onKeyPress(.upArrow) { move(-1); return .handled }
-                    .onKeyPress(.escape) { close(); return .handled }
-            }
-            .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
-            .padding(.trailing, PillPadding.text(height: Metric.control, base: SearchField.base)).frame(height: Metric.control)
-            .background(Capsule().fill(Palette.hover))
+            SearchField(prompt: "Search \(fonts.families.count) fonts", text: $query, focus: $searchFocused,
+                        onMove: move, onEscape: close, onSubmit: choose)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -1026,67 +1007,6 @@ struct HexField: View {
     }
 }
 
-/// Independent on/off icons in one well (flip horizontal, flip vertical).
-struct ToggleIcons: View {
-    let items: [(symbol: String, on: Bool, help: String)]
-    var enabled = true
-    let onToggle: (Int, Bool) -> Void
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { i in
-                let item = items[i]
-                Button { onToggle(i, !item.on) } label: {
-                    Image(systemName: item.symbol).glyph(12)
-                        .foregroundStyle(item.on ? Palette.fg : Palette.mutedFg)
-                        .frame(maxWidth: .infinity).frame(height: Metric.field - 4)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous).fill(item.on ? Palette.active : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help(item.help)
-                .accessibilityLabel(item.help)
-                .accessibilityValue(item.on ? "On" : "Off")
-                .accessibilityAddTraits(item.on ? [.isToggle, .isSelected] : .isToggle)
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.sidebarField))
-        .opacity(enabled ? 1 : 0.5).disabled(!enabled)
-    }
-}
-
-/// A percent applied once to the selection and everything inside it, then back to 100%. No scrubbing: each
-/// change would scale again on top of the last.
-private struct ScaleField: View {
-    let enabled: Bool
-    let apply: (Double) -> Void
-    @State private var text = "100"
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        FieldBox(disabled: !enabled) {
-            Image(systemName: "arrow.up.left.and.arrow.down.right").glyph(11).foregroundStyle(Palette.mutedFg)
-            TextField("100", text: $text)
-                .textFieldStyle(.plain).font(Typography.body).monospacedDigit()
-                .focused($focused).disabled(!enabled)
-                .onSubmit(commit)
-            Text("%").font(Typography.micro).foregroundStyle(Palette.mutedFg)
-        }
-        .modifier(FieldValueMenu.number(100, enabled: enabled, suffix: "%") { raw in
-            let v = NumericInput.clean(NumericInput.clamp(raw, 1, 10000))
-            if v != 100 { apply(v / 100) }
-        })
-        .onChange(of: focused) { _, f in if !f { text = "100" } }
-    }
-
-    private func commit() {
-        defer { text = "100" }
-        guard enabled, let raw = NumericInput.evaluate(text.replacingOccurrences(of: "%", with: ""), current: 100) else { return }
-        let v = NumericInput.clean(NumericInput.clamp(raw, 1, 10000))
-        if v != 100 { apply(v / 100) }
-    }
-}
-
 // MARK: arrange
 
 /// Two or more layers or boards: align (six ways), distribute and tidy up, as two rows of icon buttons in a field
@@ -1100,9 +1020,9 @@ struct ArrangeSection: View {
     var body: some View {
         InspectorSection(title: "Arrange") {
             HStack(spacing: 8) {
-                ArrangeButtons(actions: ArrangeActions.align, s: s, run: run)
+                buttons(ArrangeActions.align)
                     .frame(width: (Metric.propsWidth - 24 - 8) * 2 / 3)
-                ArrangeButtons(actions: ArrangeActions.spread, s: s, run: run)
+                buttons(ArrangeActions.spread)
             }
             if let note = ArrangeActions.blockedNote(count: s.ids.count, free: s.free) {
                 Text(note).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(note)
@@ -1111,47 +1031,16 @@ struct ArrangeSection: View {
         }
     }
 
+    private func buttons(_ actions: [ArrangeActions.Action]) -> some View {
+        SegmentedIcons(segments: actions.enumerated().map { index, action in
+            .init(content: .icon(action.symbol), tag: index, label: action.title, help: ArrangeActions.help(action),
+                  enabled: ArrangeActions.enabled(action, count: s.ids.count, free: s.free),
+                  qaID: "arrange", qaLabel: action.op)
+        }) { run(actions[$0]) }
+    }
+
     private func run(_ a: ArrangeActions.Action) {
         let toParent = a.op.hasPrefix("align-") && NSEvent.modifierFlags.contains(.shift)
         model.run("{cmd:'shortcut',op:'\(a.op)\(toParent ? ":parent" : "")'}")
-    }
-}
-
-private struct ArrangeButtons: View {
-    let actions: [ArrangeActions.Action]
-    let s: Selection
-    let run: (ArrangeActions.Action) -> Void
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(actions, id: \.op) { a in
-                ArrangeButton(action: a, enabled: ArrangeActions.enabled(a, count: s.ids.count, free: s.free)) { run(a) }
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.sidebarField))
-    }
-}
-
-private struct ArrangeButton: View {
-    let action: ArrangeActions.Action
-    let enabled: Bool
-    let tap: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous)
-        Button(action: tap) {
-            Image(systemName: action.symbol).glyph(12)
-                .foregroundStyle(hovering && enabled ? Palette.fg : Palette.mutedFg)
-                .frame(maxWidth: .infinity).frame(height: Metric.field - 4)
-                .background(shape.fill(hovering && enabled ? Palette.active : .clear))
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain).help(ArrangeActions.help(action))
-        .opacity(enabled ? 1 : 0.4).disabled(!enabled)
-        .accessibilityLabel(action.title)
-        .qaID("arrange", label: action.op)
-        .onHover { h in withAnimation(Motion.fast) { hovering = h } }
     }
 }

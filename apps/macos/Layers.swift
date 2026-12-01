@@ -506,7 +506,7 @@ struct LayerRowView: View, Equatable {
             disclosure
             icon.frame(width: 16).padding(.trailing, 6)
             if editing {
-                TextField("Layer name", text: $draft)
+                TextField("Layer name", text: $draft, prompt: Text("Layer name").foregroundStyle(Palette.placeholder))
                     .textFieldStyle(.plain).font(SidebarStyle.text).foregroundStyle(Palette.fg)
                     .focused($focused)
                     .onAppear { draft = row.name; DispatchQueue.main.async { focused = true } }
@@ -744,8 +744,9 @@ private struct BatchRenamePanel: View {
     @State private var start = ""
     /// Match is out of the way until asked for; hiding it again clears it, so nothing unseen changes the result.
     @State private var showMatch = false
-    @FocusState private var focus: Field?
-    enum Field: Hashable { case match, to, start }
+    @FocusState private var matchFocused: Bool
+    @FocusState private var toFocused: Bool
+    @FocusState private var startFocused: Bool
 
     private var startValue: Int? { Int(start.trimmingCharacters(in: .whitespaces)) }
     private var preview: [BatchRename.Change] { BatchRename.preview(names, match: match, to: to, start: startValue, limit: 5) }
@@ -754,10 +755,14 @@ private struct BatchRenamePanel: View {
         GlassIsland(padding: Metric.islandPad, dense: true) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    field("New name", $to, .to, label: "Rename to")
+                    TextInputField(placeholder: "New name", text: $to, focus: $toFocused,
+                                   accessibilityTitle: "Rename to", onSubmit: apply, onEscape: close)
                     FieldButton(title: "Rename", symbol: nil, style: .prominent, action: apply).fixedSize()
                 }
-                if showMatch { field("Match: text or a pattern", $match, .match, label: "Match") }
+                if showMatch {
+                    TextInputField(placeholder: "Match: text or a pattern", text: $match, focus: $matchFocused,
+                                   accessibilityTitle: "Match", onSubmit: apply, onEscape: close)
+                }
                 HStack(spacing: 6) {
                     InsertPill(title: "Current name") { insert("$&") }
                     InsertPill(title: "Number \u{2191}") { insert("$n") }
@@ -766,11 +771,9 @@ private struct BatchRenamePanel: View {
                     if BatchRename.counts(to) {
                         Text(to.contains("$N") ? "Stop at" : "Start at").font(Typography.label).foregroundStyle(Palette.mutedFg)
                             .lineLimit(1).fixedSize()
-                        TextField("1", text: $start).textFieldStyle(.plain).font(Typography.label).focused($focus, equals: .start)
-                            .onSubmit(apply).onExitCommand { close() }.accessibilityLabel("Number to start from")
-                            .padding(.horizontal, PillPadding.text(height: Self.pill, base: 8))
-                            .frame(width: 48, height: Self.pill)
-                            .background(RoundedRectangle(cornerRadius: Self.pill / 2, style: .continuous).fill(Palette.field))
+                        TextInputField(placeholder: "1", text: $start, focus: $startFocused,
+                                       accessibilityTitle: "Number to start from", onSubmit: apply, onEscape: close)
+                            .frame(width: 48)
                     }
                     Button { toggleMatch() } label: {
                         Text(showMatch ? "Hide match" : "Match\u{2026}").font(Typography.label).foregroundStyle(Palette.mutedFg)
@@ -798,28 +801,21 @@ private struct BatchRenamePanel: View {
             .padding(8)
         }
         .frame(width: 480)
-        .onAppear { DispatchQueue.main.async { focus = .to } }
+        .onAppear { DispatchQueue.main.async { toFocused = true } }
         .onExitCommand { close() }
     }
 
     /// The inserts' and Match's height: one row, one height.
     private static let pill: CGFloat = 24
 
-    private func field(_ hint: String, _ text: Binding<String>, _ f: Field, label: String) -> some View {
-        FieldBox {
-            TextField(hint, text: text).textFieldStyle(.plain).font(Typography.body).focused($focus, equals: f)
-                .onSubmit(apply).onExitCommand { close() }.accessibilityLabel(label)
-        }
-    }
-
     private func insert(_ token: String) {
         to += token
-        focus = .to
+        toFocused = true
     }
 
     private func toggleMatch() {
         showMatch.toggle()
-        if showMatch { DispatchQueue.main.async { focus = .match } } else { match = ""; focus = .to }
+        if showMatch { DispatchQueue.main.async { matchFocused = true } } else { match = ""; toFocused = true }
     }
 
     private func close() { model.batchRename = nil; model.focusCanvas() }

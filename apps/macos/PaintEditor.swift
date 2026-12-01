@@ -462,22 +462,8 @@ struct PaintPopover: View {
 
     private var tabs: some View {
         let list: [Tab] = strokes ? [.solid, .gradient] : Tab.allCases
-        return HStack(spacing: 2) {
-            ForEach(list, id: \.self) { t in
-                Button { switchTo(t) } label: {
-                    Text(t.rawValue).font(Typography.micro).fontWeight(tab == t ? .semibold : .regular)
-                        .foregroundStyle(tab == t ? Palette.fg : Palette.mutedFg)
-                        // Each word whole ("Gradient" is the longest), the room left shared out.
-                        .lineLimit(1).fixedSize().padding(.horizontal, 4)
-                        .frame(maxWidth: .infinity).frame(height: 20)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous).fill(tab == t ? Palette.active : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel(t.rawValue).accessibilityAddTraits(tab == t ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.field))
+        return SegmentedIcons(textItems: list.map { ($0.rawValue, $0) }, selection: tab,
+                              compact: true, fixedLabels: true, onSelect: switchTo)
     }
 
     private var blendMenu: some View {

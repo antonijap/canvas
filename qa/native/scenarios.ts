@@ -1087,11 +1087,13 @@ sc("settings", "Settings > General > Comments: Your name in comments starts as t
   const field = await t.mark({ id: "comment-name", window: "settings" }, 4000);
   await t.click(center(field), { window: "settings" });
   await t.key("a", ["cmd"], { window: "settings" });
-  await t.type("Ana QA", { window: "settings" });
-  await t.waitState((s) => s.prefs.commentName === "Ana QA", "the name to change");
+  await t.type("Anna", { window: "settings" });
+  t.eq((await t.state()).prefs.commentName, full, "typing leaves the saved name in place");
+  await t.key("Return", [], { window: "settings" });
+  await t.waitState((s) => s.prefs.commentName === "Anna", "the name to save on Return");
   const read = (key: string) => { try { return execFileSync("defaults", ["read", t.app.bundleId, key], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
-  for (let i = 0; i < 30 && read("canvas.settings.commentName") !== "Ana QA"; i++) await sleep(150);
-  t.eq(read("canvas.settings.commentName"), "Ana QA", "the name is stored");
+  for (let i = 0; i < 30 && read("canvas.settings.commentName") !== "Anna"; i++) await sleep(150);
+  t.eq(read("canvas.settings.commentName"), "Anna", "the name is stored");
   await t.shot(`${process.cwd()}/qa/out/native/settings-general-comments.png`, "settings");
 });
 

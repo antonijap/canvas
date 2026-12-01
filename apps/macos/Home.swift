@@ -297,11 +297,8 @@ struct HomeSidebar: View {
         VStack(spacing: 2) {
             // Nothing to search before the first file: Recents is the first row, level with the main view's title.
             if HomeLogic.showsSearch(files: store.recents.count + model.prefs.clouds.count, query: store.query) {
-                FieldBox {
-                    Image(systemName: "magnifyingglass").glyph(GlyphSize.field).foregroundStyle(Palette.mutedFg)
-                    TextField(model.prefs.clouds.isEmpty ? "Search files" : "Search files and Clouds", text: $store.query).textFieldStyle(.plain).font(Typography.body)
-                        .qaText("Search files")
-                }
+                SearchField(prompt: model.prefs.clouds.isEmpty ? "Search files" : "Search files and Clouds",
+                            text: $store.query, size: .compact, fill: Palette.field, qaLabel: "Search files")
                 .qaID("home-search", label: "Search files")
                 .padding(.bottom, 8)
             }
@@ -723,7 +720,7 @@ private struct HomeCardView: View {
             }
         }
         .alert("Rename File", isPresented: $renaming) {
-            TextField("Name", text: $draft)
+            TextField("Name", text: $draft, prompt: Text("Name").foregroundStyle(Palette.placeholder))
             Button("Cancel", role: .cancel) {}
             Button("Rename") { model.renameFile(card.path, to: draft) }
         }

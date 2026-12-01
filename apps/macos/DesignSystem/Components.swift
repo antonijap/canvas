@@ -545,7 +545,7 @@ struct ZoomField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             FieldBox {
-                TextField("Zoom", text: $text)
+                TextField("Zoom", text: $text, prompt: Text("Zoom").foregroundStyle(Palette.placeholder))
                     .textFieldStyle(.plain).font(Typography.body).monospacedDigit().foregroundStyle(bad ? Palette.danger : Palette.fg)
                     .focused($focused)
                     .onSubmit(commit)
@@ -766,22 +766,6 @@ struct MissingTag: View {
     }
 }
 
-struct SearchField: View {
-    static let base: CGFloat = 12
-    static let labelGap = PillPadding.gap(height: Metric.control, horizontal: base, font: Typography.bodyFont)
-    let prompt: String
-    @Binding var text: String
-    var body: some View {
-        HStack(spacing: Self.labelGap) {
-            Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
-            TextField(prompt, text: $text).textFieldStyle(.plain).font(Typography.body).qaText(prompt)
-        }
-        .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
-        .padding(.trailing, PillPadding.text(height: Metric.control, base: Self.base)).frame(height: Metric.control)
-        .background(Capsule().fill(Palette.hover))
-    }
-}
-
 // MARK: Inspector controls (the property panel's sections, rows and fields)
 
 /// A panel section: hairline above, a title with an optional trailing control, then its fields.
@@ -944,161 +928,9 @@ private struct FieldMenuArea: NSViewRepresentable {
 
 extension FieldValueMenu where Value == Double {
     static func number(_ value: Double?, enabled: Bool, defaultValue: Double? = nil, suffix: String = "",
-                       apply: @escaping (Double) -> Void) -> Self {
-        Self(value: value, enabled: enabled, defaultValue: defaultValue, format: {
-            let text = String($0)
-            return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
-        }, parse: {
-            var text = $0.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !suffix.isEmpty && text.hasSuffix(suffix) { text = String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces) }
-            guard let number = Double(text), number.isFinite else { return nil }
-            return number
-        }, apply: apply)
-    }
-}
-
-/// A number with a prefix glyph or letter. The glyph scrubs (drag left and right), Up and Down step,
-/// Return or leaving commits, Esc reverts, the text takes arithmetic (see NumericInput). A value the
-/// file does not hold (auto size, layout-driven position) shows as a disabled placeholder.
-struct NumberField: View {
-    let prefix: String
-    var symbol: String?
-    var value: Double?
-    /// What the field shows without a value: "Mixed", "Auto", or nothing (a value the file leaves to layout).
-    var placeholder = ""
-    var suffix = ""
-    var enabled = true
-    var minimum: Double?
-    var maximum: Double?
-    /// Up/Down while the field reads "Mixed": the step, for each layer to take from its own value.
-    var onStep: ((Double) -> Void)? = nil
-    /// "+10", "*2" or "/2" typed while the field reads "Mixed": each layer takes it from its own value.
-    var onRelative: ((String) -> Void)? = nil
-    /// Applied to a typed or stepped value before it is written (rotation normalises to -180...180).
-    var normalize: ((Double) -> Double)? = nil
-    var defaultValue: Double? = nil
-    let onCommit: (Double) -> Void
-    @Environment(\.editTarget) private var target
-    @Environment(\.bindButtonShown) private var bindShown
-    @State private var text = ""
-    @State private var draft = FieldDraft()
-    @State private var scrub: ScrubSession?
-    @FocusState private var focused: Bool
-
-    /// No value and no word for why: a value the file leaves to layout, nothing to type over.
-    private var blank: Bool { value == nil && placeholder.isEmpty }
-    private var live: Bool { enabled && !blank }
-    /// No glyph and no letter (a fill's opacity): the suffix is the scrub handle, so the number keeps the room.
-    private var bare: Bool { symbol == nil && prefix.isEmpty }
-
-    var body: some View {
-        FieldBox(disabled: !enabled || blank) {
-            // A "Mixed" field has no value to scrub from.
-            if !bare {
-                ScrubHandle(enabled: live && value != nil, begin: beginScrub, move: { dx, step in if let s = scrub { text = Self.format(s.move(dx, step: step)) } },
-                            end: { scrub?.end(); scrub = nil }) {
-                    if let symbol { Image(systemName: symbol).glyph(11).foregroundStyle(Palette.mutedFg).qaID("field-glyph", label: symbol) }
-                    else { Text(prefix).font(Typography.micro).foregroundStyle(Palette.mutedFg) }
-                }
-                .padding(.leading, -4).padding(.trailing, -2)
-            }
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain).font(Typography.body).monospacedDigit()
-                .focused($focused).disabled(!enabled)
-                .onSubmit(commit)
-                .modifier(NumericKeys(text: $text, current: { value }, min: minimum, max: maximum, step: enabled && value == nil ? onStep : nil,
-                                      apply: { v in if live { onCommit(normalize?(v) ?? v) } }, revert: { sync(); focused = false }))
-                .layoutPriority(1)
-            if !suffix.isEmpty {
-                if bare {
-                    ScrubHandle(enabled: live && value != nil, width: 10, begin: beginScrub, move: { dx, step in if let s = scrub { text = Self.format(s.move(dx, step: step)) } },
-                                end: { scrub?.end(); scrub = nil }) {
-                        Text(suffix).font(Typography.micro).foregroundStyle(Palette.mutedFg)
-                    }
-                } else {
-                    Text(suffix).font(Typography.micro).foregroundStyle(Palette.mutedFg).fixedSize()
-                        .opacity(bindShown ? 0 : 1)
-                }
-            }
-        }
-        .qaID("number-field")
-        .modifier(FieldValueMenu.number(value, enabled: live, defaultValue: defaultValue, suffix: suffix) { raw in
-            let v = NumericInput.clean(NumericInput.clamp(normalize?(raw) ?? raw, minimum, maximum))
-            text = Self.format(v)
-            draft.show(text, for: target)
-            if v != value { onCommit(v) }
-        })
-        // Option over the label or the input, then drag: a scrub with speed by height (NumericInput.swift).
-        .overlay { OptionScrub(enabled: live && value != nil, begin: beginScrub,
-                               move: { dx, step, speed in if let s = scrub { text = Self.format(s.move(dx, step: step, speed: speed)) } },
-                               end: { scrub?.end(); scrub = nil }) }
-        .onAppear(perform: sync)
-        // Untouched, the field follows the value even while focused (Undo with the field focused).
-        .onChange(of: value) { _, _ in if (!focused || !draft.edited(text)) && scrub == nil { sync() } }
-        // Another node selected while this field holds a draft: the draft was for the old one, drop it.
-        .onChange(of: target) { _, _ in if scrub == nil { sync() } }
-        .onChange(of: focused) { _, f in if !f { commit() } }
-    }
-
-    private func beginScrub() {
-        guard live else { return }
-        let start = NumericInput.evaluate(text, current: value) ?? value ?? 0
-        scrub = ScrubSession(start: start, min: minimum, max: maximum, write: onCommit)
-    }
-
-    private func sync() { text = value.map(Self.format) ?? ""; draft.show(text, for: target) }
-    private func commit() {
-        // Untouched (the display rounds: 12.345 shows as 12.35) or typed for another selection: nothing to write.
-        guard draft.commits(text, target: target) else { sync(); return }
-        let text0 = text
-        // "+10" on a Mixed field: every layer moves by 10 from where it is, not refused.
-        if enabled, value == nil, FieldMath.isRelative(text), let each = onRelative { each(text); sync(); return }
-        guard enabled, let raw = NumericInput.evaluate(text, current: value) else { sync(); return }
-        let v = NumericInput.clean(NumericInput.clamp(normalize?(raw) ?? raw, minimum, maximum))
-        guard v != value else { sync(); return }
-        text = Self.format(v)
-        draft.show(text, for: target)
-        // "+10" on one layer: the write says it was a change, not a value (Edit > Repeat does the same change).
-        EditGesture.relative = FieldMath.isRelative(text0) ? text0 : nil
-        defer { EditGesture.relative = nil }
-        onCommit(v)
-    }
-    static func format(_ v: Double) -> String {
-        guard v.isFinite else { return "" }
-        if v.rounded() == v { return abs(v) < 1e15 ? String(Int(v)) : String(format: "%.0f", v) }
-        return String(format: "%.2f", v).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
-    }
-}
-
-/// A row of icon choices, one selected (alignment, resizing, layout direction).
-struct SegmentedIcons<Tag: Hashable>: View {
-    let items: [(symbol: String, tag: Tag, help: String)]
-    let selection: Tag?
-    var enabled = true
-    let onSelect: (Tag) -> Void
-
-    @Environment(\.fieldFill) private var fieldFill
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { i in
-                let item = items[i]
-                Button { onSelect(item.tag) } label: {
-                    Image(systemName: item.symbol).glyph(12)
-                        .foregroundStyle(selection == item.tag ? Palette.fg : Palette.mutedFg)
-                        .frame(maxWidth: .infinity).frame(height: Metric.field - 4)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField - 2, style: .continuous)
-                            .fill(selection == item.tag ? Palette.active : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help(item.help)
-                .accessibilityLabel(item.help)
-                .accessibilityAddTraits(selection == item.tag ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(fieldFill))
-        .opacity(enabled ? 1 : 0.5).disabled(!enabled)
+                       style: NumberFieldStyle = .expression, apply: @escaping (Double) -> Void) -> Self {
+        Self(value: value, enabled: enabled, defaultValue: defaultValue, format: { style.formatForPaste($0) },
+             parse: { style.parsePaste($0, suffix: suffix) }, apply: apply)
     }
 }
 
@@ -1176,42 +1008,6 @@ struct MiniButton: View {
 }
 
 // MARK: Text inputs for widget settings
-
-/// A single-line text well. Commits on Return or when focus leaves, only if the text changed.
-struct TextInputField: View {
-    var placeholder = ""
-    let value: String
-    var enabled = true
-    var monospaced = false
-    let onCommit: (String) -> Void
-    /// The widget (or node) the text was typed for: a draft never goes to the card selected since (FieldDraft).
-    @Environment(\.editTarget) private var target
-    @State private var text = ""
-    @State private var draft = FieldDraft()
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        FieldBox(disabled: !enabled) {
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain).font(monospaced ? Typography.mono : Typography.body)
-                .focused($focused).disabled(!enabled)
-                .onSubmit(commit)
-        }
-        .accessibilityLabel(placeholder)
-        .onAppear(perform: sync)
-        .onChange(of: value) { _, _ in if !focused || !draft.edited(text) { sync() } }
-        .onChange(of: target) { _, _ in sync() }
-        .onChange(of: focused) { _, f in if !f { commit() } }
-    }
-
-    private func sync() { text = value; draft.show(text, for: target) }
-
-    private func commit() {
-        guard enabled, draft.commits(text, target: target), text != value else { sync(); return }
-        draft.show(text, for: target)
-        onCommit(text)
-    }
-}
 
 /// A multi-line text well. Return adds a line; focus leaving commits.
 struct TextAreaField: View {

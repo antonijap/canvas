@@ -281,29 +281,3 @@ struct OptionScrub: NSViewRepresentable {
         }
     }
 }
-
-/// The arrow keys, Esc and the value math every numeric text field takes. `apply` writes a value at once.
-struct NumericKeys: ViewModifier {
-    @Binding var text: String
-    let current: () -> Double?
-    var min: Double?
-    var max: Double?
-    /// A "Mixed" field: steps each layer from its own value (CanvasModel.stepEach) instead of doing nothing.
-    var step: ((Double) -> Void)? = nil
-    let apply: (Double) -> Void
-    let revert: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-                let d = NumericInput.step(press.modifiers) * (press.key == .upArrow ? 1 : -1)
-                // A "Mixed" field has no value to step from: each layer steps from its own.
-                guard let base = NumericInput.evaluate(text, current: current()) ?? current() else { step?(d); return .handled }
-                let v = NumericInput.clean(NumericInput.clamp(base + d, min, max))
-                text = NumberField.format(v)
-                apply(v)
-                return .handled
-            }
-            .onKeyPress(.escape) { revert(); return .handled }
-    }
-}

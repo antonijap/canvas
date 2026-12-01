@@ -522,6 +522,10 @@ struct FieldDraft: Equatable {
     private(set) var shown = ""
     mutating func show(_ text: String, for target: String?) { shown = text; self.target = target }
     func commits(_ text: String, target now: String?) -> Bool { text != shown && target == now }
+    func pending(_ text: String?, target now: String?) -> String? {
+        guard let text, commits(text, target: now) else { return nil }
+        return text
+    }
     /// The user typed since the field last showed a value: an outside change (undo, another editor) must not
     /// overwrite it. Untouched, the field follows the value even while focused.
     func edited(_ text: String) -> Bool { text != shown }

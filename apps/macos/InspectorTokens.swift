@@ -3,7 +3,7 @@
 // tokens library (type, then name family), with theme swatches, search and keyboard control. Choosing a token
 // rebinds the property, Detach writes the token's resolved value as a literal. Unbound properties get a small
 // token button. Every change goes through CanvasModel.update, the same path as any inspector edit.
-// TrackingField is letter spacing with Auto: the server computes the value (src/tracking.ts).
+// LetterSpacingControl is letter spacing with Auto: the server computes the value (src/tracking.ts).
 
 import SwiftUI
 
@@ -196,8 +196,10 @@ struct TokenNumberField: View {
 struct BindOnHover: ViewModifier {
     @ObservedObject var model: CanvasModel
     let enabled: Bool
-    @Binding var hovering: Bool
-    @Binding var picking: Bool
+    var hovering: Binding<Bool>? = nil
+    var picking: Binding<Bool>? = nil
+    @State private var ownHovering = false
+    @State private var ownPicking = false
     /// Room left at the trailing edge for the field's own control (the Auto badge).
     var trailing: CGFloat = 5
     /// The field draws the button in its own row (so the number never runs under it): only the hover is tracked here.
@@ -210,20 +212,23 @@ struct BindOnHover: ViewModifier {
     #endif
 
     func body(content: Content) -> some View {
+        let hover = hovering ?? $ownHovering
+        let picker = picking ?? $ownPicking
+        let shown = enabled && (hover.wrappedValue || picker.wrappedValue || BindQA.shown(qaFlag))
         content
-            .environment(\.bindButtonShown, !inline && enabled && (hovering || picking || BindQA.shown(qaFlag)))
+            .environment(\.bindButtonShown, !inline && shown)
             .overlay(alignment: .trailing) {
-                if !inline && enabled && (hovering || picking || BindQA.shown(qaFlag)) {
-                    TokenBindButton(model: model, kind: .number, open: $picking, inField: true, onPick: onBind)
+                if !inline && shown {
+                    TokenBindButton(model: model, kind: .number, open: picker, inField: true, onPick: onBind)
                         .padding(.trailing, trailing)
                         .transition(.opacity)
                 }
             }
             // The whole field counts, text and gaps included, not only what is drawn.
             .contentShape(Rectangle())
-            .onHover { h in withAnimation(Motion.fast) { hovering = h } }
+            .onHover { h in withAnimation(Motion.fast) { hover.wrappedValue = h } }
             // The bind button only shows on hover: VoiceOver and keyboard users reach it as an action instead.
-            .accessibilityAction(named: "Use a number token") { if enabled { picking = true } }
+            .accessibilityAction(named: "Use a number token") { if enabled { picker.wrappedValue = true } }
     }
 }
 
@@ -243,7 +248,7 @@ struct OptionalBind: ViewModifier {
     let onBind: ((String) -> Void)?
     /// Room the hover button keeps clear at the field's end, when it is drawn over the field.
     var trailing: CGFloat = 44
-    /// The field draws the button itself, in its row (TrackingField).
+    /// The field draws the button itself, in its row (LetterSpacingControl).
     var inline = false
 
     func body(content: Content) -> some View {
@@ -325,18 +330,8 @@ struct TokenPicker: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: SearchField.labelGap) {
-                Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
-                TextField("Search \(kind.noun) tokens", text: $query)
-                    .textFieldStyle(.plain).font(Typography.body).focused($searchFocused)
-                    .onSubmit(choose)
-                    .onKeyPress(.downArrow) { move(1); return .handled }
-                    .onKeyPress(.upArrow) { move(-1); return .handled }
-                    .onKeyPress(.escape) { close(); return .handled }
-            }
-            .padding(.leading, PillPadding.icon(height: Metric.control, icon: 12))
-            .padding(.trailing, PillPadding.text(height: Metric.control, base: SearchField.base)).frame(height: Metric.control)
-            .background(Capsule().fill(Palette.hover))
+            SearchField(prompt: "Search \(kind.noun) tokens", text: $query, focus: $searchFocused,
+                        onMove: move, onEscape: close, onSubmit: choose)
             if themed {
                 HStack(spacing: 4) {
                     Spacer(minLength: 0)
@@ -466,7 +461,7 @@ private struct TokenPickerRow: View {
 /// The letter spacing column: a label, then the value in px with the one Auto control at its end. In auto the
 /// field shows the computed value in blue and the Auto badge is filled; typing, scrubbing or an arrow key sets your
 /// own value, which turns auto off. Clicking the badge flips auto: off keeps the computed value as your own.
-struct TrackingField: View {
+struct LetterSpacingControl: View {
     let value: Double?
     let size: Double?
     let family: String
@@ -484,12 +479,6 @@ struct TrackingField: View {
     #else
     private let qaFlag = false
     #endif
-    @Environment(\.editTarget) private var target
-    @State private var text = ""
-    @State private var draft = FieldDraft()
-    @State private var scrub: ScrubSession?
-    @FocusState private var focused: Bool
-
     private var pxText: String { NumberField.format(value ?? 0) }
     private var canTurnOn: Bool { size != nil }
 
@@ -521,51 +510,20 @@ struct TrackingField: View {
                 .accessibilityValue(auto ? "On" : "Off")
                 .accessibilityAddTraits(.isToggle)
             }
-            FieldBox(disabled: !enabled) {
-                ScrubHandle(enabled: enabled, begin: { scrub = ScrubSession(start: NumericInput.evaluate(text, current: value) ?? value ?? 0, min: nil, max: nil, write: onManual) },
-                            move: { dx, step in if let s = scrub { text = NumberField.format(s.move(dx, step: step / 10)) } },
-                            end: { scrub?.end(); scrub = nil }) {
-                    // Small: at the other fields' glyph size this one is wider than its 18 pt handle and crowds the number.
-                    Image(systemName: "textformat.characters.arrow.left.and.right").glyph(11).imageScale(.small).foregroundStyle(Palette.mutedFg).qaID("tracking-glyph")
-                }
-                .padding(.leading, -4).padding(.trailing, -2)
-                TextField("0", text: $text)
-                    .textFieldStyle(.plain).font(Typography.body).monospacedDigit()
-                    .foregroundStyle(auto && !focused ? Palette.sel : Palette.fg)
-                    .focused($focused).disabled(!enabled)
-                    .onSubmit(commit)
-                    // Letter spacing moves in tenths of a pixel: an arrow is 0.1, Shift 1, Option 0.01.
-                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-                        let base = NumericInput.evaluate(text, current: value) ?? value ?? 0
-                        let v = NumericInput.clean(base + NumericInput.step(press.modifiers) / 10 * (press.key == .upArrow ? 1 : -1))
-                        text = NumberField.format(v)
-                        if enabled { onManual(v) }
-                        return .handled
-                    }
-                    .onKeyPress(.escape) { sync(); focused = false; return .handled }
-                // The token button on hover takes its own place in the row, where "px" was: the number is never drawn
-                // under it.
-                if let model, let onBind, enabled && (hovering || picking || BindQA.shown(qaFlag)) {
-                    TokenBindButton(model: model, kind: .number, open: $picking, inField: true, onPick: onBind)
-                        .padding(.horizontal, -3)
-                        .transition(.opacity)
-                } else if !auto {
-                    Text("px").font(Typography.micro).foregroundStyle(Palette.mutedFg)
-                }
-            }
-            .help(helpText)
-            .qaID("tracking-field")
-            .modifier(FieldValueMenu.number(value, enabled: enabled, defaultValue: 0) { v in
-                text = NumberField.format(v)
-                draft.show(text, for: target)
-                if auto || v != value { onManual(v) }
-            })
-            .modifier(OptionalBind(model: model, enabled: enabled, hovering: $hovering, picking: $picking, onBind: onBind, inline: true))
+            NumberField(prefix: "", symbol: "textformat.characters.arrow.left.and.right", value: value,
+                        placeholder: "0", suffix: "px", enabled: enabled, defaultValue: 0,
+                        style: .tracking(fontSize: size), valueTint: auto ? Palette.sel : nil,
+                        showsSuffix: !auto, fieldID: "tracking-field", glyphID: "tracking-glyph",
+                        trailing: bindButton, writesUnchanged: auto, onCommit: onManual)
+                .help(helpText)
+                .modifier(OptionalBind(model: model, enabled: enabled, hovering: $hovering, picking: $picking, onBind: onBind, inline: true))
         }
-        .onAppear(perform: sync)
-        .onChange(of: value) { _, _ in if !focused && scrub == nil { sync() } }
-        .onChange(of: target) { _, _ in if scrub == nil { sync() } }
-        .onChange(of: focused) { _, f in if !f { commit() } }
+    }
+
+    private var bindButton: AnyView? {
+        guard let model, let onBind, enabled && (hovering || picking || BindQA.shown(qaFlag)) else { return nil }
+        return AnyView(TokenBindButton(model: model, kind: .number, open: $picking, inField: true, onPick: onBind)
+            .padding(.horizontal, -3).transition(.opacity))
     }
 
     private var helpText: String {
@@ -574,16 +532,5 @@ struct TrackingField: View {
             return "Auto: \(pxText) px (\(AutoTracking.percent(value ?? 0, size: size))) at \(sizeText) px, from \(AutoTracking.source(family)). Click Auto to keep this value as your own; type, drag or use the arrow keys to set another."
         }
         return canTurnOn ? "Click Auto for optical tracking at this font and size, from \(AutoTracking.source(family))." : "Set a font size to use Auto letter spacing."
-    }
-
-    private func sync() { text = pxText; draft.show(text, for: target) }
-
-    private func commit() {
-        guard draft.commits(text, target: target) else { sync(); return }
-        // "-2%" is a percent of the font size, stored as px: -0.8 at 40.
-        guard enabled, let raw = FieldMath.tracking(text, current: value, fontSize: size) else { sync(); return }
-        let v = NumericInput.clean(raw)
-        // In auto, only a changed number turns it off; leaving the field untouched keeps auto.
-        if auto ? text != pxText : v != value { text = NumberField.format(v); draft.show(text, for: target); onManual(v) } else { sync() }
     }
 }

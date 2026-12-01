@@ -1029,7 +1029,11 @@ struct CloudSettings: View {
 
     var body: some View {
         Group {
-            if let e = account.entry(model, id: account.selected) { CloudPage(model: model, entry: e) } else { list }
+            if let e = account.entry(model, id: account.selected) {
+                CloudPage(model: model, entry: e).id(e.id)
+            } else {
+                list
+            }
         }
         // While this pane shows (rarely, and briefly): the Clouds are asked every few seconds, so a fix or an outage
         // shows at once. Home asks far less often.
@@ -1049,11 +1053,8 @@ struct CloudSettings: View {
         return SettingsStack {
             HStack(spacing: 8) {
                 if all.count > CloudSettings.filterFrom {
-                    FieldBox {
-                        Image(systemName: "magnifyingglass").glyph(GlyphSize.field).foregroundStyle(Palette.mutedFg)
-                        TextField("Filter \(all.count) Clouds", text: $filter).textFieldStyle(.plain).font(Typography.body)
-                            .accessibilityLabel("Filter Clouds")
-                    }
+                    SearchField(prompt: "Filter \(all.count) Clouds", text: $filter, size: .compact,
+                                fill: Palette.field, accessibilityTitle: "Filter Clouds")
                     .frame(maxWidth: .infinity)
                     .qaID("cloud-filter", label: "Filter Clouds")
                 } else {
@@ -1144,6 +1145,9 @@ struct CloudPage: View {
     @ObservedObject var model: CanvasModel
     let entry: CloudEntry
     @ObservedObject private var account = CloudAccount.shared
+    @State private var editedName: String?
+    @State private var editedEmail: String?
+    @State private var resetEmailEditor = false
     /// Add person: the name or email of the next invite.
     @State private var invitee = ""
     @State private var hostUsage: String?
@@ -1155,24 +1159,26 @@ struct CloudPage: View {
         let name = HomeLogic.cloudName(e)
         SettingsStack {
             HStack(spacing: 10) {
-                MiniButton(symbol: "chevron.left", help: "All Clouds") { account.selected = nil }.qaID("cloud-back", label: "All Clouds")
+                MiniButton(symbol: "chevron.left", help: "All Clouds") {
+                    _ = saveEdits()
+                    account.selected = nil
+                }
+                .qaID("cloud-back", label: "All Clouds")
                 Text(name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.fg).lineLimit(1).qaText(name)
                 if e.adapterAlpha { Badge(text: "Alpha").qaID("cloud-alpha-badge", label: "Alpha") }
                 let pill = pill(e, s)
-                CloudPill(text: HomeLogic.pillText(pill.text, name: name), tone: pill.tone) { account.answerPrompt(model, e) }
+                CloudPill(text: HomeLogic.pillText(pill.text, name: name), tone: pill.tone) {
+                    account.answerPrompt(model, saveEdits())
+                }
                     .help(CloudStatusText.detail(s.status, name: name) ?? "")
                 Spacer(minLength: 0)
             }
             .padding(.leading, -4)
             SettingsCard {
                 SettingsRow("Name") {
-                    FieldBox {
-                        TextField(ServerName.display(e.url), text: Binding(get: { entry.name }, set: { v in
-                            account.setCloudName(model, entry, v)
-                        }))
-                        .textFieldStyle(.plain).font(Typography.body)
-                        .accessibilityLabel("Cloud name").qaID("cloud-name")
-                    }
+                    TextInputField(placeholder: ServerName.display(e.url), value: e.name, limit: SettingsLimits.serverName,
+                                   flushWhenHidden: true, accessibilityTitle: "Cloud name", fieldID: "cloud-name",
+                                   onEdit: { editedName = $0 == e.name ? nil : $0 }, onCommit: saveName)
                     .frame(width: 244)
                 }
                 switch e.kind {
@@ -1205,19 +1211,20 @@ struct CloudPage: View {
             HStack(spacing: 8) {
                 if e.kind == .hosted {
                     if h.hosting || e.hosting {
-                        FieldButton(title: "Stop hosting", symbol: nil) { account.stopHosting(model, e) }.qaID("cloud-stop-hosting", label: "Stop hosting")
+                        FieldButton(title: "Stop hosting", symbol: nil) { account.stopHosting(model, saveEdits()) }.qaID("cloud-stop-hosting", label: "Stop hosting")
                     }
                     if !h.hosting {
                         let busy = account.starting.contains(e.hostId ?? "")
                         FieldButton(title: busy ? "Starting\u{2026}" : "Start hosting", symbol: nil) {
-                            Task { if let why = await account.startHosting(model, entry: e, name: e.name) { model.flash(why) } }
+                            let current = saveEdits()
+                            Task { if let why = await account.startHosting(model, entry: current, name: current.name) { model.flash(why) } }
                         }
                         .disabled(!account.hostAvailable || busy)
                         .qaID("cloud-host", label: "Start hosting")
                     }
                 }
                 Spacer(minLength: 8)
-                FieldButton(title: e.kind == .hosted ? "Delete Cloud\u{2026}" : "Remove Cloud\u{2026}", symbol: nil, style: .destructive) { account.removeCloud(model, e) }
+                FieldButton(title: e.kind == .hosted ? "Delete Cloud\u{2026}" : "Remove Cloud\u{2026}", symbol: nil, style: .destructive) { account.removeCloud(model, saveEdits()) }
                     .disabled(account.busy.contains(e.url))
                     .qaID("cloud-remove-cloud", label: e.kind == .hosted ? "Delete \(name)" : "Remove \(name)")
             }
@@ -1266,23 +1273,30 @@ struct CloudPage: View {
         if local {
             SettingsDivider()
             SettingsRow("Development email", detail: "For a local server in DEV mode") {
-                FieldBox {
-                    TextField(String("anna@studio.test"), text: Binding(get: { entry.devEmail }, set: { v in
-                        if let i = model.prefs.clouds.firstIndex(where: { $0.id == entry.id }) { model.prefs.clouds[i].devEmail = String(v.prefix(120)) }
-                    }))
-                    .textFieldStyle(.plain).font(Typography.body)
-                    .accessibilityLabel("Development email").qaID("cloud-dev-email")
+                TextInputField(placeholder: "anna@studio.test", value: e.devEmail, limit: 120, flushWhenHidden: true,
+                               accessibilityTitle: "Development email", fieldID: "cloud-dev-email",
+                               onEdit: { editedEmail = $0 == e.devEmail ? nil : $0 }) { email in
+                    if editedEmail == email { saveEmail(email) }
                 }
+                .id(resetEmailEditor)
                 .frame(width: 244)
             }
         }
         SettingsDivider()
         SettingsRow("Account", detail: signedIn ? CloudStatusText.account(email: s.email, role: s.role) : "Not signed in") {
             if signedIn {
-                FieldButton(title: "Sign out", symbol: nil) { account.signOut(model, e) }.qaID("cloud-sign-out", label: "Sign out")
+                FieldButton(title: "Sign out", symbol: nil) {
+                    if local {
+                        // Sign-out clears the local email, including any text still in its editor.
+                        editedEmail = nil
+                        resetEmailEditor.toggle()
+                    }
+                    account.signOut(model, e)
+                }
+                .qaID("cloud-sign-out", label: "Sign out")
             } else {
-                FieldButton(title: s.status == "signInAgain" ? "Sign in again" : "Sign in", symbol: nil) { account.signIn(model, e) }
-                    .disabled(local && e.devEmail.trimmingCharacters(in: .whitespaces).isEmpty || account.busy.contains(e.url))
+                FieldButton(title: s.status == "signInAgain" ? "Sign in again" : "Sign in", symbol: nil) { account.signIn(model, saveEdits()) }
+                    .disabled(local && (editedEmail ?? e.devEmail).trimmingCharacters(in: .whitespaces).isEmpty || account.busy.contains(e.url))
                     .qaID("cloud-sign-in", label: "Sign in")
             }
         }
@@ -1304,26 +1318,49 @@ struct CloudPage: View {
                     Text(personDetail(p)).font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(personDetail(p))
                     Spacer(minLength: 8)
                     if p.role != "owner" {
-                        FieldButton(title: "Remove", symbol: nil) { account.remove(model, e, p) }.qaID("cloud-remove", label: "Remove \(p.label)")
+                        FieldButton(title: "Remove", symbol: nil) { account.remove(model, saveEdits(), p) }.qaID("cloud-remove", label: "Remove \(p.label)")
                     }
                 }
                 .padding(.horizontal, 14).frame(minHeight: 48)
             }
             SettingsDivider()
             HStack(spacing: 8) {
-                FieldBox {
-                    TextField("Name or email", text: Binding(get: { invitee }, set: { invitee = String($0.prefix(120)) }))
-                        .textFieldStyle(.plain).font(Typography.body)
-                        .onSubmit { account.invite(model, e, label: invitee); invitee = "" }
-                        .accessibilityLabel("Name or email").qaID("cloud-invitee")
-                }
-                FieldButton(title: "Copy Invite", symbol: "doc.on.doc") { account.invite(model, e, label: invitee); invitee = "" }
+                TextInputField(placeholder: "Name or email",
+                               text: Binding(get: { invitee }, set: { invitee = String($0.prefix(120)) }),
+                               fieldID: "cloud-invitee", onSubmit: invite)
+                FieldButton(title: "Copy Invite", symbol: "doc.on.doc", action: invite)
                     .disabled(invitee.trimmingCharacters(in: .whitespaces).isEmpty)
                     .qaID("cloud-invite", label: "Copy Invite")
                     .fixedSize()
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
+    }
+
+    private func saveName(_ name: String) {
+        if let current = account.entry(model, id: entry.id), current.name != name {
+            account.setCloudName(model, current, name)
+        }
+        editedName = nil
+    }
+
+    private func saveEmail(_ email: String) {
+        if let i = model.prefs.clouds.firstIndex(where: { $0.id == entry.id }), model.prefs.clouds[i].devEmail != email {
+            model.prefs.clouds[i].devEmail = email
+        }
+        editedEmail = nil
+    }
+
+    // Sign-in reads the saved development email. A button can run before the field's blur handler.
+    private func saveEdits() -> CloudEntry {
+        if let editedName { saveName(editedName) }
+        if let editedEmail { saveEmail(editedEmail) }
+        return account.entry(model, id: entry.id) ?? entry
+    }
+
+    private func invite() {
+        account.invite(model, saveEdits(), label: invitee)
+        invitee = ""
     }
 
     private func personDetail(_ p: HostState.Person) -> String {
@@ -1480,13 +1517,6 @@ struct AddCloudSheet: View {
         }
     }
 
-    private func field(_ placeholder: String, text: Binding<String>) -> some View {
-        TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Palette.placeholder))
-            .textFieldStyle(.plain)
-            .font(Typography.body)
-            .foregroundStyle(Palette.fg)
-    }
-
     private func problemLine() -> some View {
         Group {
             if let problem = draft.problem { Text(problem).font(Typography.micro).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true).qaText(problem) }
@@ -1499,16 +1529,17 @@ struct AddCloudSheet: View {
         let invite = fromLink ?? CloudInvite.parse(draft.link)
         let check = invite.map { CloudInvite.check($0, list: model.prefs.clouds, hostedIds: account.hostedIds(model)) }
         header("Join with an invite")
-        FieldBox {
-            Image(systemName: "link").glyph(GlyphSize.field).foregroundStyle(Palette.mutedFg)
-            if fromLink != nil || invite != nil {
+        if fromLink != nil || invite != nil {
+            FieldBox {
+                Image(systemName: "link").glyph(GlyphSize.field).foregroundStyle(Palette.mutedFg)
                 // An invite opened from a link: the link is a secret, so the field only says where it came from.
                 Text(fromLink != nil ? "Invite from a link" : "Invite ready").font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1)
                 if fromLink == nil { Spacer(); MiniButton(symbol: "xmark", help: "Use another invite") { draft.link = "" } }
-            } else {
-                field("Paste an invite link", text: Binding(get: { draft.link }, set: { draft.link = String($0.prefix(8192)); draft.problem = nil }))
-                    .accessibilityLabel("Invite link").qaID("add-cloud-link")
             }
+        } else {
+            TextInputField(placeholder: "Paste an invite link",
+                           text: Binding(get: { draft.link }, set: { draft.link = String($0.prefix(8192)); draft.problem = nil }),
+                           symbol: "link", accessibilityTitle: "Invite link", fieldID: "add-cloud-link")
         }
         if let invite {
             HStack(spacing: 12) {
@@ -1542,7 +1573,7 @@ struct AddCloudSheet: View {
         }
         problemLine()
         buttons(invite.map { "Join \($0.name)" } ?? "Join", enabled: invite != nil && check == .ok, id: "add-cloud-join-go") {
-            guard let invite else { return }
+            guard let invite = fromLink ?? CloudInvite.parse(draft.link) else { return }
             draft.working = true
             Task {
                 let why = await account.join(model, invite)
@@ -1558,10 +1589,8 @@ struct AddCloudSheet: View {
         header("Host on this Mac")
         VStack(alignment: .leading, spacing: 6) {
             Text("Name").font(Typography.label).foregroundStyle(Palette.mutedFg)
-            FieldBox {
-                field("Studio", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }))
-                    .accessibilityLabel("Cloud name").qaID("add-cloud-name")
-            }
+            TextInputField(placeholder: "Studio", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }),
+                           accessibilityTitle: "Cloud name", fieldID: "add-cloud-name")
         }
         VStack(alignment: .leading, spacing: 6) {
             fact("lock", "Only people you invite can join")
@@ -1603,27 +1632,21 @@ struct AddCloudSheet: View {
         header("Cloudflare")
         VStack(alignment: .leading, spacing: 6) {
             Text("Address").font(Typography.label).foregroundStyle(Palette.mutedFg)
-            FieldBox {
-                field(CloudSetup.placeholder, text: Binding(get: { draft.address }, set: { draft.address = String($0.prefix(200)); draft.problem = nil }))
-                    .accessibilityLabel("Server address").qaID("cloud-url")
-            }
+            TextInputField(placeholder: CloudSetup.placeholder, text: Binding(get: { draft.address }, set: { draft.address = String($0.prefix(200)); draft.problem = nil }),
+                           accessibilityTitle: "Server address", fieldID: "cloud-url")
             if let hint = CloudSetup.hint(draft.address) { Text(hint).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(hint) }
             if let exists { Text("Already added as \(HomeLogic.cloudName(exists))").font(Typography.micro).foregroundStyle(Palette.fg).qaText("Already added") }
         }
         VStack(alignment: .leading, spacing: 6) {
             Text("Name").font(Typography.label).foregroundStyle(Palette.mutedFg)
-            FieldBox {
-                field("Optional", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }))
-                    .accessibilityLabel("Cloud name").qaID("add-cloud-server-name")
-            }
+            TextInputField(placeholder: "Optional", text: Binding(get: { draft.cloudName }, set: { draft.cloudName = String($0.prefix(SettingsLimits.serverName)) }),
+                           accessibilityTitle: "Cloud name", fieldID: "add-cloud-server-name")
         }
         if local {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Development email").font(Typography.label).foregroundStyle(Palette.mutedFg)
-                FieldBox {
-                    field("anna@studio.test", text: Binding(get: { draft.devEmail }, set: { draft.devEmail = String($0.prefix(120)) }))
-                        .accessibilityLabel("Development email").qaID("add-cloud-dev-email")
-                }
+                TextInputField(placeholder: "anna@studio.test", text: Binding(get: { draft.devEmail }, set: { draft.devEmail = String($0.prefix(120)) }),
+                               accessibilityTitle: "Development email", fieldID: "add-cloud-dev-email")
                 Text("For a local server in DEV mode").font(Typography.micro).foregroundStyle(Palette.mutedFg)
             }
         }
