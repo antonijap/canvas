@@ -152,6 +152,14 @@ struct CloudFilesView: View {
         CloudFileDrag(cloud: entry.url, id: item.id, name: item.name)
     }
 
+    /// The picture Home took when this file was last open on this Mac (same store as Recents), if any.
+    private func thumbnail(_ item: CloudFileItem) -> NSImage? {
+        let cloud = key.isEmpty ? CloudFilePath.key(for: entry.url) : key
+        let realHome = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
+        guard home.thumbVersion >= 0 else { return nil }
+        return home.thumbnail(CloudFilePath.cached(home: realHome, key: cloud, id: item.id))
+    }
+
     private var revealedID: String? {
         guard let path = home.revealPath, let location = CloudFilePath(path),
               location.key == key, visible.contains(where: { $0.id == location.id }) else { return nil }
@@ -235,7 +243,7 @@ struct CloudFilesView: View {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: HomeMetric.cardMin, maximum: HomeMetric.cardMax), spacing: HomeMetric.gap, alignment: .top)], alignment: .leading, spacing: 24) {
                             ForEach(visible) { item in
-                                CloudFileCard(name: item.name, subtitle: CloudFilesText.edited(item.updated)) { open(item) }
+                                CloudFileCard(name: item.name, subtitle: CloudFilesText.edited(item.updated), picture: thumbnail(item)) { open(item) }
                                     .contentShape(Rectangle())
                                     .modifier(FileCardDrag(provider: canDelete(item) && !busy ? { CanvasFileDrag.provider(dragFile(item)) } : nil))
                                     .disabled(busy).qaID("cloud-file", label: item.name)
@@ -278,6 +286,7 @@ struct CloudFilesView: View {
 private struct CloudFileCard: View {
     let name: String
     let subtitle: String
+    let picture: NSImage?
     let open: () -> Void
     @State private var hovering = false
 
@@ -287,7 +296,10 @@ private struct CloudFileCard: View {
                 guard NSApp.currentEvent?.type != .rightMouseDown, NSApp.currentEvent?.type != .rightMouseUp else { return }
                 open()
             } label: {
-                HomeFilePlaceholder(name: name)
+                Color.clear.overlay {
+                    if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { HomeFilePlaceholder(name: name) }
+                }
+                    .clipped()
                     .aspectRatio(HomeMetric.thumbRatio, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: HomeMetric.radiusCard, style: .continuous))
                     .cardShadow(hovering)

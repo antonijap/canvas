@@ -1821,6 +1821,12 @@ struct CloudFilePath {
         SHA256.hash(data: Data(cloud.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Where the server keeps a Cloud file's working copy (src/cloud-files.ts root). Its thumbnail is keyed by this path.
+    static func cached(home: String, key: String, id: String) -> String {
+        URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/Canvas/cloud-files", isDirectory: true)
+            .appendingPathComponent(key, isDirectory: true).appendingPathComponent(id + ".canvas").path
+    }
+
     func displayName(_ name: String?) -> String? {
         guard let name else { return nil }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

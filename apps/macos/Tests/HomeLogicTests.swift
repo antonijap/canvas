@@ -101,6 +101,11 @@ struct HomeLogicTests {
         check(CloudFilesText.edited("2026-11-20T10:00:00.000Z", now: Date(timeIntervalSince1970: 1795169100)) == "Edited 5 min ago", "timestamp subtitle")
         check(CloudFilesText.edited(nil) == "", "no invented author or edit time")
         check(CloudFilesText.canEdit("owner") && CloudFilesText.canEdit("editor") && !CloudFilesText.canEdit("viewer"), "only editors can create or move")
+        let cachedID = "12345678-abcd-4000-8000-0123456789ab"
+        let cachedPath = CloudFilePath.cached(home: "/Users/you", key: "1234567890abcdef", id: cachedID)
+        check(cachedPath == "/Users/you/Library/Application Support/Canvas/cloud-files/1234567890abcdef/\(cachedID).canvas",
+              "a Cloud card finds its thumbnail under the same path the server opens (src/cloud-files.ts root)")
+        check(CloudFilePath(cachedPath)?.key == "1234567890abcdef" && CloudFilePath(cachedPath)?.id == cachedID, "the cached path reads back as that Cloud file")
         let folder = URL(fileURLWithPath: "/Users/you/Documents/Canvas", isDirectory: true)
         let package = folder.appendingPathComponent("Design.canvas")
         check(CloudMove.localPackage(package.appendingPathComponent("document.json"))?.path == package.path, "a document path resolves to its package")
