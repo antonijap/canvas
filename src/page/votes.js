@@ -523,7 +523,7 @@ function start(host) {
   }
 
   const voteTotal = count => count + (count === 1 ? " vote" : " votes");
-  const splitCounts = ({ count, against }) => `${count} for · ${against} against`;
+  const splitCounts = ({ count, against }) => `${count} for, ${against} against`;
 
   async function copy(v) {
     const showAgainst = v.results.some(row => row.against > 0);

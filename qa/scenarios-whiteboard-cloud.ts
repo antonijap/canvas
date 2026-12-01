@@ -161,7 +161,7 @@ sc("vote", "Cloud vote and timer let a viewer vote and comment without revealing
       body: JSON.stringify({ file: files.viewer, op: "add", nodes: [{ id: "ViewerEdit", type: "rectangle", width: 20, height: 20 }] }) });
     t.eq(denied.status, 403, "the same viewer cannot change the drawing");
     await anna.ev('document.querySelector("[data-vote-end]").click()');
-    await ben.waitFor('document.querySelector("[data-vote-count]")?.getAttribute("aria-label") === "0 for · 1 against"', "the viewer sees the result");
+    await ben.waitFor('document.querySelector("[data-vote-count]")?.getAttribute("aria-label") === "0 for, 1 against"', "the viewer sees the result");
     t.eq(await ben.ev('document.querySelector("[data-vote-against-count]")?.textContent'), "1", "the Cloud result shows the X count");
     await ben.waitFor('[...window.canvasHost.boards.keys()].some(id => id.startsWith("vote-conclusion-"))', "the conclusion replicates");
     await anna.waitFor('document.querySelector("[data-vote-clear]")', "the ender can clear the revealed vote");

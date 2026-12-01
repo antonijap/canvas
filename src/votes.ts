@@ -147,7 +147,7 @@ function conclusion(docFile: string, doc: CanvasDoc, vote: Vote | VoteView): Str
     const rowY = 72 + i * rowHeight, winner = row.rank === 1;
     if (winner) children.push({ type: "frame", layout: "none", x: 12, y: rowY, width: width - 24, height: rowHeight - 2, fill: resultColor.componentSoft, cornerRadius: 8 });
     const countWidth = showAgainst ? 150 : 43;
-    const count = showAgainst ? `${row.count} for · ${row.against} against` : String(row.count);
+    const count = showAgainst ? `${row.count} for, ${row.against} against` : String(row.count);
     children.push(text(`${row.rank}. ${row.name}`, 24, rowY, width - countWidth - 52, 14, resultColor.fg, winner ? "700" : "500"));
     children.push(text(count, width - countWidth - 22, rowY, countWidth, 14, winner ? resultColor.selInk : resultColor.fg, "700", "right"));
   }
