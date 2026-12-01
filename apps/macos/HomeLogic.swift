@@ -241,9 +241,9 @@ enum HomeLogic {
     /// The one muted line where a view has no files to show: a search that matched nothing, a server with nothing
     /// shared yet, no files at all (a first launch), or a view whose files are all elsewhere.
     static func emptyLine(query: String, onServer: Bool, files: Int) -> String {
-        if !query.isEmpty { return "No files match \u{201C}\(query)\u{201D}" }
-        if onServer { return "No files shared to this Cloud yet" }
-        return files == 0 ? "Files you open show up here" : "Nothing here yet"
+        if !query.isEmpty { return "No files match \u{201C}\(query)\u{201D}." }
+        if onServer { return "No files shared to this Cloud yet." }
+        return files == 0 ? "Files you open show up here." : "Nothing here yet."
     }
 
     /// The sidebar's search field: hidden while there is nothing to search, unless words are still typed in it.

@@ -694,38 +694,6 @@ enum SidebarStyle {
     static let text = Font.system(size: 13)
 }
 
-/// A section's small grey label. With `collapsed` it is a button with a chevron that folds the section away.
-struct SidebarGroupLabel: View {
-    let title: String
-    var inset: CGFloat = 6
-    var collapsed: Binding<Bool>? = nil
-
-    var body: some View {
-        if let collapsed {
-            Button { withAnimation(Motion.fast) { collapsed.wrappedValue.toggle() } } label: {
-                HStack(spacing: 4) {
-                    Text(title).font(Typography.section).foregroundStyle(Palette.mutedFg).qaText(title)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.mutedFg)
-                        .rotationEffect(.degrees(collapsed.wrappedValue ? -90 : 0))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, inset)
-                .frame(height: 24)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(collapsed.wrappedValue ? "Show \(title)" : "Hide \(title)")
-            .qaID("sidebar-group-toggle", label: title)
-        } else {
-            Text(title).font(Typography.section).foregroundStyle(Palette.mutedFg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, inset)
-                .frame(height: 20)
-                .qaText(title)
-        }
-    }
-}
-
 struct LeftColumn: View {
     private static let headerHeight = Metric.control
     private static let titlePadding: CGFloat = 4
@@ -1048,7 +1016,7 @@ private struct SidePanel: View {
                     switch section {
                     case .layers:
                         PagesSection(model: model).padding(.bottom, 10)
-                        SidebarGroupLabel(title: "Layers", collapsed: $layersCollapsed)
+                        SectionHeader.sidebarDisclosure(title: "Layers", collapsed: $layersCollapsed)
                         if !layersCollapsed { LayersRows(model: model, store: LayersStore.of(model)) }
                     case .assets:
                         ForEach(model.components) { c in

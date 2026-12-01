@@ -363,9 +363,9 @@ sc("home", "alignment: Home's first launch, its header level with Recents' row a
       k.near("first launch: the title's cap middle on the row name's cap middle", line(s, title, 22, "Recents")?.cap, line(s, rowText, 13, "Recents")?.cap);
       k.near("first launch: New file's middle on Recents' row centre line", cy(box(newBtn)), cy(box(row)));
       // The one line: its ink centred across the main view and down the space under the header.
-      const empty = await one(f, "main", "home-empty"), et = await one(f, "main", "text", "Files you open show up here");
+      const empty = await one(f, "main", "home-empty"), et = await one(f, "main", "text", "Files you open show up here.");
       k.near("empty recents: the words' label ink centred across the space under the header", midX(k.ink("home-empty-text", bare(box(et)), { inset: 0 })), cx(box(empty)));
-      k.near("empty recents: the words' cap middle centred down the space under the header", line(s, et, 13, "Files you open show up here")?.cap, cy(box(empty)));
+      k.near("empty recents: the words' cap middle centred down the space under the header", line(s, et, 13, "Files you open show up here.")?.cap, cy(box(empty)));
       bad.push(...k.bad);
     }
   } finally {

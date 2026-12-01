@@ -1081,8 +1081,7 @@ struct CloudSettings: View {
                         Text(more).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(more)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
                     } else if shown.isEmpty {
-                        Text("No Clouds match \u{201C}\(filter)\u{201D}").font(Typography.body).foregroundStyle(Palette.mutedFg)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(14).qaText("No Clouds match")
+                        EmptyState("No Clouds match \u{201C}\(filter)\u{201D}.")
                     } else {
                         rows
                     }
@@ -1117,13 +1116,13 @@ struct CloudListRow: View {
                 Image(systemName: HomeLogic.rowSymbol(kind: entry.kind)).glyph(GlyphSize.row + 1)
                     .foregroundStyle(Palette.fg).frame(width: 16)
                 Text(name).font(Typography.body).fontWeight(.medium).foregroundStyle(word?.tone == .muted ? Palette.mutedFg : Palette.fg).lineLimit(1).qaText(name)
-                if entry.adapterAlpha { Badge(text: "Alpha").qaID("cloud-alpha-badge", label: "Alpha") }
+                if entry.adapterAlpha { ChipLabel(text: "Alpha", tone: .alpha).qaID("cloud-alpha-badge", label: "Alpha") }
                 Spacer(minLength: 8)
                 if let word {
-                    Text(word.text).font(Typography.label).foregroundStyle(word.tone == .attention ? CloudInk.warn : Palette.mutedFg).lineLimit(1)
+                    ChipLabel(text: word.text, tone: .cloud(word.tone))
                         .qaID("cloud-row-word", label: word.text)
                 } else if hosting {
-                    Text("Hosting").font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg).lineLimit(1)
+                    ChipLabel(text: "Hosting", tone: .cloud(.muted))
                         .qaID("cloud-row-word", label: "Hosting")
                 }
                 Image(systemName: "chevron.right").glyph(GlyphSize.caption).foregroundStyle(Palette.mutedFg)
@@ -1165,12 +1164,15 @@ struct CloudPage: View {
                 }
                 .qaID("cloud-back", label: "All Clouds")
                 Text(name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.fg).lineLimit(1).qaText(name)
-                if e.adapterAlpha { Badge(text: "Alpha").qaID("cloud-alpha-badge", label: "Alpha") }
+                if e.adapterAlpha { ChipLabel(text: "Alpha", tone: .alpha).qaID("cloud-alpha-badge", label: "Alpha") }
                 let pill = pill(e, s)
-                CloudPill(text: HomeLogic.pillText(pill.text, name: name), tone: pill.tone) {
-                    account.answerPrompt(model, saveEdits())
+                let status = HomeLogic.pillText(pill.text, name: name)
+                Button { account.answerPrompt(model, saveEdits()) } label: {
+                    ChipLabel(text: status, tone: .cloud(pill.tone))
                 }
-                    .help(CloudStatusText.detail(s.status, name: name) ?? "")
+                .buttonStyle(.plain)
+                .qaID("home-cloud-pill", label: status)
+                .help(CloudStatusText.detail(s.status, name: name) ?? "")
                 Spacer(minLength: 0)
             }
             .padding(.leading, -4)
@@ -1511,7 +1513,7 @@ struct AddCloudSheet: View {
         return HStack(spacing: 8) {
             Spacer()
             FieldButton(title: "Cancel", symbol: nil) { close() }.qaID("add-cloud-cancel", label: "Cancel")
-            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, style: .prominent, action: action)
+            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, style: canSubmit ? .prominent : .plain, action: action)
                 .disabled(!canSubmit)
                 .qaID(id, label: primary)
         }
@@ -1677,7 +1679,7 @@ private struct AddCloudOption: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(title).font(Typography.body).fontWeight(.semibold).foregroundStyle(enabled ? Palette.fg : Palette.mutedFg).lineLimit(1).qaText(title)
-                        if alpha { ChipLabel(text: "Alpha", fill: Palette.warn.opacity(0.17), ink: Palette.fg).qaID("add-cloud-alpha", label: "Alpha") }
+                        if alpha { ChipLabel(text: "Alpha", tone: .alpha).qaID("add-cloud-alpha", label: "Alpha") }
                     }
                     Text(detail).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(enabled ? 1 : 2).qaText(detail)
                 }

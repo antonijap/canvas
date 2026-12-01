@@ -140,7 +140,7 @@ struct ColorPickerSections: View {
         let recents = ColorRecents.list(file: recentAll || context.file == nil ? nil : context.file)
         VStack(alignment: .leading, spacing: 4) {
             if tokenCount > 0 {
-                PickerSectionTitle(title: "Document tokens", detail: "\(tokenCount)")
+                SectionHeader(title: "Document tokens", detail: "\(tokenCount)").padding(.top, 10).padding(.bottom, 2)
                 if tokenCount > 16 {
                     SearchField(prompt: "Search tokens", text: $query).padding(.bottom, 4)
                 }
@@ -158,13 +158,13 @@ struct ColorPickerSections: View {
                 }
             }
 
-            PickerSectionTitle(title: "Recent") {
+            SectionHeader(title: "Recent") {
                 if context.file != nil {
                     Button(recentAll ? "All files" : "This file") { recentAll.toggle() }
                         .buttonStyle(.plain).font(Typography.micro).foregroundStyle(Palette.mutedFg)
                         .help("Show recent colours from this file or from all files")
                 }
-            }
+            }.padding(.top, 10).padding(.bottom, 2)
             if recents.isEmpty {
                 Text("Colours you pick show up here.").font(Typography.micro).foregroundStyle(Palette.mutedFg)
             } else {
@@ -174,7 +174,7 @@ struct ColorPickerSections: View {
             }
 
             if !docColors.isEmpty {
-                PickerSectionTitle(title: "Most used", detail: "in this document")
+                SectionHeader(title: "Most used", detail: "in this document").padding(.top, 10).padding(.bottom, 2)
                 SwatchGrid(items: docColors.compactMap { d in
                     guard let c = CSSColor.parse(d.hex) else { return nil }
                     let uses = "\(d.count) use\(d.count == 1 ? "" : "s")"
@@ -185,7 +185,7 @@ struct ColorPickerSections: View {
                 })
             }
 
-            PickerSectionTitle(title: "Recommended")
+            SectionHeader(title: "Recommended").padding(.top, 10).padding(.bottom, 2)
             RampRow(title: "Tints and shades", base: color.opaque, current: current, onPick: onPickColor)
             ForEach(ColorTokens.brand(groups)) { t in
                 RampRow(title: "$\(t.name)", base: t.color.opaque, current: current, onPick: onPickColor)
@@ -199,25 +199,6 @@ struct ColorPickerSections: View {
         }
         .padding(.horizontal, 12).padding(.bottom, 4)
     }
-}
-
-struct PickerSectionTitle<Trailing: View>: View {
-    let title: String
-    var detail: String?
-    @ViewBuilder var trailing: () -> Trailing
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(title.uppercased()).font(Typography.section).tracking(0.6).foregroundStyle(Palette.mutedFg).lineLimit(1)
-            if let detail { Text(detail).font(Typography.micro).monospacedDigit().foregroundStyle(Palette.mutedFg.opacity(0.7)).lineLimit(1) }
-            Spacer(minLength: 0)
-            trailing()
-        }
-        .padding(.top, 10).padding(.bottom, 2)
-    }
-}
-
-extension PickerSectionTitle where Trailing == EmptyView {
-    init(title: String, detail: String? = nil) { self.init(title: title, detail: detail, trailing: { EmptyView() }) }
 }
 
 struct SwatchItem: Identifiable {
@@ -301,15 +282,16 @@ private struct TextColorRow: View {
     @State private var hovering = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Text("Aa").font(.system(size: 12, weight: .semibold)).foregroundStyle(option.color.color)
                     .frame(width: 26, height: 20)
                     .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(background.opaque.color))
                     .shadow(color: .black.opacity(0.2), radius: 0.5)
                 Text(option.color.hex).font(Typography.numeric).foregroundStyle(Palette.fg)
-                Spacer(minLength: 0)
-                ContrastBadge(text: "\(CSSColor.fmt(option.wcag, 1)):1 \(Contrast.wcagLevel(option.wcag))", pass: option.wcag >= 4.5)
-                ContrastBadge(text: "Lc \(Int(option.apca.rounded()))", pass: abs(option.apca) >= 60)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ChipLabel(text: "\(CSSColor.fmt(option.wcag, 1)):1 \(Contrast.wcagLevel(option.wcag))", tone: option.wcag >= 4.5 ? .contrastPass : .contrastFail, size: .small)
+                ChipLabel(text: "Lc \(Int(option.apca.rounded()))", tone: abs(option.apca) >= 60 ? .contrastPass : .contrastFail, size: .small)
             }
             .padding(.horizontal, 4).frame(height: 26)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Palette.hover : .clear))

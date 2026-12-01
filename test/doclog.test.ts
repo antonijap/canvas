@@ -54,6 +54,20 @@ const memory = (file: string) => JSON.stringify(pw.currentDoc(file).doc);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("the log format", () => {
+  test("a matching base, inode and mtime keep the records when only the ctime moves", () => {
+    const doc = docOf(2);
+    const base = sha(JSON.stringify(doc));
+    const record = L.encodeRecord(1, [Buffer.from(JSON.stringify({ ...doc.children[0], name: "Logged" }))]);
+    const raw = Buffer.concat([L.headerOf(base, "10:20:30:40", "1.session.1"), record.bytes]);
+    const tie = "10:20:50";
+    const parsed = L.parseLog(raw, base, tie);
+    assert.ok(parsed && "records" in parsed, "the log applies after the ctime change");
+    const loaded = L.withLog("document.json", base, doc, { raw, sig: `30:${raw.length}` }, tie);
+    assert.equal(loaded.log?.chain, L.chainOf(base, record.hash));
+    assert.equal(loaded.doc.children[0].name, "Logged");
+    assert.equal(loaded.stale, undefined);
+  });
+
   test("records apply in order: changed boards by id, a new order of ids, the top-level keys", () => {
     const doc: any = docOf(3, 1);
     const b1 = { ...doc.children[1], name: "Renamed" };

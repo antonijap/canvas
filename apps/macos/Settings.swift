@@ -666,7 +666,7 @@ struct SettingsCard<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let title { Text(title).font(Typography.section).foregroundStyle(Palette.mutedFg).lineLimit(1).padding(.leading, 14) }
+            if let title { SectionHeader(title: title, level: .card).padding(.horizontal, 14) }
             VStack(spacing: 0, content: content)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.popover))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

@@ -120,6 +120,87 @@ async function until(cond: () => boolean, ms = 10_000) {
   return cond();
 }
 
+async function touchAttributes(file: string) {
+  const before = fs.statSync(file);
+  await sleep(30);
+  fs.chmodSync(file, before.mode & 0o777);
+  const after = fs.statSync(file);
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.size, before.size);
+  assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.notEqual(after.ctimeMs, before.ctimeMs);
+  return after;
+}
+
+describe("attribute changes to a document with a save log", () => {
+  test("two successive attribute changes keep the live log in place and saves land", async () => {
+    const p = pkg("attributes-live");
+    const c = client(base, p.pkg);
+    const minBytes = pw.writeConfig.logMinBytes;
+    const compactAfter = pw.writeConfig.compactAfterMs;
+    pw.writeConfig.compactAfterMs = 0;
+    try {
+      assert.equal((await c.open()).status, 200);
+      // Start from a whole write the snapshot cache recognizes as its own.
+      pw.writeConfig.logMinBytes = Infinity;
+      assert.equal((await c.update("B0N4", { name: "Whole save" })).status, 200);
+      assert.equal((await c.flush()).status, 200);
+      pw.writeConfig.logMinBytes = minBytes;
+      assert.equal((await c.update("B0N1", { name: "E1" })).status, 200);
+      assert.equal((await c.flush()).status, 200);
+      assert.equal(loadDoc(p.docPath).log?.records, 1);
+      const baseBytes = fs.readFileSync(p.docPath);
+      let raw = fs.readFileSync(p.logPath);
+      const logIno = fs.statSync(p.logPath).ino;
+
+      for (const n of [2, 3]) {
+        const touched = await touchAttributes(p.docPath);
+        assert.equal((await c.update(`B0N${n}`, { name: `E${n}` })).status, 200);
+        const saved = await c.flush();
+        assert.equal(saved.status, 200, JSON.stringify(saved.j));
+        assert.deepEqual(fs.readFileSync(p.docPath), baseBytes);
+        const loaded = loadDoc(p.docPath);
+        assert.equal(loaded.log?.records, n);
+        // Appended in place: the same log file, its header untouched (only the bytes decide whether it applies).
+        assert.equal(fs.statSync(p.logPath).ino, logIno);
+        assert.equal(loaded.log?.tie?.split(":").slice(0, 2).join(":"), `${touched.ino}:${touched.mtimeMs}`);
+        assert.notEqual(loaded.log?.tie?.split(":")[3], String(touched.ctimeMs));
+        const previousRecords = raw.subarray(raw.indexOf(10) + 1);
+        raw = fs.readFileSync(p.logPath);
+        const recordsAt = raw.indexOf(10) + 1;
+        assert.deepEqual(raw.subarray(recordsAt, recordsAt + previousRecords.length), previousRecords);
+        for (let i = 1; i <= n; i++) assert.equal(nodeIn(loaded.doc, `B0N${i}`).name, `E${i}`);
+        assert.deepEqual(fs.readdirSync(p.pkg).filter((f) => f.startsWith("document.json.recovered-")), []);
+      }
+    } finally {
+      pw.writeConfig.logMinBytes = minBytes;
+      pw.writeConfig.compactAfterMs = compactAfter;
+    }
+  });
+
+  test("after a crash, an attribute change keeps the logged edit in the document", async () => {
+    const p = pkg("attributes-crash");
+    let s = await spawn(p.root);
+    try {
+      const c = client(s.base, p.pkg);
+      assert.equal((await c.open()).status, 200);
+      assert.equal((await c.update("B0N1", { name: "E1" })).status, 200);
+      assert.equal((await c.flush()).status, 200);
+      assert.equal(loadDoc(p.docPath).log?.records, 1);
+      await kill9(s);
+      await touchAttributes(p.docPath);
+
+      s = await spawn(p.root);
+      assert.equal(await shown(s.base, p.pkg, "B0N1"), "E1");
+      assert.ok(await until(() => !fs.existsSync(p.logPath)), "the stopped server's log was folded");
+      assert.equal(nodeIn(alone(p.docPath), "B0N1").name, "E1");
+      assert.deepEqual(fs.readdirSync(p.pkg).filter((f) => f.startsWith("document.json.recovered-")), []);
+    } finally {
+      await stop(s);
+    }
+  });
+});
+
 describe("two Canvas servers on one file", () => {
   test("each keeps the other's acknowledged edits: one owns the log, the other writes whole with it", async () => {
     const p = pkg("two");
@@ -892,7 +973,7 @@ describe("last cases", () => {
     }
   });
 
-  test("document.json put back in place to the log's base bytes with the old mtime (cp -p, a backup tool): the logged edit is not applied again, and is kept as a recovery copy", async () => {
+  test("document.json put back in place to the log's base bytes with the old mtime keeps the logged edit", async () => {
     for (const when of ["after a crash", "while Canvas runs"]) {
       const p = pkg("restore");
       const backup = path.join(p.root, "backup-document.json");
@@ -916,17 +997,50 @@ describe("last cases", () => {
           s = await spawn(p.root);
           assert.equal((await client(s.base, p.pkg).open()).status, 200);
         } else await sleep(1500);
-        await client(s.base, p.pkg).flush();
+        assert.equal((await client(s.base, p.pkg).flush()).status, 200);
         assert.ok(await until(() => !fs.existsSync(p.logPath), 8000), `${when}: the log is settled`);
-        assert.equal(nodeIn(alone(p.docPath), "B0N1").name, "Layer 0.1", `${when}: the restore stands (the logged edit is not applied again)`);
-        assert.equal(await shown(s.base, p.pkg, "B0N1"), "Layer 0.1", `${when}: Canvas shows the restored file`);
+        assert.equal(nodeIn(alone(p.docPath), "B0N1").name, "E1", `${when}: the logged edit is folded in`);
+        assert.equal(await shown(s.base, p.pkg, "B0N1"), "E1", `${when}: Canvas shows the logged edit`);
         const rec = fs.readdirSync(p.pkg).filter((f) => f.startsWith("document.json.recovered-"));
-        assert.equal(rec.length, 1, `${when}: a recovery copy`);
-        assert.equal(nodeIn(JSON.parse(fs.readFileSync(path.join(p.pkg, rec[0]), "utf8")), "B0N1").name, "E1", `${when}: the recovery copy holds the logged edit`);
-        assert.ok(s.log.join("").includes(rec[0]), `${when}: and the person is told where it is`);
+        assert.deepEqual(rec, [], `${when}: no recovery copy`);
       } finally {
         await stop(s);
       }
+    }
+  });
+
+  test("different bytes restored in place with the old mtime load and the logged edit is recovered", async () => {
+    const p = pkg("restore-different");
+    const mtime = new Date(Math.floor(Date.now() / 1000) * 1000);
+    fs.utimesSync(p.docPath, mtime, mtime);
+    let s = await spawn(p.root);
+    try {
+      const c = client(s.base, p.pkg);
+      assert.equal((await c.open()).status, 200);
+      assert.equal((await c.update("B0N1", { name: "E1" })).status, 200);
+      assert.equal((await c.flush()).status, 200);
+      assert.equal(loadDoc(p.docPath).log?.records, 1);
+      await kill9(s);
+      const before = fs.statSync(p.docPath);
+      const restored = alone(p.docPath);
+      nodeIn(restored, "B0N2").name = "Restored!";
+      fs.writeFileSync(p.docPath, JSON.stringify(restored, null, 2));
+      fs.utimesSync(p.docPath, mtime, mtime);
+      const after = fs.statSync(p.docPath);
+      assert.equal(after.ino, before.ino);
+      assert.equal(after.size, before.size);
+      assert.equal(after.mtimeMs, before.mtimeMs);
+      assert.notEqual(after.ctimeMs, before.ctimeMs);
+
+      s = await spawn(p.root);
+      assert.equal(await shown(s.base, p.pkg, "B0N2"), "Restored!");
+      assert.equal(nodeIn(alone(p.docPath), "B0N2").name, "Restored!");
+      assert.ok(await until(() => !fs.existsSync(p.logPath)), "the stale log was settled");
+      const [copy] = fs.readdirSync(p.pkg).filter((f) => f.startsWith("document.json.recovered-"));
+      assert.ok(copy, "the logged edit was kept in a recovery copy");
+      assert.equal(nodeIn(alone(path.join(p.pkg, copy)), "B0N1").name, "E1");
+    } finally {
+      await stop(s);
     }
   });
 

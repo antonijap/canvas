@@ -92,7 +92,7 @@ struct PagesSection: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                SidebarGroupLabel(title: "Pages", collapsed: $collapsed)
+                SectionHeader.sidebarDisclosure(title: "Pages", collapsed: $collapsed)
                 MiniButton(symbol: "plus", help: "Add page") {
                     model.addPage { id, name in startRename(PageInfo(id: id, name: name, count: 0)) }
                 }

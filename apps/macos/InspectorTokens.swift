@@ -92,7 +92,8 @@ struct TokenChip: View {
         Button { open = true } label: {
             FieldBox(disabled: !enabled) {
                 if let symbol { Image(systemName: symbol).glyph(11).foregroundStyle(Palette.mutedFg).frame(width: 14) }
-                TokenBadge(model: model, name: name, kind: kind, hovering: hovering, title: title)
+                let swatch = kind == .color ? (model.tokenLiteral(name).flatMap(parseColor) ?? .gray) : nil
+                ChipLabel(text: title ?? name, tone: .token(hovering: hovering), size: .token, swatch: swatch)
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
@@ -103,34 +104,6 @@ struct TokenChip: View {
         .popover(isPresented: $open, arrowEdge: .leading) {
             TokenPicker(model: model, kind: kind, current: name, pick: { onPick($0); open = false }, detach: { onDetach(); open = false }, close: { open = false })
         }
-    }
-}
-
-/// The token's name on a quiet capsule, with its colour first when it is one.
-struct TokenBadge: View {
-    private static let base: CGFloat = 5
-    private static let height: CGFloat = 20
-    private static let font = NSFont.systemFont(ofSize: 12)
-    private static let labelGap = PillPadding.gap(height: height, horizontal: base, font: font)
-    @ObservedObject var model: CanvasModel
-    let name: String
-    let kind: TokenKind
-    var hovering = false
-    var title: String? = nil
-
-    var body: some View {
-        let textInset = PillPadding.text(height: Self.height, radius: 6, base: Self.base)
-        let swatchSize: CGFloat = 12
-        HStack(spacing: Self.labelGap) {
-            if kind == .color {
-                ColorChip(color: model.tokenLiteral(name).flatMap(parseColor) ?? .gray)
-                    .scaleEffect(swatchSize / 14).frame(width: swatchSize, height: swatchSize)
-            }
-            Text(title ?? name).font(.system(size: Self.font.pointSize)).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle)
-        }
-        .padding(.leading, kind == .color ? PillPadding.icon(height: Self.height, icon: swatchSize) : textInset)
-        .padding(.trailing, textInset).frame(height: Self.height)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Palette.active.opacity(1.6) : Palette.active))
     }
 }
 
@@ -347,8 +320,7 @@ struct TokenPicker: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(lines) { line in row(line) }
                         if items.isEmpty {
-                            Text(query.isEmpty ? "No \(kind.noun) tokens in this file." : "Nothing matches \u{201C}\(query)\u{201D}.")
-                                .font(Typography.body).foregroundStyle(Palette.mutedFg).padding(8)
+                            EmptyState(query.isEmpty ? "No \(kind.noun) tokens in this file." : "Nothing matches \u{201C}\(query)\u{201D}.")
                         }
                     }
                 }
@@ -390,11 +362,11 @@ struct TokenPicker: View {
     @ViewBuilder private func row(_ line: Line) -> some View {
         switch line {
         case .section(let title):
-            Text(title.uppercased()).font(Typography.section).tracking(0.6).foregroundStyle(Palette.mutedFg)
+            SectionHeader(title: title)
                 .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
         case .group(_, let title):
             HStack(spacing: 6) {
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Palette.mutedFg).frame(width: 10)
+                SectionHeader.chevron(expanded: true)
                 Text(title).font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1)
             }
             .padding(.horizontal, 8).frame(height: 24)
@@ -495,13 +467,7 @@ struct LetterSpacingControl: View {
                     case .none: break
                     }
                 } label: {
-                    // The caption's size, so the two share a baseline; off is a grey fill, not an outline.
-                    Text("Auto").font(Typography.section)
-                        .foregroundStyle(auto ? Palette.sel : Palette.mutedFg)
-                        .padding(.horizontal, PillPadding.text(height: 16, base: 5)).frame(height: 16)
-                        .background(Capsule().fill(auto ? Palette.sel.opacity(0.14) : Palette.hover))
-                        .contentShape(Capsule())
-                        .fixedSize()
+                    ChipLabel(text: "Auto", tone: .trackingAuto(isOn: auto), size: .small)
                         .qaID("tracking-auto")
                 }
                 .buttonStyle(.plain)

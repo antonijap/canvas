@@ -578,7 +578,10 @@ struct InspectorBody: View {
                         FieldBox {
                             Text(family).font(installed ? .custom(family, size: 13) : Typography.body).foregroundStyle(Palette.fg).lineLimit(1)
                             Spacer(minLength: 0)
-                            if missing { MissingTag() }
+                            if missing {
+                                ChipLabel(text: "Missing", tone: .missing, size: .small)
+                                    .help("Not installed on this Mac. Canvas draws it with a fallback font.")
+                            }
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.mutedFg)
                         }
                     }

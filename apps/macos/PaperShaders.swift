@@ -96,7 +96,7 @@ extension CanvasModel {
 struct PaperShadersGrid: View {
     @ObservedObject var model: CanvasModel
     var body: some View {
-        SidebarGroupLabel(title: "Shaders", inset: Metric.sidebarInset)
+        SectionHeader(title: "Shaders").padding(.horizontal, Metric.sidebarInset).frame(height: 20)
         LazyVGrid(columns: WidgetsPanel.columns, spacing: 8) {
             ForEach(model.paperShaders) { s in
                 PaperTile(model: model, shader: s)
