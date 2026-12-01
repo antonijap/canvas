@@ -126,6 +126,15 @@ struct HomeLogicTests {
         check(download.body["id"] as? String == drag.id && download.body["target"] as? String == target.path
               && download.body["cloud"] as? String == cloud, "the download passes the chosen Cloud file and local path")
         check(CloudMove.localTarget(name: "Invalid/Name", folder: folder, exists: { _ in false }).lastPathComponent == "Cloud File.canvas", "an invalid filename stays inside the local folder")
+        // A move to a Cloud on another Mac uploads everything before the server answers: the app must wait for it,
+        // not give up after a minute and say the file was kept while the server finishes the move.
+        check(upload.timeout >= 30 * 60, "the upload waits for a slow Cloud (\(upload.timeout) s)")
+        check(download.timeout >= 30 * 60, "the download waits for a slow Cloud (\(download.timeout) s)")
+        // A file being moved leaves Home at once; it comes back only if the move fails.
+        let cards = [HomeCard(path: "/a/One.canvas", opened: 2, modified: nil, exists: true, openComments: 0, server: nil),
+                     HomeCard(path: "/a/Two.canvas", opened: 1, modified: nil, exists: true, openComments: 0, server: nil)]
+        check(HomeLogic.hidingMoving(cards, moving: ["/a/One.canvas"]).map(\.path) == ["/a/Two.canvas"], "a moving file leaves Home at once")
+        check(HomeLogic.hidingMoving(cards, moving: []).count == 2, "no move hides nothing")
     }
 
     static func recents() {

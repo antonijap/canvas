@@ -44,6 +44,8 @@ final class HomeStore: ObservableObject {
     @Published var section: HomeSection = .recents { didSet { if section != oldValue { selection.clear() } } }
     /// The selected cards of the grid that shows (paths), FileSelectionLogic.swift.
     @Published var selection = FileSelection()
+    /// Local files on their way to a Cloud (CloudAccount.moveFiles): hidden from Home until the move ends.
+    @Published var moving: Set<String> = []
     @Published private(set) var cards: [HomeCard] = []
     /// False until the first read of the files finished (so a view with files does not flash its empty line).
     @Published private(set) var loaded = false
@@ -536,7 +538,7 @@ private struct HomeMain: View {
             if CloudFilePath(card.path) != nil { card.cloudName = model.name(of: card.path) }
             return card
         }
-        return HomeLogic.search(named, store.query)
+        return HomeLogic.search(HomeLogic.hidingMoving(named, moving: store.moving), store.query)
     }
 
     private var onServer: Bool { cloud != nil }

@@ -12,12 +12,16 @@ struct CloudFileDrag: Codable {
 }
 
 extension CloudMove {
-    static func requestToCloud(package: URL, cloud: String) -> (path: String, query: [URLQueryItem], body: [String: String]) {
-        ("api/cloud/files/move", [URLQueryItem(name: "file", value: package.path)], ["cloud": cloud])
+    /// A move answers only once every page and asset crossed to the other Mac, which over a slow link takes minutes.
+    /// The usual 60 s would end the request while the server goes on: the app said the file was kept, then it moved.
+    static let moveTimeout: TimeInterval = 60 * 60
+
+    static func requestToCloud(package: URL, cloud: String) -> (path: String, query: [URLQueryItem], body: [String: String], timeout: TimeInterval) {
+        ("api/cloud/files/move", [URLQueryItem(name: "file", value: package.path)], ["cloud": cloud], moveTimeout)
     }
 
-    static func requestToLocal(file: CloudFileDrag, cloud: String, target: URL) -> (path: String, body: [String: Any]) {
-        ("api/cloud/files/download", ["cloud": cloud, "id": file.id, "target": target.path, "move": true])
+    static func requestToLocal(file: CloudFileDrag, cloud: String, target: URL) -> (path: String, body: [String: Any], timeout: TimeInterval) {
+        ("api/cloud/files/download", ["cloud": cloud, "id": file.id, "target": target.path, "move": true], moveTimeout)
     }
 
 
@@ -221,6 +225,11 @@ enum HomeLogic {
     /// Newest first. A file edited since it was last opened counts from its edit.
     static func ordered(_ cards: [HomeCard]) -> [HomeCard] {
         cards.sorted { max($0.opened, $0.modified ?? 0) > max($1.opened, $1.modified ?? 0) }
+    }
+
+    /// Files on their way to a Cloud leave Home at once; a failed move brings them back.
+    static func hidingMoving(_ cards: [HomeCard], moving: Set<String>) -> [HomeCard] {
+        moving.isEmpty ? cards : cards.filter { !moving.contains($0.path) }
     }
 
     static func filter(_ cards: [HomeCard], _ f: HomeFilter) -> [HomeCard] {

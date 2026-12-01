@@ -872,12 +872,19 @@ final class CloudAccount: ObservableObject {
             }
             guard self.busy.insert(chosen.url).inserted else { return }
             defer { self.busy.remove(chosen.url) }
+            // The files leave Home now and a line says they are on their way; a failure brings each back.
+            let home = HomeStore.shared
+            let paths = Set(packages.map(\.path))
+            home.moving.formUnion(paths)
+            defer { home.moving.subtract(paths) }
+            let what = packages.count == 1 ? HomeLogic.name(packages[0].path) : "\(packages.count) files"
+            model.flash("Moving \(what) to \(HomeLogic.cloudName(chosen))\u{2026}")
             var moved: [String] = []
             var notices: [String] = []
             var problem: String?
             for package in packages {
                 let request = CloudMove.requestToCloud(package: package, cloud: chosen.url)
-                let (status, result) = await CloudAccount.post(model, request.path, request.body, query: request.query)
+                let (status, result) = await CloudAccount.post(model, request.path, request.body, query: request.query, timeout: request.timeout)
                 if status == 200, let destination = result["file"] as? String {
                     model.setCloudFileName(result["name"] as? String, for: destination)
                     self.forgetMovedFiles(model) { CloudMove.localPackage(URL(fileURLWithPath: $0))?.path == package.path }
@@ -935,7 +942,7 @@ final class CloudAccount: ObservableObject {
             for file in files {
                 let target = CloudMove.localTarget(name: file.name, folder: folder, exists: fm.fileExists(atPath:))
                 let request = CloudMove.requestToLocal(file: file, cloud: cloud.url, target: target)
-                let (status, result) = await CloudAccount.post(model, request.path, request.body)
+                let (status, result) = await CloudAccount.post(model, request.path, request.body, timeout: request.timeout)
                 if status == 200, result["moved"] as? Bool == true, let destination = result["file"] as? String {
                     let key = CloudFilePath.key(for: cloud.url)
                     self.forgetMovedFiles(model) {
@@ -1038,13 +1045,14 @@ final class CloudAccount: ObservableObject {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    nonisolated static func post(_ model: CanvasModel, _ path: String, _ body: [String: Any], query: [URLQueryItem] = []) async -> (Int, [String: Any]) {
+    nonisolated static func post(_ model: CanvasModel, _ path: String, _ body: [String: Any], query: [URLQueryItem] = [],
+                                 timeout: TimeInterval = 60) async -> (Int, [String: Any]) {
         var c = URLComponents(url: model.base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         if !query.isEmpty { c?.setQuery(query) }
         guard let url = c?.url else { return (0, [:]) }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 60
+        req.timeoutInterval = timeout
         req.setValue("1", forHTTPHeaderField: "X-Canvas")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
