@@ -207,7 +207,7 @@ sc("first-run", "a first launch opens the Welcome file; Connected follows an age
       await f.shot(`${process.cwd()}/qa/out/native/settings-agents-connect.png`, "settings");
       await f.click(center(m), { window: "settings" });
       await waitClaudeLabel("Connected", 30_000);
-      t.eq((await f.marks({ id: "connect-hint", window: "settings" }))[0]?.label ?? null, "Added. Start a new Claude Code session.", "Settings says the next step");
+      t.eq((await f.marks({ id: "connect-hint", window: "settings" }))[0]?.label ?? null, "Added. New Claude Code sessions use it; restart any that are open.", "Settings says the next step");
       const entry = claudeEntry();
       t.ok(entry?.args?.includes(serverTs), `canvas in the fresh HOME's ~/.claude.json: ${JSON.stringify(entry)}`);
       // The card in the main window follows: its setup poll reads the same config.
