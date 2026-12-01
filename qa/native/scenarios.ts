@@ -1642,12 +1642,8 @@ sc("inspector", "Truncate text and Max lines in Typography", { covers: ["text-tr
   await t.section("Layers");
   await t.showPage("layout");
   await t.selectIds(["tx_long"]);
-  const st = await t.state();
-  const region = { x: st.window.width - 380, y: 60, w: 380, h: st.window.height - 60 };
-  // Typography runs past the island on a short window: List style (just above Truncate text) scrolled into view first.
-  await intoInspector(t, async () => (await t.state()).frames?.["type.listStyle"], "List style");
-  const at = await t.waitText("Truncate text", region, 8000);
-  await t.click(at);
+  const truncation = () => intoInspector(t, async () => (await t.state()).frames?.["type.truncation"], "Truncate text");
+  await t.click(center(await truncation()));
   await t.waitDisk(() => t.node("tx_long")?.textTruncation === "ending", "truncation on");
   const f = (await t.fields()).find((x) => x.placeholder === "Max lines");
   t.ok(f, "a Max lines field once truncation is on");
@@ -1656,7 +1652,7 @@ sc("inspector", "Truncate text and Max lines in Typography", { covers: ["text-tr
   await t.waitJs(`(() => { const r = window.canvasHost.worldRectOf("tx_long"); return r && r.h < 45; })()`, "the paragraph two lines tall");
   await sleep(300);
   await t.shot(`${process.cwd()}/qa/out/native/text-truncate.png`);
-  await t.click(at);
+  await t.click(center(await truncation()));
   await t.waitDisk(() => t.node("tx_long")?.textTruncation === undefined && t.node("tx_long")?.maxLines === undefined, "off again, max lines with it");
 });
 

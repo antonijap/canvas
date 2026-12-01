@@ -686,6 +686,17 @@ struct InspectorBody: View {
                 }
                 .modifier(QAFrame(id: "type.listStyle"))
             }
+            // Keep the overflow controls together, with the same hit height as the adjacent number field.
+            let truncated = str(n["textTruncation"]) == "ending"
+            HStack(spacing: 8) {
+                CheckField(title: "Truncate text", isOn: truncated, enabled: editable, minHeight: Metric.field) { v in
+                    if v { model.update(["textTruncation": "ending"]) } else { model.update([:], remove: ["textTruncation", "maxLines"]) }
+                }
+                .modifier(QAFrame(id: "type.truncation"))
+                if truncated {
+                    numberToken("maxLines", symbol: "line.3.horizontal", minimum: 1, empty: "Max lines").help("Max lines")
+                }
+            }
             // Hanging punctuation (opening quotes outside the box) and Hanging lists (markers outside the box).
             VStack(alignment: .leading, spacing: 8) {
                 CheckField(title: "Hanging punctuation", isOn: n["hangingPunctuation"] as? Bool == true, enabled: editable) { v in
@@ -698,16 +709,6 @@ struct InspectorBody: View {
                 }
                 .help("List markers sit outside the text box")
                 .modifier(QAFrame(id: "type.hangingList"))
-            }
-            // Truncate text: what does not fit ends with an ellipsis; Max lines only with it on.
-            let truncated = str(n["textTruncation"]) == "ending"
-            HStack(spacing: 8) {
-                CheckField(title: "Truncate text", isOn: truncated, enabled: editable) { v in
-                    if v { model.update(["textTruncation": "ending"]) } else { model.update([:], remove: ["textTruncation", "maxLines"]) }
-                }
-                if truncated {
-                    numberToken("maxLines", symbol: "line.3.horizontal", minimum: 1, empty: "Max lines").help("Max lines")
-                }
             }
         }
     }

@@ -502,31 +502,7 @@ struct LayerRowView: View, Equatable {
 
     var body: some View {
         HStack(spacing: 0) {
-            Color.clear.frame(width: CGFloat(row.depth) * Self.indent)
-            disclosure
-            icon.frame(width: 16).padding(.trailing, 6)
-            if editing {
-                TextField("Layer name", text: $draft, prompt: Text("Layer name").foregroundStyle(Palette.placeholder))
-                    .textFieldStyle(.plain).font(SidebarStyle.text).foregroundStyle(Palette.fg)
-                    .focused($focused)
-                    .onAppear { draft = row.name; DispatchQueue.main.async { focused = true } }
-                    .onSubmit { finish(save: true) }
-                    .onExitCommand { finish(save: false) }
-                    // Tab / Shift+Tab: save this name and edit the next (previous) row's.
-                    .onKeyPress(keys: [.tab]) { press in
-                        finish(save: true, refocus: false)
-                        store.renameNext(from: row, back: press.modifiers.contains(.shift))
-                        return .handled
-                    }
-                    .onChange(of: focused) { _, f in if !f && editing { finish(save: true) } }
-            } else {
-                Text(row.name).font(SidebarStyle.text).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.tail)
-            }
-            Spacer(minLength: 4)
-            if row.motion && !editing {
-                Image(systemName: "waveform.path").font(Typography.micro).foregroundStyle(Palette.mutedFg)
-                    .help("Motion").accessibilityHidden(true)
-            }
+            rowContent
             // The padlock's spot always takes a press (it shows on hover or while locked), so the press that locks
             // never lands on the row; the eye keeps its slot, so the padlock does not jump when the eye shows.
             if !editing && !LayersLogic.insideInstance(row.id) { lock.allowsHitTesting(!model.cloudReadOnly) }
@@ -542,8 +518,6 @@ struct LayerRowView: View, Equatable {
             RoundedRectangle(cornerRadius: SidebarStyle.radius, style: .continuous).stroke(Palette.sel, lineWidth: 1.5)
         } }
         .contentShape(Rectangle())
-        .onTapGesture { if !editing { store.click(row) } }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .onHover { h in
             hovering = h
             store.hover(h ? row.id : nil)
@@ -594,6 +568,40 @@ struct LayerRowView: View, Equatable {
         .accessibilityAction(named: "Rename") { startRename() }
         .accessibilityAction(named: row.hidden ? "Show" : "Hide") { if !row.isBoard { store.setHidden(row, !row.hidden) } }
         .accessibilityAction(named: row.locked ? "Unlock" : "Lock") { if !row.lockedAbove { store.setLocked([row.id], !row.locked) } }
+    }
+
+    // The row's double-click for rename must exclude the padlock and visibility controls.
+    private var rowContent: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: CGFloat(row.depth) * Self.indent)
+            disclosure
+            icon.frame(width: 16).padding(.trailing, 6)
+            if editing {
+                TextField("Layer name", text: $draft, prompt: Text("Layer name").foregroundStyle(Palette.placeholder))
+                    .textFieldStyle(.plain).font(SidebarStyle.text).foregroundStyle(Palette.fg)
+                    .focused($focused)
+                    .onAppear { draft = row.name; DispatchQueue.main.async { focused = true } }
+                    .onSubmit { finish(save: true) }
+                    .onExitCommand { finish(save: false) }
+                    // Tab / Shift+Tab: save this name and edit the next (previous) row's.
+                    .onKeyPress(keys: [.tab]) { press in
+                        finish(save: true, refocus: false)
+                        store.renameNext(from: row, back: press.modifiers.contains(.shift))
+                        return .handled
+                    }
+                    .onChange(of: focused) { _, f in if !f && editing { finish(save: true) } }
+            } else {
+                Text(row.name).font(SidebarStyle.text).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.tail)
+            }
+            Spacer(minLength: 4)
+            if row.motion && !editing {
+                Image(systemName: "waveform.path").font(Typography.micro).foregroundStyle(Palette.mutedFg)
+                    .help("Motion").accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if !editing { store.click(row) } }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
     }
 
     private func rowCommand(_ command: String) {

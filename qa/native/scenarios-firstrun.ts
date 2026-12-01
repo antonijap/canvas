@@ -161,7 +161,7 @@ sc("first-run", "a first launch opens the Welcome file; Connected follows an age
       await f.waitJs("(() => { const b = document.querySelector('.wc .wc-row[data-agent=codex] .wc-btn'); return b && !b.hidden && b.textContent === 'Connect'; })()", "Connect for Codex on the card", 8000);
       await f.js("document.querySelector('.wc .wc-row[data-agent=codex] .wc-btn').click();");
       await f.waitJs("document.querySelector('.wc .wc-row[data-agent=codex] .wc-on').hidden === false", "Connected for Codex on the card", 30_000);
-      t.eq(await f.js("return document.querySelector('.wc .wc-hint').textContent;"), "Added. Start a new Codex session.", "the card says the next step");
+      t.eq(await f.js("return document.querySelector('.wc .wc-hint').textContent;"), "Added. New Codex sessions use it; restart any that are open.", "the card says the next step");
       const toml = fs.readFileSync(path.join(fresh.home, ".codex", "config.toml"), "utf8");
       t.ok(/^\[mcp_servers\.canvas\]$/m.test(toml) && toml.includes(JSON.stringify(serverTs)), `canvas in the fresh HOME's Codex config: ${toml}`);
       await shot(f, "welcome-connect-codex");

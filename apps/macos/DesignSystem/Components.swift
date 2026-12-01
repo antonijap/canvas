@@ -946,6 +946,7 @@ struct CheckField: View {
     let title: String
     let isOn: Bool
     var enabled = true
+    var minHeight: CGFloat? = nil
     let onToggle: (Bool) -> Void
 
     var body: some View {
@@ -956,6 +957,7 @@ struct CheckField: View {
                 Text(title).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(title)
                 Spacer(minLength: 0)
             }
+            .frame(minHeight: minHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).opacity(enabled ? 1 : 0.5).disabled(!enabled)

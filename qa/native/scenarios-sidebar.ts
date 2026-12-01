@@ -133,10 +133,12 @@ sc("sidebar", "section menu switches panels and remembers the selection", {
   await t.layerRow("lay_nest");
   const shown = await t.mark({ id: "sidebar-panel" });
   t.near(shown.x, 0, 0.5, "sidebar is flush with the left edge");
-  t.near(shown.y, 38, 0.5, "sidebar starts below the top bar");
+  t.near(shown.y, 0, 0.5, "sidebar material reaches into the title bar");
   t.near(shown.w, METRICS.sidebarWidth, 0.5, "sidebar opens at its default width");
   t.near(shown.y + shown.h, (await t.state()).window.height, 1, "sidebar reaches the bottom of the window");
-  t.near((await header(t)).h, 28, 0.5, "section button is 28 pt tall");
+  const sectionButton = await header(t);
+  t.near(sectionButton.y, METRICS.topBar, 0.5, "sidebar content starts below the top bar");
+  t.near(sectionButton.h, 28, 0.5, "section button is 28 pt tall");
 
   const open = await t.mark({ id: "sidebar-toggle", label: "Hide panel", exact: true });
   const w = await freeWidth(t);
