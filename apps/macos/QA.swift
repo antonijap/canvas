@@ -453,6 +453,7 @@ enum QA {
 
     private static var alertWindow: NSWindow? {
         NSApp.modalWindow ?? NSApp.windows.lazy.compactMap(\.attachedSheet).first { $0.identifier == CloudAlert.sheetID }
+            ?? window?.attachedSheet.flatMap { $0.title == AddCloudPanel.title ? nil : $0 }
     }
 
     /// Which window an op aims at: "main" (default), "settings", or the key window ("key").

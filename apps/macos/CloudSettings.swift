@@ -1061,7 +1061,7 @@ struct CloudSettings: View {
                         .font(Typography.body).foregroundStyle(Palette.mutedFg).qaText(all.isEmpty ? "No Clouds yet" : "Clouds")
                     Spacer(minLength: 8)
                 }
-                FieldButton(title: "Add Cloud", symbol: "plus", prominent: true) { AddCloudPanel.shared.show(model, on: SettingsWindow.shared.nsWindow) }
+                FieldButton(title: "Add Cloud", symbol: "plus", style: .prominent) { AddCloudPanel.shared.show(model, on: SettingsWindow.shared.nsWindow) }
                     .qaID("cloud-add", label: "Add Cloud")
                     .fixedSize()
             }
@@ -1212,12 +1212,12 @@ struct CloudPage: View {
                         FieldButton(title: busy ? "Starting\u{2026}" : "Start hosting", symbol: nil) {
                             Task { if let why = await account.startHosting(model, entry: e, name: e.name) { model.flash(why) } }
                         }
-                        .disabled(!account.hostAvailable || busy).opacity(account.hostAvailable ? 1 : 0.5)
+                        .disabled(!account.hostAvailable || busy)
                         .qaID("cloud-host", label: "Start hosting")
                     }
                 }
                 Spacer(minLength: 8)
-                RemoveButton(title: e.kind == .hosted ? "Delete Cloud\u{2026}" : "Remove Cloud\u{2026}") { account.removeCloud(model, e) }
+                FieldButton(title: e.kind == .hosted ? "Delete Cloud\u{2026}" : "Remove Cloud\u{2026}", symbol: nil, style: .destructive) { account.removeCloud(model, e) }
                     .disabled(account.busy.contains(e.url))
                     .qaID("cloud-remove-cloud", label: e.kind == .hosted ? "Delete \(name)" : "Remove \(name)")
             }
@@ -1331,24 +1331,6 @@ struct CloudPage: View {
         if p.role == "viewer" { return "Viewer. Can comment and vote." }
         if !p.devices.isEmpty { return "Joined from " + p.devices.joined(separator: ", ") }
         return p.invited ? "Invite waiting" : (p.role.isEmpty ? "No Mac joined" : p.role.capitalized)
-    }
-}
-
-/// Remove or Delete a Cloud: a field-height button whose label is in the danger colour.
-private struct RemoveButton: View {
-    let title: String
-    let action: () -> Void
-    @State private var hovering = false
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(Typography.label).foregroundStyle(Palette.danger).lineLimit(1)
-                .capCentered(12, weight: .medium)
-                .padding(.leading, 12).padding(.trailing, 11).frame(height: Metric.field)
-                .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(hovering ? Palette.active : Palette.field.opacity(0.6)))
-                .contentShape(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { h in withAnimation(Motion.fast) { hovering = h } }
     }
 }
 
@@ -1492,7 +1474,7 @@ struct AddCloudSheet: View {
         return HStack(spacing: 8) {
             Spacer()
             FieldButton(title: "Cancel", symbol: nil) { close() }.qaID("add-cloud-cancel", label: "Cancel")
-            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, prominent: canSubmit, action: action)
+            FieldButton(title: draft.working ? "\(primary)\u{2026}" : primary, symbol: nil, style: .prominent, action: action)
                 .disabled(!canSubmit)
                 .qaID(id, label: primary)
         }

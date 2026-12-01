@@ -17,6 +17,8 @@ struct CloudFilesView: View {
     @State private var files: [CloudFileItem] = []
     @ObservedObject private var home = HomeStore.shared
     @State private var key = ""
+    @State private var renameItem: CloudFileItem?
+    @State private var renameDraft = ""
     @State private var deleteItem: CloudFileItem?
     @State private var refreshVersion = 0
     @State private var role = "viewer"
@@ -81,21 +83,6 @@ struct CloudFilesView: View {
         }
     }
 
-    private func rename(_ item: CloudFileItem) {
-        let alert = NSAlert()
-        alert.messageText = "Rename file"
-        let field = NSTextField(string: item.name)
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        field.setAccessibilityLabel("File name")
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        perform("rename", item: item, with: ["name": name])
-    }
-
     private func perform(_ action: String, item: CloudFileItem, with values: [String: Any] = [:]) {
         guard !busy, !offline, action == "download" || canEdit else { return }
         if action == "delete" {
@@ -133,7 +120,8 @@ struct CloudFilesView: View {
         Button("Open") { open(item) }.disabled(busy || offline)
         Button("Duplicate") { perform("duplicate", item: item) }.disabled(busy || !canEdit)
         Button("Rename") {
-            RunLoop.main.perform { MainActor.assumeIsolated { rename(item) } }
+            renameDraft = item.name
+            renameItem = item
         }.disabled(busy || !canEdit)
         Button("Copy Link") { model.copyDocumentLink(CanvasLink.cloudURL(key: key, id: item.id)) }.disabled(key.isEmpty)
         Button("Download a Local Copy") {
@@ -199,7 +187,7 @@ struct CloudFilesView: View {
                 }.frame(width: 180, height: Metric.field).qaID("cloud-files-search", label: "Search files")
             }
             if canEdit {
-                FieldButton(title: "New file", symbol: "plus", prominent: true) { account.newFile(model, in: entry) }
+                FieldButton(title: "New file", symbol: "plus", style: .prominent) { account.newFile(model, in: entry) }
                     .disabled(busy).qaID("cloud-files-new", label: "New file")
             }
         }.frame(height: Metric.field)
@@ -213,7 +201,7 @@ struct CloudFilesView: View {
             Text(line).font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1).frame(height: 13).qaText(line)
             if canEdit {
                 HStack(spacing: 8) {
-                    FieldButton(title: "New file", symbol: "plus", prominent: true) { account.newFile(model, in: entry) }
+                    FieldButton(title: "New file", symbol: "plus", style: .prominent) { account.newFile(model, in: entry) }
                         .disabled(busy).qaID("cloud-files-empty-new", label: "New file")
                     FieldButton(title: "Move a file here\u{2026}", symbol: "folder") { pickFile() }
                         .disabled(busy).qaID("cloud-files-move", label: "Move a file here")
@@ -243,12 +231,15 @@ struct CloudFilesView: View {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: HomeMetric.cardMin, maximum: HomeMetric.cardMax), spacing: HomeMetric.gap, alignment: .top)], alignment: .leading, spacing: 24) {
                             ForEach(visible) { item in
-                                CloudFileCard(name: item.name, subtitle: CloudFilesText.edited(item.updated), picture: thumbnail(item)) { open(item) }
-                                    .contentShape(Rectangle())
-                                    .modifier(FileCardDrag(provider: canDelete(item) && !busy ? { CanvasFileDrag.provider(dragFile(item)) } : nil))
-                                    .disabled(busy).qaID("cloud-file", label: item.name)
-                                    .contextMenu { fileMenu(item) }
-                                    .id(item.id)
+                                FileCard(title: item.name, thumbnail: thumbnail(item), open: { open(item) }) {
+                                    let subtitle = CloudFilesText.edited(item.updated)
+                                    Text(subtitle).font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg)
+                                        .lineLimit(1).qaText(subtitle)
+                                }
+                                .modifier(FileCardDrag(provider: canDelete(item) && !busy ? { CanvasFileDrag.provider(dragFile(item)) } : nil))
+                                .disabled(busy).qaID("cloud-file", label: item.name)
+                                .contextMenu { fileMenu(item) }
+                                .id(item.id)
                             }
                         }.padding(.bottom, HomeMetric.gutter)
                         if visible.isEmpty { Text("No files match your search").font(Typography.body).foregroundStyle(Palette.mutedFg).qaText("No files match your search") }
@@ -266,6 +257,14 @@ struct CloudFilesView: View {
         .background(targeted && !busy && (!loaded || canEdit) ? Palette.hover : Color.clear)
         .contentShape(Rectangle())
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $targeted, perform: drop)
+        .alert("Rename File", isPresented: Binding(get: { renameItem != nil }, set: { if !$0 { renameItem = nil } }), presenting: renameItem) { item in
+            TextField("Name", text: $renameDraft)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                perform("rename", item: item, with: ["name": name])
+            }
+        }
         .alert("Delete Cloud File", isPresented: Binding(get: { deleteItem != nil }, set: { if !$0 { deleteItem = nil } }), presenting: deleteItem) { item in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { perform("delete", item: item) }
@@ -280,35 +279,5 @@ struct CloudFilesView: View {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
-    }
-}
-
-private struct CloudFileCard: View {
-    let name: String
-    let subtitle: String
-    let picture: NSImage?
-    let open: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                guard NSApp.currentEvent?.type != .rightMouseDown, NSApp.currentEvent?.type != .rightMouseUp else { return }
-                open()
-            } label: {
-                Color.clear.overlay {
-                    if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { HomeFilePlaceholder(name: name) }
-                }
-                    .clipped()
-                    .aspectRatio(HomeMetric.thumbRatio, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: HomeMetric.radiusCard, style: .continuous))
-                    .cardShadow(hovering)
-                    .contentShape(RoundedRectangle(cornerRadius: HomeMetric.radiusCard, style: .continuous))
-            }.buttonStyle(.plain).accessibilityLabel(name).help("Open \(name)")
-            VStack(alignment: .leading, spacing: 7) {
-                Text(name).font(Typography.body).fontWeight(.semibold).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle).frame(height: 13).qaText(name)
-                Text(subtitle).font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg).lineLimit(1).frame(height: 12).qaText(subtitle)
-            }
-        }.onHover { h in withAnimation(Motion.fast) { hovering = h } }
     }
 }

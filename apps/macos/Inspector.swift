@@ -758,13 +758,16 @@ struct InspectorBody: View {
                         }
                     }
                     if let ctx, ctx.canGoToMain {
-                        ComponentButton(symbol: "diamond.fill", title: "Go to main component") { model.goToMain(ctx) }
+                        FieldButton(title: "Go to main component", symbol: "diamond.fill", style: .component) { model.goToMain(ctx) }
+                            .fixedSize().frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if !rows.isEmpty && !multi {
                         if topInstance {
-                            ComponentButton(symbol: "arrow.up.to.line", title: "Push changes to main") { model.pushOverrides(s.id) }
+                            FieldButton(title: "Push changes to main", symbol: "arrow.up.to.line", style: .component) { model.pushOverrides(s.id) }
+                                .fixedSize().frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        ComponentButton(symbol: "arrow.uturn.backward", title: "Reset all changes") { model.resetOverrides(s.id) }
+                        FieldButton(title: "Reset all changes", symbol: "arrow.uturn.backward", style: .component) { model.resetOverrides(s.id) }
+                            .fixedSize().frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
                     let count = ctx?.family?.instances ?? 0
@@ -774,35 +777,12 @@ struct InspectorBody: View {
                         Spacer(minLength: 0)
                     }
                     if let f = ctx?.family, count > 0 {
-                        ComponentButton(symbol: "diamond", title: "Select all instances") { model.highlightInstances(of: f) }
+                        FieldButton(title: "Select all instances", symbol: "diamond", style: .component) { model.highlightInstances(of: f) }
+                            .fixedSize().frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
         }
-    }
-}
-
-/// A full-width purple action in the Component section.
-struct ComponentButton: View {
-    let symbol: String
-    let title: String
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol).glyph(10)
-                Text(title).font(Typography.label)
-            }
-            .foregroundStyle(Palette.component)
-            .padding(.horizontal, 10).frame(height: Metric.field)
-            .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(hovering ? Palette.componentSoft.opacity(1.6) : Palette.componentSoft))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { h in withAnimation(Motion.fast) { hovering = h } }
-        .frame(maxWidth: .infinity, alignment: .leading) // hugs its label, starts at the section's edge
     }
 }
 

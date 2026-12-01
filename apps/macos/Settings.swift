@@ -344,7 +344,7 @@ struct AgentSettings: View {
                 .qaID("connect-\(key)", label: "Connected")
         } else if let b {
             FieldButton(title: b, symbol: nil) { connect(key, h.title) }
-                .disabled(b != "Connect").opacity(b == "Connect" ? 1 : 0.6)
+                .disabled(b != "Connect")
                 .qaID("connect-\(key)", label: b)
         } else if !setup.isEmpty {
             stateText("Not installed", dot: nil).qaID("connect-\(key)", label: "Not installed")
@@ -512,9 +512,10 @@ struct SoundSettings: View {
                     HStack(spacing: 8) {
                         Slider(value: $model.prefs.soundVolume, in: 0...1).controlSize(.small).frame(width: 160, height: Metric.field)
                             .accessibilityLabel("Volume")
+                            .opacity(model.prefs.finishSound ? 1 : 0.5)
                         FieldButton(title: "Preview", symbol: "play.fill") { _ = FinishSound.play("Glass", volume: model.prefs.soundVolume) }
                     }
-                    .disabled(!model.prefs.finishSound).opacity(model.prefs.finishSound ? 1 : 0.5)
+                    .disabled(!model.prefs.finishSound)
                 }
             }
         }
@@ -768,40 +769,6 @@ struct StepperField: View {
             .frame(width: unit == nil ? 56 : 84)
             MiniButton(symbol: "plus", help: "More", enabled: value < range.upperBound, inRow: true) { onChange(min(range.upperBound, value + step)) }
         }
-    }
-}
-
-/// A plain action at field height, so it lines up with the fields beside it.
-struct FieldButton: View {
-    let title: String
-    let symbol: String?
-    /// The one main action of a screen: the primary colours.
-    var prominent = false
-    /// As wide as its column and a control tall (About Canvas).
-    var wide = false
-    /// The right padding when the title's last letter needs its own (a closing d ends a point inside its advance).
-    var trailing: CGFloat? = nil
-    let action: () -> Void
-    @State private var hovering = false
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let symbol { Image(systemName: symbol).glyph(GlyphSize.field).qaID("field-button-glyph", label: title) }
-                Text(title).font(Typography.label).lineLimit(1).qaID("field-button-text", label: title)
-            }
-            .capCentered(12, weight: .medium)
-            .foregroundStyle(prominent ? Palette.primaryFg : Palette.fg)
-            // Optical padding: a glyph's own side bearing adds about a point on its side, and a closing ellipsis
-            // ends inside its advance, so those sides take a little less (measured: qa/native/scenarios-alignment.ts).
-            .padding(.leading, symbol == nil ? 12 : 11.5).padding(.trailing, trailing ?? (title.hasSuffix("\u{2026}") ? 11 : 12))
-            .frame(maxWidth: wide ? .infinity : nil).frame(height: wide ? Metric.control : Metric.field)
-            .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous)
-                .fill(prominent ? Palette.primary.opacity(hovering ? 0.88 : 1) : (hovering ? Palette.active : Palette.field.opacity(0.6))))
-            .qaID("field-button", label: title)
-            .contentShape(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { h in withAnimation(Motion.fast) { hovering = h } }
     }
 }
 
