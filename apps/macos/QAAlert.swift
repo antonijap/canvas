@@ -24,20 +24,30 @@ enum QAAlert {
               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               let key = event.charactersIgnoringModifiers, key == "\r" || key == "\u{1B}" else { return false }
 
-        func button(in view: NSView) -> NSButton? {
-            guard !view.isHidden else { return nil }
-            if let button = view as? NSButton, button.isEnabled, button.keyEquivalent == key { return button }
-            for child in view.subviews { if let match = button(in: child) { return match } }
-            return nil
-        }
-
         guard let content = window.contentView else { return false }
         let defaultButton = window.defaultButtonCell?.controlView as? NSButton
         let target = key == "\r" && defaultButton?.isEnabled == true && defaultButton?.isHiddenOrHasHiddenAncestor == false
-            ? defaultButton : button(in: content)
+            ? defaultButton : button(in: content) { $0.keyEquivalent == key }
         guard let target else { return false }
         target.performClick(nil)
         return true
+    }
+
+    /// Like the key path, send a complete click to the alert's AppKit control when QA runs in the background.
+    static func click(at point: NSPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView,
+              let target = button(in: content, matching: { $0.bounds.contains($0.convert(point, from: nil)) }) else { return false }
+        target.performClick(nil)
+        return true
+    }
+
+    private static func button(in view: NSView, matching: (NSButton) -> Bool) -> NSButton? {
+        guard !view.isHidden else { return nil }
+        if let button = view as? NSButton, button.isEnabled, matching(button) { return button }
+        for child in view.subviews {
+            if let match = button(in: child, matching: matching) { return match }
+        }
+        return nil
     }
 
     /// Draw the native alert itself. A background alert can have an opaque but empty window-server image.

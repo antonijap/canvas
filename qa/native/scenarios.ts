@@ -1078,6 +1078,7 @@ sc("settings", "Settings > General > Updates: the version, Update automatically 
 });
 
 sc("settings", "Settings > General > Comments: Your name in comments starts as the Mac's full name and is stored when it is changed", { covers: ["settings:comment-name"] }, async (t: NT) => {
+  await t.cmd("qa.reset");
   await t.key(",", ["cmd"]);
   await t.waitState((s) => s.windows.some((w: any) => w.settings), "the Settings window");
   await settingsTab(t, "General");

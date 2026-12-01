@@ -802,7 +802,7 @@ struct LeftColumn: View {
                     }
                     .qaID("sidebar-section-popup")
                     .padding(.leading, Metric.sidebarLabelInset)
-                    .padding(.top, Metric.topBar + Self.headerHeight)
+                    .padding(.top, Metric.topBar + Self.headerHeight + 2)
                 }
             }
         }
@@ -1127,7 +1127,7 @@ extension CanvasModel {
 
 // MARK: Bottom
 
-private struct ToolPalette: View {
+struct ToolPalette: View {
     @ObservedObject var model: CanvasModel
     let compact: Bool
     let tooltipClearance: CGFloat
@@ -1141,7 +1141,7 @@ private struct ToolPalette: View {
     private static let divider: CGFloat = 1
 
     static func width(compact: Bool) -> CGFloat {
-        let widths = groups.map { CGFloat($0.count) * Metric.toolbarControl + CGFloat($0.count - 1) * gap }
+        let widths = groups(compact: compact).map { CGFloat($0.count) * Metric.toolbarControl + CGFloat($0.count - 1) * gap }
         let content = compact ? widths.max() ?? 0 : widths.reduce(0, +) + CGFloat(widths.count - 1) * (2 * gap + divider)
         return content + 2 * BottomBarStyle.padding
     }
@@ -1183,37 +1183,39 @@ private struct ToolPalette: View {
         }
     }
 
-    private static let groups: [[Item]] = {
+    private static func groups(compact: Bool) -> [[Item]] {
         var groups = DrawTool.paletteGroups.map { $0.map(Item.draw) }
         groups[groups.count - 1].append(contentsOf: [.draw(.vote), .draw(.timer)])
-        groups.append([.keyframes])
+        if compact { groups[groups.count - 1].append(.keyframes) }
+        else { groups.append([.keyframes]) }
         return groups
-    }()
+    }
 
     static func height(compact: Bool) -> CGFloat {
-        BottomBarStyle.height(rows: compact ? groups.count : 1)
+        BottomBarStyle.height(rows: compact ? groups(compact: true).count : 1)
     }
 
     private func tooltipOffset(for index: Int) -> CGFloat {
         // The overlay is bottom-aligned, so this offset sets the gap from the tooltip's bottom edge.
         let rowsAbove = compact ? CGFloat(index) * BottomBarStyle.rowSpacing : 0
-        let rowsBelow = compact ? CGFloat(Self.groups.count - index - 1) * BottomBarStyle.rowSpacing : 0
+        let rowsBelow = compact ? CGFloat(Self.groups(compact: true).count - index - 1) * BottomBarStyle.rowSpacing : 0
         let clearance = tooltipClearance - BottomBarLayout.bottomMargin - BottomBarStyle.padding - rowsBelow
         return max(Metric.toolbarControl + 8 + rowsAbove, clearance)
     }
 
     var body: some View {
+        let groups = Self.groups(compact: compact)
         let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: Self.gap))
                              : AnyLayout(HStackLayout(spacing: Self.gap))
         layout {
-            ForEach(Self.groups.indices, id: \.self) { index in
+            ForEach(groups.indices, id: \.self) { index in
                 HStack(spacing: Self.gap) {
                     if !compact && index > 0 {
                         Rectangle().fill(Palette.fg.opacity(0.08))
                             .frame(width: Self.divider, height: 20)
                             .accessibilityHidden(true)
                     }
-                    ForEach(Self.groups[index]) { item in
+                    ForEach(groups[index]) { item in
                         ToolButton(item: item, tooltipOffset: tooltipOffset(for: index),
                                    selected: item.selected(in: model),
                                    qaHovered: qaHoveredTool == item.id) {

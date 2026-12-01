@@ -1238,7 +1238,7 @@ model.onNewWebView = { wv in
   navs = navs.filter { $0.value.isAttached }
   attachNav(wv)
   #if CANVAS_QA
-  MainActor.assumeIsolated { QA.keepPageAwake(wv) }
+  MainActor.assumeIsolated { QAWebView.keepAwake(wv) }
   #endif
 }
 #if CANVAS_QA

@@ -298,7 +298,14 @@ export class NT {
   // ------------------------------------------------ the page
   /** Waits for the page to show this file, drawn by the engine and settled. */
   async settle(ms = 20_000) {
-    await this.waitJs("window.__canvas && window.canvasHost && window.canvasHost.doc && window.__canvas.renderer !== 'pending' && window.__canvas.settled && window.__canvas.settled() && !window.__canvas.flying", "the page to settle", ms);
+    await this.waitJs("window.__canvas && window.canvasHost && window.canvasHost.doc && window.__canvas.renderer !== 'pending' && window.__canvas.settled && window.__canvas.settled() && !window.__canvas.flying", "the page to settle", ms, async () => {
+      const state = await this.state();
+      const render = await this.js(`const canvas = window.__canvas; return {
+        hidden: document.hidden, renderer: canvas?.renderer, note: canvas?.note,
+        visibleBoardsLoaded: canvas?.inViewLoaded(), settled: canvas?.settled(), flying: canvas?.flying,
+      };`);
+      return { home: state.homeShown, activePage: state.activePage, render };
+    });
     await sleep(120);
   }
   /** A drawn layer's rect in window points. */

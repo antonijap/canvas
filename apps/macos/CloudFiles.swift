@@ -180,7 +180,7 @@ struct CloudFilesView: View {
             Text(HomeLogic.cloudName(entry)).font(Typography.display).lineLimit(1).frame(height: 22).foregroundStyle(Palette.fg).qaText(HomeLogic.cloudName(entry))
             Spacer(minLength: 8)
             if !files.isEmpty {
-                SearchField(prompt: "Search files", text: $query, size: .compact, font: Typography.label,
+                SearchField(prompt: "Search files", text: $query, size: .header, font: Typography.label,
                             fill: Palette.field, accessibilityTitle: "Search Cloud files")
                     .frame(width: 180).qaID("cloud-files-search", label: "Search files")
             }

@@ -375,7 +375,7 @@ sc("home", "alignment: Home's first launch, its header level with Recents' row a
 });
 
 /** The page's boxes and text lines (qa/ink-page.ts), in window points: the web view's frame added. */
-async function pageMeasure(t: NT, s: Shot, want: Record<string, string>): Promise<Record<string, any>> {
+async function pageMeasure(t: NT, s: Shot, want: Record<string, string>, textTolerance?: Record<string, number>): Promise<Record<string, any>> {
   const st = await t.state();
   const m = await t.js<Record<string, any>>(`return ${measureJs(want)};`);
   for (const v of Object.values(m)) {
@@ -383,7 +383,7 @@ async function pageMeasure(t: NT, s: Shot, want: Record<string, string>): Promis
     const r = v.rect ?? v;
     r.x += st.webFrame.x; r.y += st.webFrame.y;
   }
-  return resolve(s.img, m, s.k);
+  return resolve(s.img, m, s.k, textTolerance);
 }
 
 sc("comments", "alignment: in the app's page, the pins, the bars, the thread's head and the hint centre their letters and icons, light and dark", { covers: ["comments:alignment"] }, async (t: NT) => {
@@ -434,11 +434,13 @@ sc("comments", "alignment: in the app's page, the pins, the bars, the thread's h
       // Comment mode: the hint.
       await t.waitJs(`document.querySelector(".cm-hint.on")`, "the hint");
       s = await grab(t);
-      m = await pageMeasure(t, s, { hint: "b:.cm-hint", hintIcon: "b:.cm-hint > span:first-child svg", hintB: "t:.cm-hint b", key: "b:.cm-hint .cm-key", keyT: "t:.cm-hint .cm-key" });
+      // The canvas shows through the keycap. A board edge underneath can differ by up to 22 RGB levels.
+      const keyTolerance = 30;
+      m = await pageMeasure(t, s, { hint: "b:.cm-hint", hintIcon: "b:.cm-hint > span:first-child svg", hintB: "t:.cm-hint b", key: "b:.cm-hint .cm-key", keyT: "t:.cm-hint .cm-key" }, { keyT: keyTolerance });
       k = new AlignChecker("native-page", theme, s.img, s.k);
       k.near("app hint: the bubble's middle on the pill's centre line", midY(k.ink("app-hint-icon", bare(m.hintIcon), { inset: 0 })), cy(m.hint));
       k.near("app hint: Comment mode's cap middle on the pill's centre line", m.hintB?.cap, cy(m.hint));
-      k.label("app-hint-esc", m.key, m.keyT, { inset: 1, mid: "ex" });
+      k.label("app-hint-esc", m.key, m.keyT, { inset: 1, mid: "ex", tol: keyTolerance });
       bad.push(...k.bad);
       await t.js(`window.canvasHost.comments.setMode(false); return true;`);
       // The pin again closes the thread, so the next theme starts with the avatar on the pin.

@@ -29,6 +29,10 @@ struct InputsOffscreen {
         precondition(model.prefs.commentName == "Anna")
         precondition(model.prefs.clouds == [cloud])
 
+        let headerSearch = NSHostingView(rootView: SearchField(prompt: "Search files", text: .constant(""), size: .header))
+        let headerButton = NSHostingView(rootView: FieldButton(title: "New file", symbol: "plus") {})
+        precondition(headerSearch.fittingSize.height == 28 && headerSearch.fittingSize.height == headerButton.fittingSize.height)
+
         let selection = Selection(id: "title", node: [
             "type": "text", "name": "Studio title", "content": "Studio", "x": 40, "y": 32, "width": 220, "height": 42,
             "fontFamily": "Helvetica Neue", "fontSize": 32, "fontWeight": 500, "letterSpacing": 0.4,

@@ -402,6 +402,7 @@ struct PaintSwatchButton: View {
             PaintChip(model: model, paint: paint, size: 16).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled)
+        .qaID("paint-swatch", label: PaintLogic.paintKind(paint).title)
         .help("Edit \(PaintLogic.paintKind(paint).title.lowercased()) paint").accessibilityLabel("Paint \(PaintLogic.paintKind(paint).title)")
         .onChange(of: target) { _, _ in open = false }
         .popover(isPresented: $open, arrowEdge: .leading) {

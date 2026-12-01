@@ -15,14 +15,14 @@ export async function intoInspector(t: NT, find: () => Promise<R | undefined>, w
   let f: R | undefined;
   let dy = -120;
   for (let i = 0; i < 50; i++) {
-    const st = await t.state();
     const g = await find();
     if (!g) { await sleep(120); continue; }
-    if (g.y + g.h > st.window.height - 140) {
-      await t.scroll({ x: st.window.width - 150, y: st.window.height / 2 }, 0, dy);
+    const panel = await t.mark({ id: "right-sidebar-panel" });
+    if (g.y < panel.y || g.y + g.h > panel.y + panel.h) {
+      await t.scroll(center(panel), 0, dy);
       await sleep(250);
       const h = await find();
-      if (h && h.y >= g.y - 0.5) dy = -dy; // that way did not move it up
+      if (h && (g.y < panel.y ? h.y <= g.y + 0.5 : h.y >= g.y - 0.5)) dy = -dy;
       continue;
     }
     if (f && Math.abs(g.x - f.x) < 0.5 && Math.abs(g.y - f.y) < 0.5) return g;

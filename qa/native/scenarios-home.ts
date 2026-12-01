@@ -438,7 +438,7 @@ sc("home", "Home on a first launch: the Recents header and one line where the fi
     await sleep(600);
     await f.mark({ id: "text", label: "Recents" }, 8000);
     t.eq((await f.state()).recents, [], "with Home up, the course the app opened is still not a recent");
-    const line = await f.mark({ id: "home-empty", label: "Files you open show up here." }, 8000);
+    const line = await f.mark({ id: "text", label: "Files you open show up here.", exact: true }, 8000);
     const open1 = await f.mark({ id: "home-open" }), nw = await f.mark({ id: "home-new" });
     sameHeight(t, "Open and New file", [open1, nw]);
     t.near(midY(open1), midY(nw), 0.6, "Open and New file sit on one line");

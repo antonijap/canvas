@@ -28,6 +28,11 @@ struct ChromeOffscreen {
         model.activePage = "draft"
 
         var failures = 0
+        let height = ToolPalette.height(compact: true)
+        if height != 68 {
+            failures += 1
+            print("FAIL compact tool palette height \(height), expected 68")
+        }
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
             let scheme: ColorScheme = dark ? .dark : .light

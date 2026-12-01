@@ -35,6 +35,18 @@ struct QAAlertTests {
         cancel.isHidden = false
         print("ok: offscreen alert Return and Enter confirm, Escape cancels, unrelated keys do not act")
 
+        func click(_ button: NSButton) -> Bool {
+            let point = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+            return QAAlert.click(at: button.convert(point, to: nil), in: alert.window)
+        }
+        precondition(click(cancel) && actions.chosen == "Cancel")
+        precondition(click(remove) && actions.chosen == "Remove")
+        remove.isEnabled = false
+        precondition(!click(remove) && actions.chosen == "Remove")
+        remove.isEnabled = true
+        precondition(!QAAlert.click(at: .zero, in: alert.window))
+        print("ok: offscreen alert clicks reach the enabled button at the given point")
+
         let image = QAAlert.capture(alert.window)!
         let rep = NSBitmapImageRep(cgImage: image)
         let colors = Set(stride(from: 0, to: rep.pixelsHigh, by: 2).flatMap { y in

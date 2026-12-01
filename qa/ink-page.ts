@@ -36,7 +36,7 @@ export function measureJs(want: Record<string, string>): string {
     } return out; })()`;
 }
 /** Text lines measured on the capture (qa/ink.ts textLine), at k px per point. */
-export function resolve(img: Img, m: Record<string, any>, k: number): Record<string, any> {
-  for (const v of Object.values(m)) if (v && v.rect) Object.assign(v, textLine(img, k, v.rect, v.text, v.capH, v.xH) ?? {});
+export function resolve(img: Img, m: Record<string, any>, k: number, textTolerance: Record<string, number> = {}): Record<string, any> {
+  for (const [name, v] of Object.entries(m)) if (v && v.rect) Object.assign(v, textLine(img, k, v.rect, v.text, v.capH, v.xH, textTolerance[name]) ?? {});
   return m;
 }

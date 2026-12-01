@@ -298,7 +298,7 @@ struct HomeSidebar: View {
             // Nothing to search before the first file: Recents is the first row, level with the main view's title.
             if HomeLogic.showsSearch(files: store.recents.count + model.prefs.clouds.count, query: store.query) {
                 SearchField(prompt: model.prefs.clouds.isEmpty ? "Search files" : "Search files and Clouds",
-                            text: $store.query, size: .compact, fill: Palette.field, qaLabel: "Search files")
+                            text: $store.query, size: .header, fill: Palette.field, qaLabel: "Search files")
                 .qaID("home-search", label: "Search files")
                 .padding(.bottom, 8)
             }

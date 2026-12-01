@@ -553,11 +553,15 @@ struct ContrastLine: View {
     let background: RGBA
     var body: some View {
         let ratio = Contrast.wcag(color, on: background), lc = Contrast.apca(color, on: background)
+        let wcag = "\(CSSColor.fmt(ratio, 1)):1 \(Contrast.wcagLevel(ratio))"
+        let apca = "Lc \(Int(lc.rounded()))"
         HStack(spacing: 6) {
             ContrastSample(foreground: color.color, background: background.color)
             Spacer(minLength: 0)
-            ChipLabel(text: "\(CSSColor.fmt(ratio, 1)):1 \(Contrast.wcagLevel(ratio))", tone: ratio >= 4.5 ? .contrastPass : .contrastFail, size: .small)
-            ChipLabel(text: "Lc \(Int(lc.rounded()))", tone: abs(lc) >= 60 ? .contrastPass : .contrastFail, size: .small)
+            ChipLabel(text: wcag, tone: ratio >= 4.5 ? .contrastPass : .contrastFail, size: .small)
+                .qaID("contrast-wcag", label: wcag)
+            ChipLabel(text: apca, tone: abs(lc) >= 60 ? .contrastPass : .contrastFail, size: .small)
+                .qaID("contrast-apca", label: apca)
         }
         .help("This colour as text on \(background.hex), the background behind the node: WCAG 2 ratio and APCA Lc")
     }

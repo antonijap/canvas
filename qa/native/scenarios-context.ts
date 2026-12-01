@@ -292,8 +292,9 @@ sc('context-actions', 'context Cloud file card opens, copies a link and duplicat
       await t.click(center(card), { right: true });
     };
     await cardMenu();
-    const items = (await t.cmd('qa.menu')).items.map((item: { title: string }) => item.title);
-    t.eq(items, ['Open', 'Duplicate', 'Rename', 'Copy Link', 'Download a Local Copy', 'Delete'], 'Cloud file actions');
+    const items = (await t.cmd('qa.menu')).items as { title: string; enabled: boolean }[];
+    t.eq(items.map(item => item.title), ['Open', 'Duplicate', 'Rename', 'Copy Link', 'Download a Local Copy', 'Move to Local Files', 'Delete'], 'Cloud file actions');
+    t.eq(items.find(item => item.title === 'Move to Local Files')?.enabled, true, 'the owner can move the file');
     await t.pickMenu('Copy Link');
     t.ok((await t.state()).homeShown, 'copying the card link leaves Home open');
     const link = new URL((await t.cmd('qa.pasteboard')).text);
@@ -331,6 +332,7 @@ sc('context-actions', 'context Cloud file card opens, copies a link and duplicat
         await t.click(center(await t.mark({ id: 'cloud-file', label: name, exact: true }, 8000)), { right: true });
         const menu = (await t.cmd('qa.menu')).items as { title: string; enabled: boolean }[];
         t.eq(menu.find(item => item.title === 'Delete')?.enabled, canDelete, `editor Delete on ${name}`);
+        t.eq(menu.find(item => item.title === 'Move to Local Files')?.enabled, canDelete, `editor Move to Local Files on ${name}`);
         t.eq(menu.find(item => item.title === 'Rename')?.enabled, true, `editor Rename on ${name}`);
         await t.cmd('qa.menu', { cancel: true });
       }

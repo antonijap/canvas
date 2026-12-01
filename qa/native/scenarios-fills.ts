@@ -211,17 +211,12 @@ sc("inspector", "Copy Fill on one layer's row, Paste Fill on another's", { cover
 sc("inspector", "a text layer's colour picker rates contrast against what is behind", { covers: ["contrast-check:text", "contrast-check:mouse"] }, async (t: NT) => {
   await t.showPage("style");
   await t.selectIds(["ts_cap_a"]);
-  const hex = (await t.fields()).find((f) => /^[0-9A-F]{6}$/i.test(f.value))!;
-  await t.click({ x: hex.x - 14, y: hex.y + hex.h / 2 });
-  const root = await popoverOpen(t);
-  // The contrast line under the colour fields ("4.8:1 AA", "Lc 74"): its badges are drawn in the pass (green) or
-  // warn (amber) colour, read off the popover's pixels (text recognition is busy when other QA instances share the Mac).
-  const badges = { x: root.w / 2, y: 330, w: root.w / 2 - 16, h: 70 };
-  const m = await t.waitFor(async () => {
-    const px = await t.cmd("qa.pixels", { region: badges, colors: ["#4ADE80", "#22C55E", "#F59E0B"], tol: 30, window: "popover" });
-    return px.count > 20 ? px : null;
-  }, "the contrast badges", 8000);
-  t.ok(m, "the contrast line shows");
+  await t.click(center(await t.mark({ id: "paint-swatch", label: "Solid", exact: true })));
+  await popoverOpen(t);
+  const wcag = await t.mark({ id: "contrast-wcag", window: "popover" }, 8000);
+  const apca = await t.mark({ id: "contrast-apca", window: "popover" }, 8000);
+  t.ok(/^\d+(?:\.\d+)?:1\s/.test(wcag.label ?? ""), "the WCAG ratio and rating show");
+  t.ok(/^Lc -?\d+$/.test(apca.label ?? ""), "the APCA score shows");
   await t.shot(path.join(OUT, "fills-contrast.png"), "popover");
   await closePopover(t);
 });

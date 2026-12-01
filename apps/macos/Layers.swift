@@ -529,7 +529,7 @@ struct LayerRowView: View, Equatable {
             }
             // The padlock's spot always takes a press (it shows on hover or while locked), so the press that locks
             // never lands on the row; the eye keeps its slot, so the padlock does not jump when the eye shows.
-            if !editing && !LayersLogic.insideInstance(row.id) { lock.opacity(hovering || lockShown || lockPressed ? 1 : 0.001).allowsHitTesting(!model.cloudReadOnly) }
+            if !editing && !LayersLogic.insideInstance(row.id) { lock.allowsHitTesting(!model.cloudReadOnly) }
             if !row.isBoard && !editing { if hovering || row.hidden { eye.allowsHitTesting(!model.cloudReadOnly) } else { Color.clear.frame(width: 22) } }
         }
         .padding(.leading, 2).padding(.trailing, 6)
@@ -644,7 +644,7 @@ struct LayerRowView: View, Equatable {
     private var lock: some View {
         Image(systemName: lockShown || row.lockedAbove ? "lock.fill" : "lock.open")
             .font(Typography.label).foregroundStyle(Palette.mutedFg)
-            .opacity(row.lockedAbove && !row.locked ? 0.45 : 1)
+            .opacity(hovering || lockShown || lockPressed ? (row.lockedAbove && !row.locked ? 0.45 : 1) : 0)
             .frame(width: 22, height: SidebarStyle.row).contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { v in lockPressed = true; store.lockDragged(row, dy: v.translation.height) }

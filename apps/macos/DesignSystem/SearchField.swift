@@ -2,9 +2,23 @@ import SwiftUI
 
 struct SearchField: View {
     enum Size {
-        case regular, compact
+        case regular, header, compact
 
-        var height: CGFloat { self == .regular ? Metric.control : 24 }
+        var height: CGFloat {
+            switch self {
+            case .regular: Metric.control
+            case .header: Metric.field
+            case .compact: 24
+            }
+        }
+
+        var inset: CGFloat {
+            switch self {
+            case .regular: 12
+            case .header: 10
+            case .compact: 8
+            }
+        }
     }
 
     let prompt: String
@@ -21,7 +35,7 @@ struct SearchField: View {
     @FocusState private var ownFocus: Bool
 
     var body: some View {
-        let inset = size == .regular ? 12.0 : 8.0
+        let inset = size.inset
         HStack(spacing: PillPadding.gap(height: size.height, horizontal: inset, font: Typography.bodyFont)) {
             Image(systemName: "magnifyingglass").glyph(12).frame(width: 12).foregroundStyle(Palette.mutedFg)
                 .accessibilityHidden(true)

@@ -143,7 +143,14 @@ sc("first-run", "a first launch opens the Welcome file; Connected follows an age
     t.ok(box.l >= 0 && box.t >= 0 && box.r <= win.width && box.b <= win.height, `the welcome card is in view: ${JSON.stringify(box)}`);
     await shot(f, "welcome");
     // An agent connects (canvas-mcp's hello, as mcp/client.ts sends it): the dot turns on within a poll.
-    await fetch(`${fresh.base}/api/mcp/hello`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", "x-canvas-source": "mcp", "x-canvas-session": "mcp-qa-first", "x-canvas-agent": "claude-code" }, body: "{}" });
+    const identity = await (await fetch(`${fresh.base}/health`)).json() as { mcpVersion: string; root: string };
+    await fetch(`${fresh.base}/api/mcp/hello`, {
+      method: "POST", headers: {
+        "x-canvas": "1", "content-type": "application/json", "x-canvas-source": "mcp",
+        "x-canvas-session": "mcp-qa-first", "x-canvas-agent": "claude-code",
+        "x-canvas-mcp-version": identity.mcpVersion, "x-canvas-mcp-root": identity.root,
+      }, body: "{}",
+    });
     await f.waitJs("document.querySelector('.wc .wc-row[data-agent=claude] .wc-on').hidden === false", "Connected on the card", 8000);
     await shot(f, "welcome-connected");
     // Connect, for real: this instance's server runs with the fresh HOME, so the agents' own CLIs write their config

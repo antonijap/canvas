@@ -177,9 +177,9 @@ export const bare = (b: Box | null | undefined): Box | null => (b ? { ...b, r: 0
  * when no letter reaches below the line, else the edge most columns end on), then the middles of a capital and of an
  * x above it, from the font's cap height and x-height (points).
  */
-export function textLine(img: Img, k: number, r: Rect, text: string, capH: number, xH: number): Txt | null {
+export function textLine(img: Img, k: number, r: Rect, text: string, capH: number, xH: number, tol?: number): Txt | null {
   const px = { x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k };
-  const b = /[gjpqyQJ,;()[\]{}|@_]/.test(text) ? baselineOf(img, px) : inkBox(img, px, { inset: 0 })?.y1 ?? null;
+  const b = /[gjpqyQJ,;()[\]{}|@_]/.test(text) ? baselineOf(img, px, { tol }) : inkBox(img, px, { inset: 0, tol })?.y1 ?? null;
   if (b == null) return null;
   const base = b / k;
   return { base, cap: base - capH / 2, ex: base - xH / 2 };

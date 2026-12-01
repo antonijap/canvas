@@ -256,7 +256,7 @@ sc("sidebar", "the editor sidebar resize handle clamps and saves its width", {
     const panel = await t.mark({ id: "sidebar-panel" });
     return {
       x: panel.x + panel.w - 1,
-      y: atHeader ? panel.y + METRICS.control / 2 : center(panel).y,
+      y: atHeader ? center(await header(t)).y : center(panel).y,
     };
   };
   for (const [i, section] of sections.entries()) {

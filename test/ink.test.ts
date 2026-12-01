@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Img } from "../fidelity/png.ts";
 import { inkBox } from "../qa/ink.ts";
+import { resolve } from "../qa/ink-page.ts";
 
 function canvas(w: number, h: number, c: [number, number, number]): Img {
   const data = new Uint8Array(w * h * 4);
@@ -64,6 +65,19 @@ test("only: the icon of a control that also holds text", () => {
 
 test("nothing but the fill: no ink", () => {
   assert.equal(inkBox(canvas(20, 20, [9, 9, 9]), { x: 0, y: 0, w: 20, h: 20 }), null);
+});
+
+test("a translucent keycap can measure its letters over a board edge", () => {
+  const img = canvas(40, 20, [50, 50, 53]);
+  rect(img, 0, 0, 12, 20, [71, 71, 74]);
+  rect(img, 10, 7, 30, 13, [225, 225, 225]);
+  const box = { x: 0, y: 0, w: 40, h: 20 };
+  const [ink, line] = [
+    inkBox(img, box, { tol: 30 })!,
+    resolve(img, { key: { rect: { x: 9, y: 3, w: 22, h: 14 }, text: "esc", capH: 8, xH: 6 } }, 1, { key: 30 }).key,
+  ];
+  assert.equal(ink.left, ink.right);
+  assert.equal(line.ex, 10);
 });
 
 test("the baseline of a line of text: where most columns end, not the descenders", async () => {

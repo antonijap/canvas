@@ -111,7 +111,7 @@ enum QA {
         swizzleClass(NSEvent.self, #selector(getter: NSEvent.modifierFlags), #selector(getter: NSEvent.qa_modifierFlags))
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled], reason: "Canvas QA")
         UserDefaults.standard.set(true, forKey: "NSAppSleepDisabled")
-        keepPageAwake(model.webView)
+        QAWebView.keepAwake(model.webView)
         watchMenus()
         // Evidence captures can show the real menu in a separate, isolated QA instance.
         if ProcessInfo.processInfo.environment["CANVAS_QA_SHOW_MENUS"] != "1" { virtualMenus() }
@@ -209,12 +209,6 @@ enum QA {
         menuObservers.append(NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { n in
             MainActor.assumeIsolated { if (n.object as? NSMenu) === openMenu { openMenu = nil } }
         })
-    }
-
-    /// WebKit stops drawing a page whose window is covered; a QA window often is.
-    static func keepPageAwake(_ wv: WKWebView) {
-        let sel = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-        if wv.responds(to: sel) { wv.perform(sel, with: false) }
     }
 
     private static func swizzleClass(_ cls: AnyClass, _ a: Selector, _ b: Selector) {
@@ -570,6 +564,10 @@ enum QA {
         let right = (a["button"] as? String) == "right"
         let action = a["action"] as? String ?? "click"
         let gap = (a["gapMs"] as? NSNumber)?.doubleValue ?? 40
+        if action == "click", !right, w === alertWindow, QAAlert.click(at: p, in: w) {
+            try await sleep((a["settleMs"] as? NSNumber)?.doubleValue ?? 60)
+            return ["virtualDrag": false]
+        }
         let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
         let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
         switch action {
@@ -956,7 +954,8 @@ enum QA {
             if !v.accessibilityIdentifier().isEmpty { n["id"] = v.accessibilityIdentifier() }
             if let f = v as? NSTextField {
                 keep = true
-                n["kind"] = "text"; n["value"] = f.stringValue; n["placeholder"] = f.placeholderString ?? ""
+                n["kind"] = "text"; n["value"] = f.stringValue
+                n["placeholder"] = f.placeholderAttributedString?.string ?? f.placeholderString ?? ""
                 n["editable"] = f.isEditable; n["editing"] = f.currentEditor() != nil
                 if let editor = f.currentEditor() as? NSTextView {
                     let range = editor.selectedRange()
