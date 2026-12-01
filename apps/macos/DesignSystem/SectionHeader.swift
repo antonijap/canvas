@@ -47,7 +47,12 @@ extension SectionHeader where Trailing == EmptyView {
         Button {
             withAnimation(Motion.fast) { collapsed.wrappedValue.toggle() }
         } label: {
-            Self(title: title, expanded: !collapsed.wrappedValue)
+            // Title first, chevron after it, so "Pages" and "Layers" line up with the sidebar's other group labels.
+            HStack(spacing: 4) {
+                Self(title: title).fixedSize()
+                chevron(expanded: !collapsed.wrappedValue)
+                Spacer(minLength: 0)
+            }
                 .padding(.horizontal, 6)
                 .frame(height: 24)
                 .contentShape(Rectangle())
