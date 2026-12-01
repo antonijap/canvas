@@ -27,7 +27,7 @@ test("vote rules enforce budgets, host ownership, anonymity and ballot retries",
   assert.equal(apply(start), null);
   assert.equal(votes[0].host.name, undefined);
   const first: Op = { kind: "vote.cast", vote, ballot: randomUUID(), layer: "layer" };
-  const second = { ...first, ballot: randomUUID(), against: true };
+  const second = { ...first, ballot: randomUUID(), layer: "other", against: true };
   assert.equal(apply(first), null);
   assert.equal(apply(first), null);
   assert.equal(apply(second), null);
@@ -92,14 +92,49 @@ test("hidden votes reveal counts and only the names that people chose to show", 
   assert.deepEqual(after.results?.map(({ color, ...row }) => row), [{ layer: "sticky", name: "Review the plan", count: 2, against: 0, rank: 1, names: ["Anna"] }]);
 });
 
+test("voting the other way on a layer switches that person's vote and costs no extra vote", () => {
+  const votes: Vote[] = [], vote = randomUUID();
+  const apply = (op: Op, who = anna) => applyOp([], NIL_DOC, op, who, at, votes);
+  assert.equal(apply({ kind: "vote.start", vote, scope: { page: "page" }, on: "anything", perPerson: 2, hidden: false, anonymous: false }), null);
+  const forIt = randomUUID(), againstIt = randomUUID();
+  assert.equal(apply({ kind: "vote.cast", vote, ballot: forIt, layer: "a" }), null);
+  assert.equal(apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer: "b" }), null);
+  assert.equal(apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer: "a" }, ben), null);
+  // Anna's budget is used up, yet switching her vote on "a" still works and replaces it.
+  assert.equal(apply({ kind: "vote.cast", vote, ballot: againstIt, layer: "a", against: true }), null);
+  const annas = votes[0].ballots.filter(b => b.voter.id === anna.id);
+  assert.deepEqual(annas.map(b => [b.layer, !!b.against]), [["b", false], ["a", true]]);
+  assert.equal(votes[0].ballots.filter(b => b.voter.id === ben.id && !b.against).length, 1, "another person's vote stays");
+  // A retried cast of the replaced ballot does not bring it back.
+  assert.equal(apply({ kind: "vote.cast", vote, ballot: forIt, layer: "a" }), null);
+  assert.equal(votes[0].ballots.filter(b => b.voter.id === anna.id).length, 2);
+  assert.match(apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer: "c" }) ?? "", /votes left/i);
+});
+
+test("no layer wins without a positive score", () => {
+  const file = emptyComments(), vote = randomUUID();
+  const votes: Vote[] = file.votes = [];
+  const doc: CanvasDoc = { version: "2.21", children: [] };
+  const apply = (op: Op, who = anna) => assert.equal(applyOp([], file.doc, op, who, at, votes), null);
+  apply({ kind: "vote.start", vote, scope: { page: "page" }, on: "anything", perPerson: 3, hidden: false, anonymous: false });
+  apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer: "a", against: true });
+  apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer: "b" });
+  apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer: "b", against: true }, ben);
+  apply({ kind: "vote.end", vote });
+  const rows = voteResults(votes[0], doc);
+  assert.deepEqual(rows.map(({ layer, rank }) => [layer, rank]), [["b", 2], ["a", 3]]);
+  assert.ok(rows.every(row => row.rank !== 1));
+});
+
 test("results rank by net score with shared ranks and count legacy ballots as votes for", () => {
   const file = emptyComments(), vote = randomUUID();
   const votes: Vote[] = file.votes = [];
   const doc: CanvasDoc = { version: "2.21", children: [] };
-  const apply = (op: Op) => assert.equal(applyOp([], file.doc, op, anna, at, votes), null);
+  const carl = { id: randomUUID(), name: "Carl" };
+  const apply = (op: Op, who = anna) => assert.equal(applyOp([], file.doc, op, who, at, votes), null);
   apply({ kind: "vote.start", vote, scope: { page: "page" }, on: "anything", perPerson: 6, hidden: false, anonymous: false });
-  for (const [layer, against] of [["a", undefined], ["a", false], ["a", true], ["b", true], ["c", undefined]] as const)
-    apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer, against });
+  for (const [layer, against, who] of [["a", undefined, anna], ["a", false, ben], ["a", true, carl], ["b", true, anna], ["c", undefined, anna]] as const)
+    apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer, against }, who);
   assert.equal(Object.hasOwn(votes[0].ballots[1], "against"), false);
   const [active] = visibleVotes(file, ben.id, doc);
   assert.equal(active.ballots.filter(b => b.against && !b.own).length, 2);

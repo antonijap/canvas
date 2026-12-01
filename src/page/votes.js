@@ -619,7 +619,7 @@ function start(host) {
     if (!host.cam) return;
     const { x, y, z } = host.cam;
     const v = current();
-    const hover = canVote && !host.hand && v?.state === "active" && v.mine < v.perPerson && hovered && host.worldRectOf(hovered);
+    const hover = canVote && !host.hand && v?.state === "active" && (v.mine < v.perPerson || v.ballots.some(b => b.own && b.layer === hovered)) && hovered && host.worldRectOf(hovered);
     candidate.hidden = !hover;
     if (hover) candidate.style.transform = `translate(${x + (hover.x + hover.w) * z - 8}px,${y + hover.y * z}px)`;
     for (const badge of anchored) {
@@ -681,7 +681,8 @@ function start(host) {
   function castAt(p, against = false) {
     const v = current();
     if (!p.id || !canVote || (against && !canVoteAgainst) || !v || v.id !== p.vote || v.state !== "active" || busy || (v.timer?.endsAt && !v.timer.pausedAt && Date.parse(v.timer.endsAt) <= hostTime())) return;
-    if (v.mine >= v.perPerson) { host.toast("You have no votes left. Click one of your dots to remove it."); return; }
+    const switching = v.ballots.some(b => b.own && b.layer === p.id && !!b.against !== against);
+    if (!switching && v.mine >= v.perPerson) { host.toast("You have no votes left. Click one of your dots to remove it."); return; }
     void send({ kind: "vote.cast", vote: v.id, ballot: crypto.randomUUID(), layer: p.id, ...(against && { against }) });
   }
   addEventListener("pointerdown", e => {
