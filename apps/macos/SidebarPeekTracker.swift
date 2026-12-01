@@ -83,12 +83,19 @@ final class SidebarPeekTrackerView: NSView {
         return window.isVisible && !window.isMiniaturized
     }
 
+    /// The pointer (window points from the top left) is on the sidebar toggle: by its hover, or by its frame for a
+    /// hover SwiftUI missed.
+    private func isOverToggle(_ p: CGPoint) -> Bool {
+        let toggleRect = toggleFrame()
+        return toggleHovered() || (!toggleRect.isEmpty && toggleRect.contains(p))
+    }
+
     /// Starts or stops the poll to match `shouldPoll`. Shell.swift calls it on every change; window events too.
     func update() {
         if shouldPoll {
-            guard timer == nil else { return }
+            guard timer == nil, let window else { return }
             var next = peek()
-            next.begin(toggle: toggleHovered())
+            next.begin(toggle: isOverToggle(SidebarPeek.windowPoint(screen: screenPointer(), frame: window.frame)))
             if next != peek() { setPeek(next) }
             let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.poll() }
@@ -121,8 +128,7 @@ final class SidebarPeekTrackerView: NSView {
         let screen = screenPointer()
         let p = SidebarPeek.windowPoint(screen: screen, frame: frame)
         let inEdge = SidebarPeek.inEdge(screen: screen, frame: frame)
-        let toggleRect = toggleFrame()
-        let overToggle = toggleHovered() || (!toggleRect.isEmpty && toggleRect.contains(p))
+        let overToggle = isOverToggle(p)
         // This window is the one on top there. Just left of the window counts as its edge, so look a point inside.
         var onTop = true
         if inEdge || overToggle {

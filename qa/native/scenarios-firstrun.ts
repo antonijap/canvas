@@ -107,7 +107,7 @@ sc("toasts", "deleting a page shows Undo, and Undo brings the page back", { cove
   await t.waitDisk(() => t.widgets().pages.some((p: any) => p.id === id), "the page back");
 });
 
-sc("first-run", "a first launch opens the Welcome file; Connected follows an agent; Settings > Agents shows the commands; Connect registers canvas", { covers: ["first-run:welcome", "first-run:connected", "first-run:settings-agents", "first-run:connect", "first-run:settings-connect"] }, async (t: NT) => {
+sc("first-run", "a first launch opens the Welcome file; Connected follows an agent; Settings > Agents shows the commands; Connect registers canvas", { covers: ["first-run:welcome", "first-run:connected", "first-run:settings-agents", "first-run:connect", "first-run:settings-connect"], timeoutMs: 200_000 }, async (t: NT) => {
   // A second QA instance, started like a fresh install: its own HOME (where ~/Documents/Canvas goes), empty
   // preferences, and CANVAS_QA_FIRST_RUN so it does what a first launch does.
   const fresh = new QaApp(path.dirname(t.app.dir), 90 + t.app.shard);
@@ -144,14 +144,16 @@ sc("first-run", "a first launch opens the Welcome file; Connected follows an age
     await shot(f, "welcome");
     // An agent connects (canvas-mcp's hello, as mcp/client.ts sends it): the dot turns on within a poll.
     const identity = await (await fetch(`${fresh.base}/health`)).json() as { mcpVersion: string; root: string };
-    await fetch(`${fresh.base}/api/mcp/hello`, {
+    const hello = () => fetch(`${fresh.base}/api/mcp/hello`, {
       method: "POST", headers: {
         "x-canvas": "1", "content-type": "application/json", "x-canvas-source": "mcp",
         "x-canvas-session": "mcp-qa-first", "x-canvas-agent": "claude-code",
         "x-canvas-mcp-version": identity.mcpVersion, "x-canvas-mcp-root": identity.root,
       }, body: "{}",
     });
+    await hello();
     await f.waitJs("document.querySelector('.wc .wc-row[data-agent=claude] .wc-on').hidden === false", "Connected on the card", 8000);
+    t.eq(await f.js("return document.querySelector('.wc .wc-row[data-agent=codex] .wc-on').hidden;"), true, "Codex is not Connected by Claude Code's hello");
     await shot(f, "welcome-connected");
     // Connect, for real: this instance's server runs with the fresh HOME, so the agents' own CLIs write their config
     // there (~/.codex/config.toml, ~/.claude.json under it), never the person's.
@@ -176,22 +178,38 @@ sc("first-run", "a first launch opens the Welcome file; Connected follows an age
       if (!tab) await sleep(100);
     }
     if (!tab) throw new Fail("no Agents tab in the Settings toolbar");
-    // The agent is still there (its heartbeat), so Settings shows it connected too.
-    await fetch(`${fresh.base}/api/mcp/hello`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json", "x-canvas-source": "mcp", "x-canvas-session": "mcp-qa-first", "x-canvas-agent": "claude-code" }, body: "{}" });
+    // The agent is still there (its heartbeat), so Settings shows it connected too, before it is registered.
+    await hello();
     await f.click(center(tab), { window: "settings" });
     await sleep(2500); // the pane asks /api/mcp/setup on appear
     await shot(f, "settings-agents", "settings");
+    const claudeConfig = path.join(fresh.home, ".claude.json");
+    const claudeEntry = () => fs.existsSync(claudeConfig) ? JSON.parse(fs.readFileSync(claudeConfig, "utf8")).mcpServers?.canvas : undefined;
+    const claudeLabel = async () => (await f.marks({ id: "connect-claude", window: "settings" }))[0]?.label;
+    const waitClaudeLabel = async (label: string, ms: number) => {
+      for (const end = Date.now() + ms; Date.now() < end && (await claudeLabel()) !== label;) await sleep(250);
+      t.eq(await claudeLabel(), label, `Settings shows ${label} for Claude Code`);
+    };
+    await waitClaudeLabel("Connected", 8000);
+    t.eq(claudeEntry(), undefined, "that Connected comes from the hello: canvas is not in the fresh HOME's Claude config");
+    // No more hellos: the heartbeat lapses (OFF_AFTER_MS in src/onboarding.ts) and both places drop Connected.
+    let talking = true;
+    for (const end = Date.now() + 70_000; talking && Date.now() < end;) {
+      await sleep(1000);
+      talking = ((await (await fetch(`${fresh.base}/api/mcp/setup`)).json()) as any).connected;
+    }
+    t.eq(talking, false, "the agent's heartbeat lapsed");
+    await f.waitJs("document.querySelector('.wc .wc-row[data-agent=claude] .wc-on').hidden === true", "Connected gone from the card", 8000);
+    await waitClaudeLabel(installed.claude ? "Connect" : "Not installed", 8000);
     if (installed.claude) {
       const m = await f.mark({ id: "connect-claude", window: "settings" }, 8000);
-      t.eq(m.label, "Connect", "Connect beside the Claude Code command");
       fs.mkdirSync(`${process.cwd()}/qa/out/native`, { recursive: true });
       await f.shot(`${process.cwd()}/qa/out/native/settings-agents-connect.png`, "settings");
       await f.click(center(m), { window: "settings" });
-      for (let i = 0; i < 120 && (await f.marks({ id: "connect-claude", window: "settings" }))[0]?.label !== "Connected"; i++) await sleep(250);
-      t.eq((await f.marks({ id: "connect-claude", window: "settings" }))[0]?.label, "Connected", "Connected after the click");
+      await waitClaudeLabel("Connected", 30_000);
       t.eq((await f.marks({ id: "connect-hint", window: "settings" }))[0]?.label ?? null, "Added. Start a new Claude Code session.", "Settings says the next step");
-      const cj = JSON.parse(fs.readFileSync(path.join(fresh.home, ".claude.json"), "utf8"));
-      t.ok(cj.mcpServers?.canvas?.args?.includes(serverTs), `canvas in the fresh HOME's ~/.claude.json: ${JSON.stringify(cj.mcpServers)}`);
+      const entry = claudeEntry();
+      t.ok(entry?.args?.includes(serverTs), `canvas in the fresh HOME's ~/.claude.json: ${JSON.stringify(entry)}`);
       // The card in the main window follows: its setup poll reads the same config.
       await f.waitJs("document.querySelector('.wc .wc-row[data-agent=claude] .wc-on').hidden === false", "Connected for Claude Code on the card too", 8000);
       await sleep(400);

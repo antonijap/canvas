@@ -122,6 +122,19 @@ struct SidebarPeekTrackerTests {
         tracker.update()
         check(tracker.timer != nil, "hidden again, it polls")
 
+        // A click on "Hide panel" whose hover SwiftUI missed: the pointer is on the toggle by its frame alone.
+        tracker.pinned = true
+        tracker.update()
+        pointer = NSPoint(x: 110, y: 20)
+        tracker.pinned = false
+        tracker.update()
+        at(110, 20); at(110, 20, wait: 0.5)
+        check(!peek.shown, "the pointer that just hid the sidebar does not peek it back")
+        at(600, 300)
+        at(110, 20); at(110, 20, wait: 0.2)
+        check(peek.shown, "after leaving and coming back the toggle peeks")
+        at(600, 300); at(600, 300, wait: 0.4)
+
         // The real timer samples the pointer on its own.
         pointer = NSPoint(x: 3, y: 300)
         let until = Date(timeIntervalSinceNow: 0.2)

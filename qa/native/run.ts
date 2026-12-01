@@ -78,7 +78,7 @@ async function runOne(app: QaApp, s: NativeScenario, k: number): Promise<Result>
       // A QA instance must never take focus from the person using the Mac.
       if (st.window.active) t.note("the QA app was the active app at the start");
     }
-    await withTimeout(s.run(t), 120_000, s.name);
+    await withTimeout(s.run(t), s.timeoutMs ?? 120_000, s.name);
   } catch (e) {
     if (e instanceof Skip) { status = "SKIP"; msg = e.message; }
     else { status = "FAIL"; msg = (e as Error).message + (e instanceof Fail ? "" : `\n${(e as Error).stack?.split("\n").slice(1, 4).join("\n")}`); }
