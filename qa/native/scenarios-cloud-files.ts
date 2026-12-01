@@ -167,7 +167,7 @@ sc('cloud-files', 'Cloud tab name survives a background open and relaunch', { co
         await t.click(center(card), { right: true });
         await t.waitState(s => s.menu?.items.includes('Rename'), 'Cloud card Rename action');
         await t.pickMenu('Rename');
-        await t.waitState(s => !!s.modal, 'file rename alert');
+        await t.waitState(s => s.modal?.title === 'Rename File', 'file rename alert');
         const controls = await t.views('modal');
         const name = controls.find(v => v.kind === 'text' && v.editable);
         t.ok(name, 'rename field');
@@ -437,13 +437,13 @@ sc('cloud-files', 'Empty actions, page drop confirmation, matching cards and sea
         const target = center(await t.mark({ id: 'cloud-files-empty' }));
         const drag = () => t.cmd('qa.files', { files: [local], from: [target.x - 120, target.y], to: [target.x, target.y] });
         await drag();
-        await t.waitState(s => !!s.modal, 'move confirmation', 5000);
+        await t.waitState(s => s.modal?.title === 'Move Design to Studio', 'move confirmation', 5000);
         let button = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Cancel');
         t.ok(button, 'Cancel button');
         await t.click(center(button), { window: 'modal' });
         t.ok(fs.existsSync(local), 'cancel keeps the source');
         await drag();
-        await t.waitState(s => !!s.modal, 'move confirmation again', 5000);
+        await t.waitState(s => s.modal?.title === 'Move Design to Studio', 'move confirmation again', 5000);
         button = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Move');
         t.ok(button, 'Move button');
         await t.click(center(button), { window: 'modal' });

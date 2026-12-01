@@ -586,7 +586,7 @@ private struct HomeMain: View {
                         Text(state.button).font(Typography.label).foregroundStyle(Palette.fg).qaText(state.button)
                     }
                     .padding(.horizontal, 12).frame(height: Metric.field)
-                    .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.field.opacity(0.6)))
+                    .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.mutedField))
                     Button { account.cancelSignIn(cloud.url) } label: {
                         Text("Cancel").font(Typography.label).underline().foregroundStyle(Palette.mutedFg).contentShape(Rectangle())
                     }

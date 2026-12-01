@@ -12,6 +12,7 @@ import SwiftUI
 final class SettingsWindow {
     static let shared = SettingsWindow()
     private var window: NSWindow?
+    let cloudPrompt = CloudPrompt()
 
     enum Tab: String, CaseIterable {
         case general, canvas, agents, cloud, sounds, performance, privacy, shortcuts
@@ -162,7 +163,7 @@ struct SettingsPane: View {
             case .general: GeneralSettings(model: model)
             case .canvas: CanvasSettings(model: model)
             case .agents: AgentSettings(model: model)
-            case .cloud: CloudSettings(model: model)
+            case .cloud: CloudSettings(model: model).cloudPrompt(SettingsWindow.shared.cloudPrompt)
             case .sounds: SoundSettings(model: model)
             case .performance: PerformanceSettings(model: model)
             case .privacy: PrivacySettings(model: model)
@@ -181,13 +182,13 @@ struct GeneralSettings: View {
             SettingsCard(title: "Appearance") {
                 SettingsRow("Theme") {
                     SegmentedIcons(textItems: AppTheme.allCases.map { ($0.title, $0) }, selection: model.theme, textFont: Typography.label) { model.theme = $0 }.frame(width: 240)
-                        .environment(\.fieldFill, Palette.field.opacity(0.6))
+                        .environment(\.fieldFill, Palette.mutedField)
                 }
             }
             SettingsCard(title: "Zoom") {
                 SettingsRow("Open files at") {
                     SegmentedIcons(textItems: OpenView.allCases.map { ($0.title, $0) }, selection: model.prefs.openView, textFont: Typography.label) { model.prefs.openView = $0 }.frame(width: 280)
-                        .environment(\.fieldFill, Palette.field.opacity(0.6))
+                        .environment(\.fieldFill, Palette.mutedField)
                 }
                 SettingsDivider()
                 SettingsRow("Scroll to zoom", detail: "Scrolling zooms; \u{2318} and scroll pans") {
@@ -268,14 +269,14 @@ struct AgentSettings: View {
                 }
                 SettingsRow("Default agent") {
                     SegmentedIcons(textItems: AgentHarness.allCases.map { ($0.title, $0) }, selection: model.prefs.harness, textFont: Typography.label) { model.prefs.harness = $0 }.frame(width: 200)
-                        .environment(\.fieldFill, Palette.field.opacity(0.6))
+                        .environment(\.fieldFill, Palette.mutedField)
                 }
                 SettingsDivider()
                 SettingsRow("Show the agent\u{2019}s cursor") { SettingsSwitch(isOn: $model.prefs.agentCursor) }
                 SettingsDivider()
                 SettingsRow("Cursor speed") {
                     SegmentedIcons(textItems: CursorSpeed.allCases.map { ($0.title, $0) }, selection: model.prefs.cursorSpeed, textFont: Typography.label) { model.prefs.cursorSpeed = $0 }
-                        .environment(\.fieldFill, Palette.field.opacity(0.6))
+                        .environment(\.fieldFill, Palette.mutedField)
                         .frame(width: 200).disabled(!model.prefs.agentCursor).opacity(model.prefs.agentCursor ? 1 : 0.5)
                 }
                 SettingsDivider()
@@ -601,7 +602,7 @@ private struct UsagePreview: View {
                     .qaID("usage-json", label: json)
             }
             .frame(height: 260)
-            .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.field.opacity(0.6)))
+            .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.mutedField))
             if !note.isEmpty {
                 Text(note).font(Typography.micro).foregroundStyle(Palette.mutedFg).fixedSize(horizontal: false, vertical: true)
             }
@@ -670,9 +671,7 @@ struct SettingsCard<Content: View>: View {
             VStack(spacing: 0, content: content)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.popover))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.05), radius: 0.5, y: 0.5)
-                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-                .shadow(color: .black.opacity(0.05), radius: 12, y: 6)
+                .cardShadow()
         }
     }
 }

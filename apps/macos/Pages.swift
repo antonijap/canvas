@@ -90,6 +90,7 @@ struct PagesSection: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        let file = model.currentFile
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 SectionHeader.sidebarDisclosure(title: "Pages", collapsed: $collapsed)
@@ -131,14 +132,15 @@ struct PagesSection: View {
         }
         .onChange(of: model.pages.map(\.id)) { _, _ in clearDrop() }
         .onDisappear { clearDrop() }
-        .confirmationDialog(confirmDelete.map { "Delete page and its \($0.count) board\($0.count == 1 ? "" : "s")?" } ?? "", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
-            if let p = confirmDelete {
-                Button("Delete", role: .destructive) { model.deletePage(p.id); confirmDelete = nil }
+        .alert(confirmDelete.map { "Delete Page and Its \($0.count) Board\($0.count == 1 ? "" : "s")" } ?? "",
+               isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+               presenting: confirmDelete) { page in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                if model.currentFile == file { model.deletePage(page.id) }
             }
-        } message: {
-            if let p = confirmDelete {
-                Text("\"\(p.name)\" and everything on it will be deleted. Undo brings it back.")
-            }
+        } message: { page in
+            Text("\"\(page.name)\" and everything on it will be deleted. Undo brings it back.")
         }
     }
 

@@ -47,9 +47,7 @@ struct FileCard<Meta: View>: View {
             .saturation(open == nil ? 0 : 1)
             .aspectRatio(1.6, contentMode: .fit)
             .clipShape(shape)
-            .shadow(color: .black.opacity(0.05), radius: 0.5, y: 0.5)
-            .shadow(color: .black.opacity(lifted ? 0.10 : 0.06), radius: lifted ? 5 : 3, y: lifted ? 2 : 1)
-            .shadow(color: .black.opacity(lifted ? 0.10 : 0.05), radius: lifted ? 18 : 12, y: lifted ? 8 : 6)
+            .cardShadow(lifted: lifted)
             .contentShape(shape)
         }
         .buttonStyle(.plain)

@@ -37,7 +37,7 @@ extension SectionHeader where Trailing == EmptyView {
 
     static func chevron(expanded: Bool) -> some View {
         Image(systemName: expanded ? "chevron.down" : "chevron.right")
-            .font(.system(size: 9, weight: .semibold))
+            .font(Typography.disclosure)
             .foregroundStyle(Palette.mutedFg)
             .frame(width: 10)
             .accessibilityHidden(true)

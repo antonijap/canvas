@@ -218,6 +218,7 @@ struct InspectorBody: View {
     @ObservedObject var model: CanvasModel
     @ObservedObject var fonts: FontCatalog
     let s: Selection
+    @Environment(\.fieldFill) var fieldFill
     @State private var pickingFont = false
     /// The parent and drawn position the auto layout controls need (InspectorLayout.swift).
     @StateObject private var probe = LayoutProbe()
@@ -576,13 +577,8 @@ struct InspectorBody: View {
                 HStack(spacing: 4) {
                     Button { pickingFont = true } label: {
                         FieldBox {
-                            Text(family).font(installed ? .custom(family, size: 13) : Typography.body).foregroundStyle(Palette.fg).lineLimit(1)
-                            Spacer(minLength: 0)
-                            if missing {
-                                ChipLabel(text: "Missing", tone: .missing, size: .small)
-                                    .help("Not installed on this Mac. Canvas draws it with a fallback font.")
-                            }
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.mutedFg)
+                            FontFamilyRow(family: family, installed: installed, missing: missing)
+                            Image(systemName: "chevron.down").font(Typography.disclosure).foregroundStyle(Palette.mutedFg)
                         }
                     }
                     .buttonStyle(.plain).disabled(!editable)
@@ -798,7 +794,7 @@ struct SwapPicker: View {
                 // A long name truncates in the middle (Button/…/Primary) so the chevron stays inside the panel.
                 Text(current).font(Typography.body).fontWeight(.medium).foregroundStyle(Palette.component).lineLimit(1)
                     .truncationMode(.middle).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.component)
+                Image(systemName: "chevron.down").font(Typography.disclosure).foregroundStyle(Palette.component)
             }
             .padding(.horizontal, 6).frame(height: Metric.field)
             .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(hovering ? Palette.componentSoft : .clear))

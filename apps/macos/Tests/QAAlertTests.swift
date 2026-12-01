@@ -45,6 +45,19 @@ struct QAAlertTests {
             exit(1)
         }
         precondition(!alert.window.isVisible, "rendered without showing the alert")
+        let main = SheetParent()
+        let settings = SheetParent()
+        let addCloud = NSWindow()
+        addCloud.title = "Add Cloud"
+        main.testSheet = addCloud
+        alert.window.identifier = nil
+        settings.testSheet = alert.window
+        precondition(QAAlert.attached(to: main, excluding: "Add Cloud") == nil)
+        precondition(QAAlert.attached(to: settings, excluding: "Add Cloud") === alert.window)
+        precondition(QAAlert.title(alert.window) == alert.messageText)
+        main.testSheet = alert.window
+        precondition(QAAlert.attached(to: main, excluding: "Add Cloud") === alert.window)
+        print("ok: untagged sheets are found on either parent, excluding Add Cloud")
         if CommandLine.arguments.count > 1 {
             try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
         }
@@ -55,5 +68,10 @@ struct QAAlertTests {
         var chosen = ""
         @objc func remove() { chosen = "Remove" }
         @objc func cancel() { chosen = "Cancel" }
+    }
+
+    private final class SheetParent: NSWindow {
+        var testSheet: NSWindow?
+        override var attachedSheet: NSWindow? { testSheet }
     }
 }

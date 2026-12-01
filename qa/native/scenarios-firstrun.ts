@@ -86,9 +86,21 @@ sc("toasts", "deleting a page shows Undo, and Undo brings the page back", { cove
   await t.section("Layers");
   const made = await t.a.post("/api/pages", { name: "Scratch page" });
   const id = made.pages[made.pages.length - 1].id;
-  const row = await t.pageRow(id).catch(async () => { await sleep(500); return t.pageRow(id); });
-  await t.click(center(row.r), { right: true });
-  await t.pickMenu("Delete");
+  await t.a.post("/api/pages/move", { boards: ["lay_clip"], to: id });
+  await t.waitState((s) => s.pages.some((p: any) => p.id === id && p.count === 1), "the page contains one board");
+  const ask = async () => {
+    await t.click(center((await t.pageRow(id)).r), { right: true });
+    await t.pickMenu("Delete");
+    await t.waitState((s) => s.modal?.title === "Delete Page and Its 1 Board", "page deletion alert");
+  };
+  await ask();
+  await t.key("Escape", [], { window: "modal" });
+  await t.waitState((s) => !s.modal, "Escape cancels page deletion");
+  t.ok(t.widgets().pages.some((p: any) => p.id === id), "the page still exists");
+  await ask();
+  const confirm = (await t.views("modal")).find(v => v.kind === "button" && v.title === "Delete");
+  t.ok(confirm, "the Delete button");
+  await t.click(center(confirm), { window: "modal" });
   await t.waitState((s) => s.toast === "Deleted page Scratch page" && s.toastActions.includes("Undo"), "the Deleted page toast with Undo");
   await t.waitDisk(() => !t.widgets().pages.some((p: any) => p.id === id), "the page deleted");
   await t.click(await toastAt(t, "Undo"));

@@ -215,8 +215,9 @@ sc("settings", "Two Clouds: sharing a file asks which one, the file goes to the 
     await settingsCloud(t);
     await t.click(center(await t.mark({ id: "cloud-row", label: "Acme", window: "settings" })), { window: "settings" });
     await t.click(center(await t.mark({ id: "cloud-remove-cloud", window: "settings" }, 4000)), { window: "settings" });
-    await t.waitState((s) => s.modal, "Remove asks first", 6000);
-    await t.shot(`${process.cwd()}/qa/out/native/cloud-remove-ask.png`, "modal");
+    await t.waitState((s) => s.modal?.title === "Remove Acme", "Remove asks first", 6000);
+    const removeShot = await t.shot(`${process.cwd()}/qa/out/native/cloud-remove-ask.png`, "modal");
+    t.eq(removeShot.method, "alertViews", "the Settings prompt is captured from its alert view");
     t.eq((await t.cmd("qa.cloud", {}, 4000)).clouds.length, 2, "Remove keeps answering the bridge and waits for confirmation");
     await t.key("Return", [], { window: "modal" });
     await t.waitFor(async () => (await t.cmd("qa.cloud", {})).clouds.length === 1, "Acme to leave the list", 8000);

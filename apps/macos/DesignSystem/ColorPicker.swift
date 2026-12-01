@@ -535,6 +535,18 @@ private struct PickerHexField: View {
 
 // MARK: contrast line
 
+struct ContrastSample: View {
+    let foreground: Color
+    let background: Color
+
+    var body: some View {
+        Text("Aa").font(.system(size: 12, weight: .semibold)).foregroundStyle(foreground)
+            .frame(width: 26, height: 20)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(background))
+            .shadow(color: .black.opacity(0.2), radius: 0.5)
+    }
+}
+
 /// The current colour as text on the node's background: WCAG ratio and level, APCA Lc.
 struct ContrastLine: View {
     let color: RGBA
@@ -542,10 +554,7 @@ struct ContrastLine: View {
     var body: some View {
         let ratio = Contrast.wcag(color, on: background), lc = Contrast.apca(color, on: background)
         HStack(spacing: 6) {
-            Text("Aa").font(.system(size: 12, weight: .semibold)).foregroundStyle(color.color)
-                .frame(width: 26, height: 20)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(background.color))
-                .shadow(color: .black.opacity(0.2), radius: 0.5)
+            ContrastSample(foreground: color.color, background: background.color)
             Spacer(minLength: 0)
             ChipLabel(text: "\(CSSColor.fmt(ratio, 1)):1 \(Contrast.wcagLevel(ratio))", tone: ratio >= 4.5 ? .contrastPass : .contrastFail, size: .small)
             ChipLabel(text: "Lc \(Int(lc.rounded()))", tone: abs(lc) >= 60 ? .contrastPass : .contrastFail, size: .small)

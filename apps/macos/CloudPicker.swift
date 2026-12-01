@@ -23,20 +23,13 @@ enum CloudSharePicker {
 /// Cloud prompts are sheets so waiting for an answer leaves the main actor free.
 @MainActor
 enum CloudAlert {
-    static let sheetID = NSUserInterfaceItemIdentifier("cloud-alert")
-
-    static func present(_ alert: NSAlert, on parent: NSWindow?, completion: @escaping (NSApplication.ModalResponse) -> Void) {
-        guard let parent, parent.attachedSheet == nil else { completion(.cancel); return }
-        alert.window.identifier = sheetID
-        alert.beginSheetModal(for: parent) { response in
-            // Keep the alert and its accessory alive until AppKit closes the sheet.
-            withExtendedLifetime(alert) { completion(response) }
-        }
-    }
-
     static func response(_ alert: NSAlert, on parent: NSWindow?) async -> NSApplication.ModalResponse {
-        await withCheckedContinuation { continuation in
-            present(alert, on: parent) { continuation.resume(returning: $0) }
+        guard let parent, parent.attachedSheet == nil else { return .cancel }
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: parent) { response in
+                // Keep the picker alive until AppKit closes the sheet.
+                withExtendedLifetime(alert) { continuation.resume(returning: response) }
+            }
         }
     }
 }

@@ -114,7 +114,7 @@ extension InspectorBody {
                 } label: {
                     Image(systemName: sideSymbol(mode)).glyph(12).foregroundStyle(Palette.mutedFg)
                         .frame(width: Metric.field, height: Metric.field)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.sidebarField))
+                        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(fieldFill))
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()

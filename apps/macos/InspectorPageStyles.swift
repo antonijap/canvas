@@ -93,6 +93,7 @@ private struct PageStyleRow<Leading: View>: View {
 
 struct PageInspectorExport: View {
     let model: CanvasModel
+    @Environment(\.fieldFill) private var fieldFill
     @State private var settings: PageExportSettings
     private let file: String
 
@@ -131,7 +132,7 @@ struct PageInspectorExport: View {
                     Text(count == 1 ? "Export 1 board" : "Export \(count) boards")
                         .font(Typography.label).foregroundStyle(Palette.fg).lineLimit(1)
                         .frame(maxWidth: .infinity).frame(height: Metric.field)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField).fill(Palette.sidebarField))
+                        .background(RoundedRectangle(cornerRadius: Metric.radiusField).fill(fieldFill))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

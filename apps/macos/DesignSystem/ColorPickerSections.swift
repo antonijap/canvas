@@ -227,7 +227,6 @@ struct PickerSwatch: View {
     var body: some View {
         Button(action: item.action) {
             ZStack {
-                Checkerboard(cell: 3)
                 item.color.color
                 if item.linked {
                     Circle().fill(item.color.oklch.l > 0.6 ? Color.black.opacity(0.55) : Color.white.opacity(0.85))
@@ -236,8 +235,7 @@ struct PickerSwatch: View {
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .shadow(color: .black.opacity(0.22), radius: 0.5)
+            .swatchSurface()
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(item.selected ? Palette.sel : (hovering ? Palette.ring : .clear), lineWidth: 2).padding(-3))
             .contentShape(Rectangle())
@@ -283,10 +281,7 @@ private struct TextColorRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Text("Aa").font(.system(size: 12, weight: .semibold)).foregroundStyle(option.color.color)
-                    .frame(width: 26, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(background.opaque.color))
-                    .shadow(color: .black.opacity(0.2), radius: 0.5)
+                ContrastSample(foreground: option.color.color, background: background.opaque.color)
                 Text(option.color.hex).font(Typography.numeric).foregroundStyle(Palette.fg)
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(maxWidth: .infinity, alignment: .leading)

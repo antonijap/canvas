@@ -31,6 +31,7 @@ enum Typography {
     static let mono = Font.system(size: 11, design: .monospaced)
     static let numeric = Font.system(size: 12, weight: .medium, design: .monospaced)
     static let section = Font.system(size: 11, weight: .semibold)
+    static let disclosure = Font.system(size: 9, weight: .semibold)
     /// The command palette's search field: one step up from a row, so the query reads first.
     static let prompt = Font.system(size: 15)
     /// A screen's title (Home): one step above the panel titles.
@@ -39,6 +40,15 @@ enum Typography {
     static let cardTitle = Font.system(size: 15, weight: .semibold)
     /// The app's name in About Canvas.
     static let appName = Font.system(size: 26, weight: .semibold)
+}
+
+extension Palette {
+    static let mutedField = field.opacity(0.6)
+}
+
+extension Metric {
+    static let swatchRadius: CGFloat = 4
+    static let swatchCheckerCell: CGFloat = 3
 }
 
 /// The app-wide theme. `system` follows macOS; light and dark override it for the whole app,

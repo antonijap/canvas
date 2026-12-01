@@ -103,7 +103,7 @@ private struct FieldMenu<Items: View>: View {
 
     var body: some View {
         Menu(content: items) {
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            Image(systemName: "chevron.down").font(Typography.disclosure)
                 .foregroundStyle(hovering ? Palette.fg : Palette.mutedFg)
                 .frame(width: 18, height: Metric.field)
                 .contentShape(Rectangle())
@@ -608,6 +608,7 @@ private struct AlignmentBox: View {
     let enabled: Bool
     let onCell: (Int, Int) -> Void
     let onKey: (Character) -> Bool
+    @Environment(\.fieldFill) private var fieldFill
     @FocusState private var focused: Bool
     @State private var hover: Int?
 
@@ -620,7 +621,7 @@ private struct AlignmentBox: View {
             }
         }
         .padding(4)
-        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.sidebarField))
+        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(fieldFill))
         .overlay(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).stroke(Palette.sel, lineWidth: focused ? 1.5 : 0))
         .opacity(enabled ? 1 : 0.5)
         .focusable(enabled)

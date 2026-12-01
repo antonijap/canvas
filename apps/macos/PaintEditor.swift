@@ -321,13 +321,7 @@ struct PaintChip: View {
     var size: CGFloat = 14
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
-        ZStack {
-            Checkerboard(cell: 3)
-            fill
-        }
-        .frame(width: size, height: size).clipShape(shape)
-        .shadow(color: .black.opacity(0.25), radius: 0.5)
+        fill.frame(width: size, height: size).swatchSurface()
     }
 
     @ViewBuilder private var fill: some View {

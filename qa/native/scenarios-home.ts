@@ -854,7 +854,10 @@ sc('home-cloud-menu', 'Cloud sidebar context menu renames and confirms leaving',
   await menu('Studio');
   t.eq((await t.state()).menu.items, ['Rename', 'Settings', 'Leave Cloud'], 'server Cloud actions');
   await t.pickMenu('Rename');
-  await t.waitState(s => !!s.modal, 'rename dialog');
+  await t.waitState(s => s.modal?.title === 'Rename Cloud', 'rename alert');
+  await t.waitFor(async () => (await t.views('modal')).some(v =>
+    v.kind === 'text' && v.editable && v.label === 'Cloud name' && v.editing && v.selection?.length === 'Studio'.length
+  ), 'the Cloud name is focused and selected');
   await t.type('Studio team', {window:'modal'});
   const rename = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Rename');
   t.ok(rename, 'rename button');
@@ -862,13 +865,13 @@ sc('home-cloud-menu', 'Cloud sidebar context menu renames and confirms leaving',
   await t.waitState(s => !s.modal, 'rename closes');
   await menu('Studio team');
   await t.pickMenu('Leave Cloud');
-  await t.waitState(s => !!s.modal, 'leave confirmation');
+  await t.waitState(s => s.modal?.title === 'Leave Studio team', 'leave confirmation');
   const cancel = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Cancel');
   await t.click(center(cancel!), {window:'modal'});
   await t.waitState(s => !s.modal, 'cancel leaves Cloud intact');
   await menu('Studio team');
   await t.pickMenu('Leave Cloud');
-  await t.waitState(s => !!s.modal, 'leave confirmation again');
+  await t.waitState(s => s.modal?.title === 'Leave Studio team', 'leave confirmation again');
   const leave = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Leave');
   t.ok(leave, 'leave button');
   await t.click(center(leave!), {window:'modal'});
@@ -877,7 +880,7 @@ sc('home-cloud-menu', 'Cloud sidebar context menu renames and confirms leaving',
   await menu('Studio host');
   t.eq((await t.state()).menu.items, ['Rename', 'Settings', 'Delete Cloud'], 'host deletes rather than leaves');
   await t.pickMenu('Delete Cloud');
-  await t.waitState(s => !!s.modal, 'owner deletion confirmation');
+  await t.waitState(s => s.modal?.title === 'Delete Studio host', 'owner deletion confirmation');
   t.ok((await t.views('modal')).some(v => v.kind === 'button' && v.title === 'Delete'), 'owner confirms Delete');
   const keep = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Cancel');
   await t.click(center(keep!), {window:'modal'});

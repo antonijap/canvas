@@ -91,6 +91,12 @@ private struct SidebarMaterial: NSViewRepresentable {
 extension View {
     func glassBar<S: Shape>(in shape: S, fill: Color = Palette.popover) -> some View { modifier(GlassBar(shape: shape, fill: fill)) }
 
+    func cardShadow(lifted: Bool = false) -> some View {
+        shadow(color: .black.opacity(0.05), radius: 0.5, y: 0.5)
+            .shadow(color: .black.opacity(lifted ? 0.10 : 0.06), radius: lifted ? 5 : 3, y: lifted ? 2 : 1)
+            .shadow(color: .black.opacity(lifted ? 0.10 : 0.05), radius: lifted ? 18 : 12, y: lifted ? 8 : 6)
+    }
+
     /// The content side of the top bar: opaque, with a hairline under it. `leading` leaves the sidebar's part clear.
     func topBarSurface(leading: CGFloat = 0) -> some View {
         background { Rectangle().fill(Palette.sidebarSurface).padding(.leading, leading).allowsHitTesting(false) }
@@ -366,12 +372,18 @@ struct FadingScroller<Content: View>: View {
 
 // MARK: Rows and fields
 
+extension View {
+    func swatchSurface() -> some View {
+        background { Checkerboard(cell: Metric.swatchCheckerCell) }
+            .clipShape(RoundedRectangle(cornerRadius: Metric.swatchRadius, style: .continuous))
+            .shadow(color: .black.opacity(0.25), radius: 0.5)
+    }
+}
+
 struct ColorChip: View {
     let color: Color
     var body: some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(color).frame(width: 14, height: 14)
-            .shadow(color: .black.opacity(0.25), radius: 0.5)
+        color.frame(width: 14, height: 14).swatchSurface()
     }
 }
 
@@ -727,22 +739,21 @@ private struct ToastButton: View {
     }
 }
 
-/// A family name drawn in its own face. Installed is the normal case and shows nothing; a font this Mac
-/// lacks gets the orange Missing tag.
+/// A family name drawn in its own face, with a badge when it cannot be drawn.
 struct FontFamilyRow: View {
     let family: String
     let installed: Bool
+    let missing: Bool
     var body: some View {
-        HStack(spacing: 8) {
-            Text(family).font(installed ? .custom(family, size: 14) : Typography.body)
+        HStack(spacing: 6) {
+            Text(family).font(installed ? .custom(family, size: Typography.bodyFont.pointSize) : Typography.body)
                 .foregroundStyle(Palette.fg).lineLimit(1)
             Spacer(minLength: 0)
-            if !installed {
+            if missing {
                 ChipLabel(text: "Missing", tone: .missing, size: .small)
                     .help("Not installed on this Mac. Canvas draws it with a fallback font.")
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
     }
 }
 
@@ -923,7 +934,7 @@ struct MenuField<Items: View>: View {
                 Text(title).font(font).foregroundStyle(Palette.fg).lineLimit(1).qaID("menu-field-text", label: title)
                     .capCentered(font == Typography.body ? 13 : 12)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.mutedFg).qaID("menu-field-chevron")
+                Image(systemName: "chevron.down").font(Typography.disclosure).foregroundStyle(Palette.mutedFg).qaID("menu-field-chevron")
             }
             .qaID("menu-field", label: title)
         }

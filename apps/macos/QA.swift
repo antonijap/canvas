@@ -425,8 +425,8 @@ enum QA {
             HomeStore.shared.section = .recents
             HomeStore.shared.query = ""
             CloudAccount.shared.selected = nil
-            for parent in NSApp.windows {
-                if let sheet = parent.attachedSheet, sheet.identifier == CloudAlert.sheetID {
+            for parent in [window, SettingsWindow.shared.nsWindow].compactMap({ $0 }) {
+                if let sheet = QAAlert.attached(to: parent, excluding: AddCloudPanel.title) {
                     parent.endSheet(sheet, returnCode: .cancel)
                 }
             }
@@ -452,8 +452,10 @@ enum QA {
     }
 
     private static var alertWindow: NSWindow? {
-        NSApp.modalWindow ?? NSApp.windows.lazy.compactMap(\.attachedSheet).first { $0.identifier == CloudAlert.sheetID }
-            ?? window?.attachedSheet.flatMap { $0.title == AddCloudPanel.title ? nil : $0 }
+        let sheets = [window, SettingsWindow.shared.nsWindow].compactMap {
+            QAAlert.attached(to: $0, excluding: AddCloudPanel.title)
+        }
+        return NSApp.modalWindow ?? sheets.first(where: { $0.isKeyWindow }) ?? sheets.first
     }
 
     /// Which window an op aims at: "main" (default), "settings", or the key window ("key").
@@ -896,7 +898,7 @@ enum QA {
             "menu": openMenu.map { m -> [String: Any] in
                 ["items": m.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { $0.title }, "highlighted": m.highlightedItem?.title ?? NSNull()]
             } ?? NSNull(),
-            "modal": alertWindow.map { ["title": $0.title, "class": String(describing: Swift.type(of: $0))] as [String: Any] } ?? NSNull(),
+            "modal": alertWindow.map { ["title": QAAlert.title($0), "class": String(describing: Swift.type(of: $0))] as [String: Any] } ?? NSNull(),
             "webFrame": rectTL(model.webView, in: window),
         ]
     }

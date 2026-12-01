@@ -201,6 +201,7 @@ final class CanvasWebView: WKWebView {
 }
 
 final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
+    let cloudPrompt = CloudPrompt()
     /// The shown tab's web view. Every command, key, snapshot and message goes to (or is taken from) this one;
     /// the other tabs' pages stay alive, hidden, in `live` (see "tabs" below).
     private(set) var webView: WKWebView

@@ -21,6 +21,113 @@ import IOKit.pwr_mgt
 import SwiftUI
 import WebKit
 
+@MainActor
+final class CloudPrompt: ObservableObject {
+    struct Field {
+        let label: String
+        let value: String
+    }
+
+    fileprivate struct Request {
+        let id = UUID()
+        let title: String
+        let message: String
+        let button: String
+        let role: ButtonRole?
+        let field: Field?
+        let reply: CheckedContinuation<String?, Never>
+    }
+
+    @Published fileprivate private(set) var request: Request?
+    fileprivate var draft = ""
+    private weak var parent: NSWindow?
+
+    func ask(on parent: NSWindow?, title: String, message: String = "", button: String,
+             role: ButtonRole? = nil, field: Field? = nil) async -> String? {
+        guard let parent, parent.attachedSheet == nil, request == nil else { return nil }
+        return await withCheckedContinuation { reply in
+            self.parent = parent
+            draft = field?.value ?? ""
+            request = Request(title: title, message: message, button: button, role: role, field: field, reply: reply)
+        }
+    }
+
+    fileprivate func finish(_ value: String?, id: UUID) {
+        guard let request, request.id == id else { return }
+        self.request = nil
+        parent = nil
+        request.reply.resume(returning: value)
+    }
+
+    fileprivate func sheetWillBegin(on window: NSWindow) {
+        guard window === parent, let id = request?.id else { return }
+        // AppKit sets the attached sheet after sending willBeginSheet.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let request = self.request, request.id == id,
+                  let sheet = window?.attachedSheet, let content = sheet.contentView else { return }
+            self.prepare(content, in: sheet, for: request)
+        }
+    }
+
+    private func prepare(_ content: NSView, in sheet: NSWindow, for request: Request) {
+        // SwiftUI's macOS alert leaves destructive buttons without a default and can focus
+        // a button instead of an accessory field. Keep the Cloud prompts' existing keys and focus.
+        func find<T: NSView>(_ view: NSView, _ type: T.Type, matching: (T) -> Bool) -> T? {
+            if let match = view as? T, matching(match) { return match }
+            for child in view.subviews {
+                if let match = find(child, type, matching: matching) { return match }
+            }
+            return nil
+        }
+        content.layoutSubtreeIfNeeded()
+        if let button = find(content, NSButton.self, matching: { $0.title == request.button }) {
+            button.keyEquivalent = "\r"
+            sheet.defaultButtonCell = button.cell as? NSButtonCell
+        }
+        if let label = request.field?.label, let field = find(content, NSTextField.self, matching: { $0.isEditable }) {
+            field.setAccessibilityLabel(label)
+            sheet.initialFirstResponder = field
+            field.selectText(nil)
+        }
+    }
+}
+
+private struct CloudPromptModifier: ViewModifier {
+    @ObservedObject var prompt: CloudPrompt
+
+    func body(content: Content) -> some View {
+        let request = prompt.request
+        content
+            .alert(request?.title ?? "", isPresented: Binding(get: { prompt.request != nil }, set: { showing in
+                guard !showing, let id = request?.id else { return }
+                // Let the button action resolve the request first if the system clears the binding on dismissal.
+                DispatchQueue.main.async { prompt.finish(nil, id: id) }
+            }), presenting: request) { request in
+                if let field = request.field {
+                    TextField(field.label, text: Binding(get: { prompt.draft }, set: { prompt.draft = $0 }))
+                        .accessibilityLabel(field.label)
+                }
+                Button("Cancel", role: .cancel) { prompt.finish(nil, id: request.id) }
+                Button(request.button, role: request.role) { prompt.finish(prompt.draft, id: request.id) }
+                    .keyboardShortcut(.defaultAction)
+            } message: { request in
+                if !request.message.isEmpty { Text(request.message) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { note in
+                if let window = note.object as? NSWindow { prompt.sheetWillBegin(on: window) }
+            }
+            .onDisappear {
+                if let id = prompt.request?.id { prompt.finish(nil, id: id) }
+            }
+    }
+}
+
+extension View {
+    func cloudPrompt(_ prompt: CloudPrompt) -> some View {
+        modifier(CloudPromptModifier(prompt: prompt))
+    }
+}
+
 /// What GET /api/cloud/status said about one Cloud.
 struct CloudState: Equatable {
     var known = false
@@ -415,15 +522,13 @@ final class CloudAccount: ObservableObject {
     /// Stop hosting one Cloud: everyone in it loses access (they need a new invite), its tunnel stops. It stays in the list.
     func stopHosting(_ model: CanvasModel, _ e: CloudEntry) {
         guard let id = e.hostId else { return }
-        let a = NSAlert()
-        a.messageText = "Stop hosting \(HomeLogic.cloudName(e))?"
-        a.informativeText = isHosting(e)
+        let parent = SettingsWindow.shared.nsWindow
+        let message = isHosting(e)
             ? "Everyone in it loses access now, and needs a new invite if you host it again. The comments stay on this Mac until you delete the Cloud."
             : "This turns off automatic hosting for this Cloud."
-        a.addButton(withTitle: "Stop Hosting")
-        a.addButton(withTitle: "Cancel")
         Task {
-            guard await CloudAlert.response(a, on: SettingsWindow.shared.nsWindow) == .alertFirstButtonReturn,
+            guard await SettingsWindow.shared.cloudPrompt.ask(on: parent, title: "Stop Hosting \(HomeLogic.cloudName(e))",
+                    message: message, button: "Stop Hosting", role: .destructive) != nil,
                   beginStoppingOrDeleting(model, id) else { return }
             let wasHosting = model.prefs.clouds.first(where: { $0.id == e.id })?.hosting == true
             setHosting(model, e.id, false)
@@ -458,13 +563,11 @@ final class CloudAccount: ObservableObject {
 
     func remove(_ model: CanvasModel, _ e: CloudEntry, _ person: HostState.Person) {
         guard let id = e.hostId else { return }
-        let a = NSAlert()
-        a.messageText = "Remove \(person.label)?"
-        a.informativeText = "Their Macs lose access to \(HomeLogic.cloudName(e)) now. Comments they already have stay on their Macs."
-        a.addButton(withTitle: "Remove")
-        a.addButton(withTitle: "Cancel")
+        let parent = SettingsWindow.shared.nsWindow
+        let message = "Their Macs lose access to \(HomeLogic.cloudName(e)) now. Comments they already have stay on their Macs."
         Task {
-            guard await CloudAlert.response(a, on: SettingsWindow.shared.nsWindow) == .alertFirstButtonReturn else { return }
+            guard await SettingsWindow.shared.cloudPrompt.ask(on: parent, title: "Remove \(person.label)",
+                    message: message, button: "Remove", role: .destructive) != nil else { return }
             let (status, j) = await CloudAccount.post(model, "api/cloud/host/remove", ["personId": person.id, "hostId": id])
             if status != 200 { model.flash(j["error"] as? String ?? "Could not remove them") }
             await refreshHost(model)
@@ -480,36 +583,22 @@ final class CloudAccount: ObservableObject {
     }
 
     func renameCloud(_ model: CanvasModel, _ e: CloudEntry) {
-        let alert = NSAlert()
-        alert.messageText = "Rename Cloud"
-        let field = NSTextField(string: HomeLogic.cloudName(e))
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        field.setAccessibilityLabel("Cloud name")
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        field.selectText(nil)
-        CloudAlert.present(alert, on: model.webView.window) { response in
-            guard response == .alertFirstButtonReturn, let name = HomeLogic.cloudRename(field.stringValue) else { return }
-            self.setCloudName(model, e, name)
+        let parent = model.webView.window
+        Task {
+            guard let value = await model.cloudPrompt.ask(on: parent, title: "Rename Cloud", button: "Rename",
+                    field: .init(label: "Cloud name", value: HomeLogic.cloudName(e))),
+                  let name = HomeLogic.cloudRename(value) else { return }
+            setCloudName(model, e, name)
         }
     }
 
     func copyInvite(_ model: CanvasModel, _ e: CloudEntry) {
-        let alert = NSAlert()
-        alert.messageText = "Copy Invite"
-        alert.informativeText = "Enter the name or email of the person joining this Cloud. New members can edit, comment and vote."
-        let field = NSTextField(string: "")
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        field.setAccessibilityLabel("Name or email")
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Copy Invite")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        CloudAlert.present(alert, on: model.webView.window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            self.invite(model, e, label: String(field.stringValue.prefix(120)))
+        let parent = model.webView.window
+        Task {
+            guard let value = await model.cloudPrompt.ask(on: parent, title: "Copy Invite",
+                    message: "Enter the name or email of the person joining this Cloud. New members can edit, comment and vote.",
+                    button: "Copy Invite", field: .init(label: "Name or email", value: "")) else { return }
+            invite(model, e, label: String(value.prefix(120)))
         }
     }
 
@@ -531,15 +620,13 @@ final class CloudAccount: ObservableObject {
     /// is deleted, and its entry goes. Files shared there keep their comments here.
     func removeCloud(_ model: CanvasModel, _ e: CloudEntry, leaving: Bool = false) {
         let name = HomeLogic.cloudName(e)
-        let a = NSAlert()
-        a.messageText = e.kind == .hosted ? "Delete \(name)?" : leaving ? "Leave \(name)?" : "Remove \(name)?"
-        a.informativeText = CloudAccount.removeText(e, name: name, hosting: isHosting(e))
-        if e.kind == .hosted { a.alertStyle = .warning }
-        a.addButton(withTitle: e.kind == .hosted ? "Delete" : leaving ? "Leave" : "Remove")
-        a.addButton(withTitle: "Cancel")
-        let parent = leaving ? model.webView.window : SettingsWindow.shared.nsWindow ?? model.webView.window
+        let button = e.kind == .hosted ? "Delete" : leaving ? "Leave" : "Remove"
+        let message = CloudAccount.removeText(e, name: name, hosting: isHosting(e))
+        let settings = leaving ? nil : SettingsWindow.shared.nsWindow
+        let parent = settings ?? model.webView.window
+        let prompt = settings == nil ? model.cloudPrompt : SettingsWindow.shared.cloudPrompt
         Task {
-            guard await CloudAlert.response(a, on: parent) == .alertFirstButtonReturn,
+            guard await prompt.ask(on: parent, title: "\(button) \(name)", message: message, button: button, role: .destructive) != nil,
                   entry(model, id: e.id) != nil, !busy.contains(e.url) else { return }
             let hostId = e.kind == .hosted ? e.hostId : nil
             if let hostId, !beginStoppingOrDeleting(model, hostId) { return }
@@ -728,15 +815,6 @@ final class CloudAccount: ObservableObject {
         return CloudMove.destinations(model.prefs.clouds, targetID: targetID).filter { available.contains($0.id) }
     }
 
-    private func confirmMove(on parent: NSWindow?, title: String, message: String) async -> Bool {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "Move")
-        alert.addButton(withTitle: "Cancel")
-        return await CloudAlert.response(alert, on: parent) == .alertFirstButtonReturn
-    }
-
     private func afterFileWrites(_ model: CanvasModel, _ action: @escaping @MainActor () async -> Void) {
         model.flushTextEdit { ok in
             guard ok else { model.flash("Finish saving the text before moving this file"); return }
@@ -767,10 +845,10 @@ final class CloudAccount: ObservableObject {
             }
             let chosen: CloudEntry
             if choices.count == 1 {
-                guard await self.confirmMove(on: model.webView.window,
-                    title: "Move \(HomeLogic.name(package.path)) to \(HomeLogic.cloudName(first))?",
-                    message: "Everyone in this Cloud can open its files. The verified local package goes to the Trash."
-                ) else { return }
+                guard await model.cloudPrompt.ask(on: model.webView.window,
+                    title: "Move \(HomeLogic.name(package.path)) to \(HomeLogic.cloudName(first))",
+                    message: "Everyone in this Cloud can open its files. The verified local package goes to the Trash.",
+                    button: "Move", role: .destructive) != nil else { return }
                 chosen = first
             } else {
                 guard let picked = await CloudAccount.pick(choices, on: model.webView.window, move: true) else { return }
@@ -800,8 +878,9 @@ final class CloudAccount: ObservableObject {
         afterFileWrites(model) {
             guard self.busy.insert(cloud.url).inserted else { return }
             defer { self.busy.remove(cloud.url) }
-            guard await self.confirmMove(on: model.webView.window, title: "Move \(file.name) to Local Files?",
-                                         message: "Everyone in this Cloud loses access to it. Votes and timers stay in the Cloud.") else { return }
+            guard await model.cloudPrompt.ask(on: model.webView.window, title: "Move \(file.name) to Local Files",
+                    message: "Everyone in this Cloud loses access to it. Votes and timers stay in the Cloud.",
+                    button: "Move", role: .destructive) != nil else { return }
             let fm = FileManager.default
             guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
                 model.flash("Could not find the Documents folder")
@@ -1554,7 +1633,7 @@ struct AddCloudSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.hover))
+            .background(RoundedRectangle(cornerRadius: Metric.radiusRow, style: .continuous).fill(Palette.hover))
             VStack(alignment: .leading, spacing: 4) {
                 switch check {
                 case .already(let id)?:
@@ -1687,8 +1766,8 @@ private struct AddCloudOption: View {
                 Image(systemName: "chevron.right").glyph(GlyphSize.caption).foregroundStyle(enabled ? Palette.mutedFg : Palette.disabled)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovering && enabled ? Palette.hover : .clear))
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: Metric.radiusRow, style: .continuous).fill(hovering && enabled ? Palette.hover : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: Metric.radiusRow, style: .continuous))
         }
         .buttonStyle(AddCloudOptionStyle())
         .disabled(!enabled)
@@ -1710,6 +1789,6 @@ private struct AddCloudGlyph: View {
     var body: some View {
         Image(systemName: symbol).glyph(GlyphSize.row).foregroundStyle(enabled ? Palette.fg : Palette.mutedFg)
             .frame(width: 30, height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(enabled ? Palette.active : Palette.hover))
+            .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(enabled ? Palette.active : Palette.hover))
     }
 }

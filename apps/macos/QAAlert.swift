@@ -2,6 +2,22 @@ import AppKit
 
 @MainActor
 enum QAAlert {
+    static func attached(to parent: NSWindow?, excluding title: String) -> NSWindow? {
+        guard let sheet = parent?.attachedSheet, sheet.title != title else { return nil }
+        return sheet
+    }
+
+    static func title(_ window: NSWindow) -> String {
+        if !window.title.isEmpty { return window.title }
+        // NSAlert exposes its heading as static text inside the sheet.
+        func heading(in view: NSView) -> String? {
+            guard !view.isHidden else { return nil }
+            if let text = view as? NSTextField, !text.isEditable, !text.stringValue.isEmpty { return text.stringValue }
+            return view.subviews.lazy.compactMap { heading(in: $0) }.first
+        }
+        return window.contentView.flatMap { heading(in: $0) } ?? ""
+    }
+
     /// An inactive app's event queue can discard a modal alert's key equivalent.
     static func press(_ event: NSEvent, in window: NSWindow) -> Bool {
         guard event.type == .keyDown,

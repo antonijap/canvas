@@ -394,7 +394,7 @@ struct LayersRows: View {
             ForEach(model.openingSidebar?.boards ?? []) { board in
                 HStack(spacing: 6) {
                     Image(systemName: "number").symbolRenderingMode(.hierarchical)
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.mutedFg).frame(width: 16)
+                        .font(Typography.label).foregroundStyle(Palette.mutedFg).frame(width: 16)
                     Text(board.name).font(SidebarStyle.text).foregroundStyle(Palette.fg).lineLimit(1)
                 }
                 .padding(.leading, 18).padding(.trailing, 6)
@@ -524,7 +524,7 @@ struct LayerRowView: View, Equatable {
             }
             Spacer(minLength: 4)
             if row.motion && !editing {
-                Image(systemName: "waveform.path").font(.system(size: 10)).foregroundStyle(Palette.mutedFg)
+                Image(systemName: "waveform.path").font(Typography.micro).foregroundStyle(Palette.mutedFg)
                     .help("Motion").accessibilityHidden(true)
             }
             // The padlock's spot always takes a press (it shows on hover or while locked), so the press that locks
@@ -610,7 +610,7 @@ struct LayerRowView: View, Equatable {
     @ViewBuilder private var disclosure: some View {
         if row.hasChildren {
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.mutedFg)
+                .font(Typography.disclosure).foregroundStyle(Palette.mutedFg)
                 .rotationEffect(.degrees(row.expanded ? 90 : 0))
                 .frame(width: 16, height: SidebarStyle.row).contentShape(Rectangle())
                 .highPriorityGesture(TapGesture().onEnded { store.toggle(row) })
@@ -624,15 +624,15 @@ struct LayerRowView: View, Equatable {
         let tint = Palette.mutedFg
         if let s = LayerIcon.symbol(row.kind) {
             Image(systemName: s)
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(tint)
+                .font(Typography.label).foregroundStyle(tint)
         } else {
-            Text("T").font(.system(size: 12)).foregroundStyle(tint)
+            Text("T").font(Typography.body).foregroundStyle(tint)
         }
     }
 
     private var eye: some View {
         Image(systemName: row.hidden ? "eye.slash" : "eye")
-            .font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.mutedFg)
+            .font(Typography.label).foregroundStyle(Palette.mutedFg)
             .frame(width: 22, height: SidebarStyle.row).contentShape(Rectangle())
             .highPriorityGesture(TapGesture().onEnded { store.setHidden(row, !row.hidden) })
             .chromeHelp(row.hidden ? "Show" : "Hide")
@@ -643,7 +643,7 @@ struct LayerRowView: View, Equatable {
     /// to do the same to every row the drag crosses. A row its parent locks shows a faint padlock and does nothing.
     private var lock: some View {
         Image(systemName: lockShown || row.lockedAbove ? "lock.fill" : "lock.open")
-            .font(.system(size: GlyphSize.row - 1, weight: .medium)).foregroundStyle(Palette.mutedFg)
+            .font(Typography.label).foregroundStyle(Palette.mutedFg)
             .opacity(row.lockedAbove && !row.locked ? 0.45 : 1)
             .frame(width: 22, height: SidebarStyle.row).contentShape(Rectangle())
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -789,7 +789,7 @@ private struct BatchRenamePanel: View {
                             Image(systemName: "arrow.right").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.mutedFg)
                             Text(c.new).font(Typography.label).foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .font(.system(size: 12)).frame(height: 22)
+                        .font(Typography.body).frame(height: 22)
                     }
                     if ids.count > preview.count {
                         Text("and \(ids.count - preview.count) more").font(Typography.micro).foregroundStyle(Palette.mutedFg).frame(height: 18)

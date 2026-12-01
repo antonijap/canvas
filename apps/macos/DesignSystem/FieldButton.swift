@@ -28,7 +28,7 @@ struct FieldButton: View {
     private var fill: Color {
         let highlighted = isEnabled && hovering
         switch style {
-        case .plain, .destructive: return highlighted ? Palette.active : Palette.field.opacity(0.6)
+        case .plain, .destructive: return highlighted ? Palette.active : Palette.mutedField
         case .prominent: return Palette.primary.opacity(highlighted ? 0.88 : 1)
         case .component: return Palette.componentSoft.opacity(highlighted ? 1.6 : 1)
         }

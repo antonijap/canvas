@@ -361,7 +361,7 @@ sc("settings", "Host on this Mac, twice: two Clouds at once, each its own page, 
     t.eq(joined.j.url, studio.url, "Cy is in Studio");
     // Stop hosting Client review: Studio runs on.
     await t.click(center(await t.mark({ id: "cloud-stop-hosting", window: "settings" }, 4000)), { window: "settings" });
-    await t.waitState((s) => s.modal, "Stop asks first", 6000);
+    await t.waitState((s) => s.modal?.title === "Stop Hosting Client review", "Stop asks first", 6000);
     await t.key("Return", [], { window: "modal" });
     await t.waitText("Not hosting", undefined, 15_000, "settings");
     await t.waitFor(async () => cloudPids().length === 1, "one Cloud process left", 15_000);
@@ -369,7 +369,7 @@ sc("settings", "Host on this Mac, twice: two Clouds at once, each its own page, 
     t.eq(st.status, "connected", "Studio is still up");
     // Delete Client review: asked first, gone from the list, its data gone; Studio stays.
     await t.click(center(await t.mark({ id: "cloud-remove-cloud", window: "settings" }, 4000)), { window: "settings" });
-    await t.waitState((s) => s.modal, "Delete asks first", 6000);
+    await t.waitState((s) => s.modal?.title === "Delete Client review", "Delete asks first", 6000);
     await t.shot(`${process.cwd()}/qa/out/native/cloud-delete-ask.png`, "modal");
     await t.key("Return", [], { window: "modal" });
     await t.waitFor(async () => (await t.cmd("qa.cloud", {})).clouds.length === 1, "Client review to leave the list", 10_000);

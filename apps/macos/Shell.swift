@@ -309,6 +309,7 @@ struct RootView: View {
         .coordinateSpace(name: "canvas")
         .frame(minWidth: 720, minHeight: 420)
         .ignoresSafeArea()
+        .cloudPrompt(model.cloudPrompt)
         // Pinned, hidden by Hide UI or out of room: the peek is over.
         .onChange(of: canPeek) { _, can in if !can { model.sidebarPeek.close() } }
         .onChange(of: model.revealBoardId) { _, board in if board != nil { model.panelOpen = true } }
@@ -690,8 +691,8 @@ enum SidebarStyle {
     static let row: CGFloat = 28
     static let radius: CGFloat = 6
     static let selection = Palette.sidebarSelected
-    static let title = Font.system(size: 13, weight: .semibold)
-    static let text = Font.system(size: 13)
+    static let title = Typography.title
+    static let text = Typography.body
 }
 
 struct LeftColumn: View {
@@ -888,7 +889,7 @@ private struct SidebarSectionMenu: View {
             ForEach(SidebarSection.allCases) { item in
                 Button { select(item) } label: {
                     HStack(spacing: Self.labelGap) {
-                        Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "checkmark").font(Typography.section)
                             .frame(width: 12).opacity(selection == item ? 1 : 0).accessibilityHidden(true)
                         Text(item.rawValue).font(SidebarStyle.text)
                         Spacer(minLength: 12)
@@ -1480,7 +1481,7 @@ struct LivePeopleStrip: View {
                     Button {
                         model.run("{cmd:'focusPerson',session:" + JSONText.string(person.id) + "}")
                     } label: {
-                        Text(String(person.name.prefix(1)).uppercased()).font(.system(size: 11, weight: .semibold))
+                        Text(String(person.name.prefix(1)).uppercased()).font(Typography.section)
                     }
                     .buttonStyle(ToolbarButtonStyle(tint: Color(light: rgb, dark: rgb)))
                     .chromeHelp(person.name + ", " + person.role)
