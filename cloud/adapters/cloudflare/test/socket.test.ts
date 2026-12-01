@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { evictDurableObject, reset, runInDurableObject } from "cloudflare:test";
-import { CLOUD_TIMERS, CLOUD_VOTES, PER_VOTE_DESIGN, PRIVATE_VOTE_VIEWS, COMMENTS_CAPABILITIES_HEADER, LIMITS, PROTOCOL_VERSION } from "../../../protocol";
+import { CLOUD_TIMERS, VOTE_AGAINST, CLOUD_VOTES, PER_VOTE_DESIGN, PRIVATE_VOTE_VIEWS, COMMENTS_CAPABILITIES_HEADER, LIMITS, PROTOCOL_VERSION } from "../../../protocol";
 import { bindings, call, connect, envelope, member, owner, post, register, rules } from "./helpers";
 
 const sockets: WebSocket[] = [];
@@ -93,13 +93,13 @@ it("filters hidden ballots across legacy live, welcome, replay and export routes
   expect(await a.next()).toMatchObject({ serverTime: expect.any(String) });
   await b.next(); await old.next();
   const start = envelope(doc, { kind: "vote.start", vote, scope: { page: "page" }, on: "stickies", perPerson: 1, hidden: true, anonymous: true });
-  const cast = envelope(doc, { kind: "vote.cast", vote, ballot, layer: "note" });
+  const cast = envelope(doc, { kind: "vote.cast", vote, ballot, layer: "note", against: true });
   const submit = (email: string, ops: unknown[]) => call(route + "/ops", email, "POST", { ops }, headers);
   await submit(owner, [start]);
   await a.next(); await b.next(); await old.next();
   await submit(member, [cast]);
   expect(await a.next()).toMatchObject({ type: "applied", votes: [{ ballots: [] }] });
-  expect(await b.next()).toMatchObject({ type: "applied", entries: [{ op: { kind: "vote.changed" } }], votes: [{ ballots: [{ id: ballot, layer: "note" }] }] });
+  expect(await b.next()).toMatchObject({ type: "applied", entries: [{ op: { kind: "vote.changed" } }], votes: [{ ballots: [{ id: ballot, layer: "note", against: true }] }] });
   const legacy = await old.next();
   expect(legacy).toMatchObject({ type: "applied", entries: [{ seq: 2, op: { kind: "vote.changed" } }] });
   expect(legacy).not.toHaveProperty("votes");
@@ -112,10 +112,10 @@ it("filters hidden ballots across legacy live, welcome, replay and export routes
   expect(JSON.stringify(await (await call("/v1/export")).json())).not.toContain(ballot);
   const end = envelope(doc, { kind: "vote.end", vote });
   await submit(owner, [end]);
-  expect(await b.next()).toMatchObject({ type: "applied", votes: [{ totals: [{ layer: "note", count: 1, names: [] }], ballots: [] }] });
+  expect(await b.next()).toMatchObject({ type: "applied", votes: [{ totals: [{ layer: "note", count: 0, against: 1, names: [] }], ballots: [] }] });
   expect(await a.next()).toMatchObject({ type: "applied", votes: [{ conclusionOp: end.opId }] });
   const exported = await (await call("/v1/export")).json();
-  expect(exported).toMatchObject({ docs: [{ doc, votes: [{ id: vote, totals: [{ layer: "note", count: 1 }] }] }] });
+  expect(exported).toMatchObject({ docs: [{ doc, votes: [{ id: vote, totals: [{ layer: "note", count: 0, against: 1 }] }] }] });
   expect(JSON.stringify(exported)).not.toContain(ballot);
 
 });
@@ -138,7 +138,7 @@ it("broadcasts standalone timer expiry on the comments stream", async () => {
   const doc = await register(), timer = crypto.randomUUID(), route = `/v1/docs/${doc}/ops`;
   const legacy = await open(doc), viewer = await open(doc, member, 0, [CLOUD_VOTES, PRIVATE_VOTE_VIEWS]);
   await legacy.next();
-  expect(await viewer.next()).toMatchObject({ capabilities: [PRIVATE_VOTE_VIEWS, CLOUD_TIMERS, PER_VOTE_DESIGN], timer: null });
+  expect(await viewer.next()).toMatchObject({ capabilities: [PRIVATE_VOTE_VIEWS, CLOUD_TIMERS, VOTE_AGAINST, PER_VOTE_DESIGN], timer: null });
   const start = envelope(doc, { kind: "timer.set", vote: timer, standalone: true, action: "start", ms: 350 });
   const headers = { [COMMENTS_CAPABILITIES_HEADER]: PRIVATE_VOTE_VIEWS };
   expect(await (await call(route, member, "POST", { ops: [start] }, headers)).json())

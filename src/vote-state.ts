@@ -20,7 +20,7 @@ export const voteAccount = (me?: Author) =>
 const privateVotePath = (origin: string, doc: string, account: string) =>
   path.join(stateDir(), "cloud-votes", createHash("sha256").update(JSON.stringify([origin, doc, account])).digest("hex") + ".json");
 
-type PrivateVotes = Pick<CommentsFile, "cloudVotes" | "cloudTimer" | "timerCapable" | "voteConclusions" | "voteCapable" | "voteRole" | "outbox" | "rejected">;
+type PrivateVotes = Pick<CommentsFile, "cloudVotes" | "cloudTimer" | "timerCapable" | "voteAgainstCapable" | "voteConclusions" | "voteCapable" | "voteRole" | "outbox" | "rejected">;
 export function withPrivateVotes(file: CommentsFile, account: string): CommentsFile {
   if (!file.server) return file;
   const location = privateVotePath(file.server.url, file.doc, account);
@@ -31,8 +31,8 @@ export function withPrivateVotes(file: CommentsFile, account: string): CommentsF
 }
 export function savePrivateVotes(file: CommentsFile, account: string) {
   if (!file.server) return;
-  const { cloudVotes, cloudTimer, timerCapable, voteConclusions, voteCapable, voteRole } = file;
-  const votes: PrivateVotes = { cloudVotes, cloudTimer, timerCapable, voteConclusions, voteCapable, voteRole,
+  const { cloudVotes, cloudTimer, timerCapable, voteAgainstCapable, voteConclusions, voteCapable, voteRole } = file;
+  const votes: PrivateVotes = { cloudVotes, cloudTimer, timerCapable, voteAgainstCapable, voteConclusions, voteCapable, voteRole,
     outbox: file.outbox.filter(e => isVoteOp(e.op)), rejected: file.rejected?.filter(r => isVoteOp(r.envelope.op)) };
   writePrivateFile(privateVotePath(file.server.url, file.doc, account), votes);
 }
@@ -118,7 +118,7 @@ export function voteOpsForShare(file: CommentsFile, own: string, now = new Date(
     add({ kind: "vote.start", vote: v.id, scope: v.scope, on: v.on, perPerson: v.perPerson, hidden: v.hidden,
       anonymous: v.anonymous, showName: v.host.id === own && !!v.host.name });
     for (const b of v.ballots) if (b.voter.id === own) {
-      add({ kind: "vote.cast", vote: v.id, ballot: b.id, layer: b.layer, showName: !!b.voter.name });
+      add({ kind: "vote.cast", vote: v.id, ballot: b.id, layer: b.layer, showName: !!b.voter.name, ...(b.against && { against: b.against }) });
     }
     if (v.state === "ended" || (v.timer?.endsAt && Date.parse(v.timer.endsAt) <= now.getTime() && !v.timer.pausedAt))
       add({ kind: "vote.end", vote: v.id });
@@ -177,11 +177,15 @@ export function voteOpsForTransfer(ops: OpEnvelope[], timers: boolean) {
   });
 }
 
-export function sendableCommentOps(outbox: OpEnvelope[], role: Role | undefined, voting: boolean | undefined, timers?: boolean) {
+export function sendableCommentOps(outbox: OpEnvelope[], role: Role | undefined, voting: boolean | undefined, timers?: boolean, voteAgainst?: boolean) {
   if (!voting) return role === "viewer" ? [] : outbox.filter(e => !isVoteOp(e.op));
-  if (timers) return outbox;
-  const waitingVotes = new Set(outbox.flatMap(({ op }) => op.kind === "vote.start" && needsCloudTimers(op) ? [op.vote] : []));
-  return outbox.filter(({ op }) => !needsCloudTimers(op) && !(isVoteOp(op) && waitingVotes.has(op.vote)));
+  if (timers && voteAgainst) return outbox;
+  const waitingVotes = new Set(outbox.flatMap(({ op }) => {
+    if (!timers && op.kind === "vote.start" && needsCloudTimers(op)) return [op.vote];
+    if (!voteAgainst && op.kind === "vote.cast" && op.against) return [op.vote];
+    return [];
+  }));
+  return outbox.filter(({ op }) => (timers || !needsCloudTimers(op)) && !(isVoteOp(op) && waitingVotes.has(op.vote)));
 }
 
 export function receiveVoteViews(file: CommentsFile, votes: VoteView[], pending: readonly OpEnvelope[] = file.outbox, leased = false) {

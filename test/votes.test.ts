@@ -9,7 +9,7 @@ import { applyEnvelopes, NIL_DOC, threadCreateEnvelope } from "../src/comments.t
 import { emptyComments, forkComments, readCommentsFile, writeCommentsFile } from "../src/comments-file.ts";
 import { opsForShare, shareLocal } from "../src/cloud-sync.ts";
 import { receiveVoteViews, sendableCommentOps, voteOpsForShare } from "../src/vote-state.ts";
-import { visibleVotes } from "../src/votes.ts";
+import { visibleVotes, voteResults } from "../src/votes.ts";
 import type { CanvasDoc } from "../src/engine.ts";
 
 const at = new Date().toISOString();
@@ -27,11 +27,15 @@ test("vote rules enforce budgets, host ownership, anonymity and ballot retries",
   assert.equal(apply(start), null);
   assert.equal(votes[0].host.name, undefined);
   const first: Op = { kind: "vote.cast", vote, ballot: randomUUID(), layer: "layer" };
-  const second = { ...first, ballot: randomUUID() };
+  const second = { ...first, ballot: randomUUID(), against: true };
   assert.equal(apply(first), null);
   assert.equal(apply(first), null);
   assert.equal(apply(second), null);
+  assert.equal(apply(second), null);
+  assert.equal(apply({ ...second, against: false }), "Ballot already exists");
   assert.equal(votes[0].ballots.length, 2);
+  assert.equal(votes[0].ballots[0].against, undefined);
+  assert.equal(votes[0].ballots[1].against, true);
   assert.equal(votes[0].ballots[0].voter.name, undefined);
   assert.match(apply({ ...first, ballot: randomUUID() }) ?? "", /votes left/i);
   assert.match(apply({ kind: "vote.retract", vote, ballot: first.ballot }, ben) ?? "", /own/i);
@@ -54,7 +58,7 @@ test("comment edits preserve votes and Save As keeps ballots with a fresh docume
   const votes: Vote[] = [];
   const vote = randomUUID();
   assert.equal(applyOp([], file.doc, { kind: "vote.start", vote, scope: { page: "page" }, on: "stickies", perPerson: 3, hidden: true, anonymous: false }, anna, at, votes), null);
-  assert.equal(applyOp([], file.doc, { kind: "vote.cast", vote, ballot: randomUUID(), layer: "sticky" }, anna, at, votes), null);
+  assert.equal(applyOp([], file.doc, { kind: "vote.cast", vote, ballot: randomUUID(), layer: "sticky", against: true }, anna, at, votes), null);
   writeCommentsFile(pkg, { ...file, votes });
   const reply = applyEnvelopes(pkg, [threadCreateEnvelope({ x: 0, y: 0 }, "A comment")], { name: "Agent", agent: true });
   assert.equal(reply.applied.length, 1);
@@ -85,7 +89,24 @@ test("hidden votes reveal counts and only the names that people chose to show", 
   apply({ kind: "vote.end", vote });
   const [after] = visibleVotes(file, anna.id, doc);
   assert.deepEqual(after.ballots, []);
-  assert.deepEqual(after.results?.map(({ color, ...row }) => row), [{ layer: "sticky", name: "Review the plan", count: 2, rank: 1, names: ["Anna"] }]);
+  assert.deepEqual(after.results?.map(({ color, ...row }) => row), [{ layer: "sticky", name: "Review the plan", count: 2, against: 0, rank: 1, names: ["Anna"] }]);
+});
+
+test("results rank by net score with shared ranks and count legacy ballots as votes for", () => {
+  const file = emptyComments(), vote = randomUUID();
+  const votes: Vote[] = file.votes = [];
+  const doc: CanvasDoc = { version: "2.21", children: [] };
+  const apply = (op: Op) => assert.equal(applyOp([], file.doc, op, anna, at, votes), null);
+  apply({ kind: "vote.start", vote, scope: { page: "page" }, on: "anything", perPerson: 6, hidden: false, anonymous: false });
+  for (const [layer, against] of [["a", undefined], ["a", false], ["a", true], ["b", true], ["c", undefined]] as const)
+    apply({ kind: "vote.cast", vote, ballot: randomUUID(), layer, against });
+  assert.equal(Object.hasOwn(votes[0].ballots[1], "against"), false);
+  const [active] = visibleVotes(file, ben.id, doc);
+  assert.equal(active.ballots.filter(b => b.against && !b.own).length, 2);
+  apply({ kind: "vote.end", vote });
+  assert.deepEqual(voteResults(votes[0], doc).map(({ layer, count, against, rank }) => [layer, count, against, rank]),
+    [["a", 2, 1, 1], ["c", 1, 0, 1], ["b", 0, 1, 3]]);
+  assert.equal(visibleVotes(file, anna.id, doc)[0].total, 5);
 });
 
 test("vote ops on an unvouched file are held with its comments", async (t) => {
@@ -111,10 +132,11 @@ test("sharing sends only the local voter's dots and never imports a Cloud view",
   const votes: Vote[] = f.votes = [];
   const start: Op = { kind: "vote.start", vote, scope: { page: "page" }, on: "anything", hidden: true, anonymous: false, perPerson: 2 };
   applyOp([], f.doc, start, anna, at, votes, true);
-  applyOp([], f.doc, { kind: "vote.cast", vote, ballot: mine, layer: "layer" }, anna, at, votes, true);
+  applyOp([], f.doc, { kind: "vote.cast", vote, ballot: mine, layer: "layer", against: true }, anna, at, votes, true);
   applyOp([], f.doc, { kind: "vote.cast", vote, ballot: peer, layer: "layer" }, ben, at, votes, true);
   const ops = voteOpsForShare(f, anna.id);
   assert.deepEqual(ops.map(e => e.op.kind), ["vote.start", "vote.cast"]);
+  assert.equal(ops[1].op.kind === "vote.cast" && ops[1].op.against, true);
   assert.match(JSON.stringify(ops), new RegExp(mine));
   assert.doesNotMatch(JSON.stringify(ops), new RegExp(peer));
   assert.deepEqual(voteOpsForShare({ ...f, cloudVotes: [] }, anna.id), []);
@@ -192,4 +214,14 @@ test("a vote-only host gets compatible ops while timed work stays queued", () =>
   assert.deepEqual(sendableCommentOps(pending, "editor", true, false), [comment]);
   assert.deepEqual(sendableCommentOps(pending, "editor", true, true), pending);
   assert.equal(pending.length, 4);
+});
+
+test("a host without vote-against support never receives an X or its pending end", () => {
+  const vote = randomUUID();
+  const cast = envelope({ kind: "vote.cast", vote, ballot: randomUUID(), layer: "note", against: true });
+  const end = envelope({ kind: "vote.end", vote });
+  const check = envelope({ kind: "vote.cast", vote: randomUUID(), ballot: randomUUID(), layer: "note" });
+  const pending = [cast, end, check];
+  assert.deepEqual(sendableCommentOps(pending, "editor", true, true, false), [check]);
+  assert.deepEqual(sendableCommentOps(pending, "editor", true, true, true), pending);
 });

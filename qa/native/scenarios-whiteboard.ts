@@ -144,10 +144,16 @@ sc("vote", "Vote on a sticky and reveal the conclusion in the Mac app", { covers
   await t.waitJs('document.querySelector("[data-vote-end]")?.offsetWidth', "vote started");
   await t.click(center(await t.rect(note)));
   await t.waitJs('document.querySelector("[data-vote-mark]")', "my dot appears during the vote");
+  await t.move(center(await t.rect(note)));
+  await click('[aria-label="Vote against"]');
+  await t.waitJs('document.querySelector("[data-vote-mark].vote-against svg")', "my X appears during the vote");
   await click("[data-vote-end]");
   await t.waitJs('document.querySelector("[data-vote-results]:not([hidden])")?.textContent.includes("Anonymous")', "anonymous result");
+  await t.waitJs('document.querySelector(".vote-result-row strong")?.textContent === "1 for · 1 against"', "the result shows both counts");
+  await t.waitJs('document.querySelector("[data-vote-against-count]")?.textContent === "1"', "the canvas badge shows one vote against");
   const vote = JSON.parse(fs.readFileSync(path.join(t.file, "comments.json"), "utf8")).votes[0];
   t.eq([vote.host.name, vote.ballots[0].voter.name, vote.ballots[0].layer], [undefined, undefined, note], "anonymous vote stores no name");
+  t.eq(vote.ballots[1].against, true, "the anonymous X stays an X");
 });
 
 async function expectTool(t: import("./harness.ts").NT, label?: string) {

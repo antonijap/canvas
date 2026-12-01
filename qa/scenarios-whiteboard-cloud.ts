@@ -146,7 +146,14 @@ sc("vote", "Cloud vote and timer let a viewer vote and comment without revealing
     await ben.waitFor('!document.querySelector("[data-vote-mark]")', "the offline retract is visible locally");
     await votePost(b.base, "/api/cloud/files/reconnect" + query, {});
     await anna.waitFor('!document.querySelector("[data-vote-progress-done]")', "the retract reached the host");
-    await ben.io.click(point.x, point.y);
+    await ben.io.move(point.x, point.y);
+    const against = await ben.waitFor<{ x: number; y: number }>(`(() => {
+      const r = document.querySelector('[aria-label="Vote against"]')?.getBoundingClientRect();
+      return r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+    })()`, "the Cloud host supports votes against");
+    await ben.io.move(against.x, against.y);
+    await ben.io.click(against.x, against.y);
+    await ben.waitFor('document.querySelector("[data-vote-mark].vote-against svg")', "the viewer sees their X");
     await anna.waitFor('document.querySelector("[data-vote-progress-done]")', "the second vote reached the host");
     await viewerComment(b.base, files.viewer);
     await anna.waitFor('document.querySelector(".cm-pin")', "the viewer comment reaches the owner");
@@ -154,7 +161,8 @@ sc("vote", "Cloud vote and timer let a viewer vote and comment without revealing
       body: JSON.stringify({ file: files.viewer, op: "add", nodes: [{ id: "ViewerEdit", type: "rectangle", width: 20, height: 20 }] }) });
     t.eq(denied.status, 403, "the same viewer cannot change the drawing");
     await anna.ev('document.querySelector("[data-vote-end]").click()');
-    await ben.waitFor('document.querySelector("[data-vote-count]")?.textContent.trim() === "1"', "the viewer sees the result");
+    await ben.waitFor('document.querySelector("[data-vote-count]")?.getAttribute("aria-label") === "0 for · 1 against"', "the viewer sees the result");
+    t.eq(await ben.ev('document.querySelector("[data-vote-against-count]")?.textContent'), "1", "the Cloud result shows the X count");
     await ben.waitFor('[...window.canvasHost.boards.keys()].some(id => id.startsWith("vote-conclusion-"))', "the conclusion replicates");
     await anna.waitFor('document.querySelector("[data-vote-clear]")', "the ender can clear the revealed vote");
     await anna.ev('document.querySelector("[data-vote-clear]").click()');
@@ -222,11 +230,11 @@ sc("vote", "Cloud vote and timer let a viewer vote and comment without revealing
     for (const file of [local, copy]) fs.writeFileSync(path.join(file, "document.json"), JSON.stringify(design));
     await sleep(700);
     const ballot = randomUUID();
-    await send(b, copy, { kind: "vote.cast", vote, ballot, layer: newLayer });
+    await send(b, copy, { kind: "vote.cast", vote, ballot, layer: newLayer, against: true });
     await waitVote(a, local, data => data.votes.some((v: any) => v.id === vote && v.done === 1), "Host did not accept the cast on the added object");
     t.ok(!fs.readFileSync(path.join(copy, "comments.json"), "utf8").includes(newLayer), "the synced package contains no hidden target");
     t.ok(!fs.readFileSync(path.join(copy, "comments.json"), "utf8").includes(ballot), "the synced package contains no personal ballot ID");
-    await waitVote(b, copy, data => data.votes.some((v: any) => v.ballots.some((b: any) => b.id === ballot)), "Viewer lost their private ballot");
+    await waitVote(b, copy, data => data.votes.some((v: any) => v.ballots.some((b: any) => b.id === ballot && b.against)), "Viewer lost their private X ballot");
 
     // A synced older package can reintroduce an unverified operation. It stays private and waits for Retry.
     const sidecar = path.join(copy, "comments.json");

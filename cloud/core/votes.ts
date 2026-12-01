@@ -74,7 +74,9 @@ export function forgetAnonymousBallots(vote: StoredVote) {
   delete vote.anonymousKey;
   delete vote.retracted;
   vote.host = { id: crypto.randomUUID() };
-  vote.ballots = vote.ballots.map(({ layer }) => ({ id: crypto.randomUUID(), layer, voter: { id: crypto.randomUUID() } }));
+  vote.ballots = vote.ballots.map(({ layer, against }) => ({
+    id: crypto.randomUUID(), layer, voter: { id: crypto.randomUUID() }, ...(against && { against }),
+  }));
 }
 
 const encoder = new TextEncoder();
@@ -125,15 +127,16 @@ export function updateRoomVote(votes: StoredVote[], key: string | undefined, op:
   return error;
 }
 
-export function voteTotals(vote: Vote, ballots = vote.ballots): VoteTotal[] {
-  const totals = new Map<string, { count: number; names: Set<string> }>();
-  for (const { layer, voter } of ballots) {
-    const total = totals.get(layer) ?? { count: 0, names: new Set<string>() };
-    total.count++;
+export function voteTotals(vote: Vote, ballots = vote.ballots): (VoteTotal & { against: number })[] {
+  const totals = new Map<string, { count: number; against: number; names: Set<string> }>();
+  for (const { layer, voter, against } of ballots) {
+    const total = totals.get(layer) ?? { count: 0, against: 0, names: new Set<string>() };
+    if (against) total.against++;
+    else total.count++;
     if (!vote.anonymous && voter.name) total.names.add(voter.name);
     totals.set(layer, total);
   }
-  return [...totals].map(([layer, { count, names }]) => ({ layer, count, names: [...names] }));
+  return [...totals].map(([layer, { count, against, names }]) => ({ layer, count, against, names: [...names] }));
 }
 
 export function projectVotes(votes: StoredVote[], legacyKey: string | undefined, person: Author): VoteView[] {
@@ -144,7 +147,7 @@ export function projectVotes(votes: StoredVote[], legacyKey: string | undefined,
     const unclaimed = needsConclusion(vote);
     if (state === "dismissed" && !conclusionOp && !unclaimed) return [];
     const live = state === "active";
-    const ballots = live ? vote.ballots.filter(b => b.voter.id === mine).map(({ id, layer }) => ({ id, layer })) : [];
+    const ballots = live ? vote.ballots.filter(b => b.voter.id === mine).map(({ id, layer, against }) => ({ id, layer, ...(against && { against }) })) : [];
     const people = new Map<string, { name?: string; count: number }>();
     for (const { voter } of vote.ballots) {
       const p = people.get(voter.id) ?? { count: 0 };
@@ -157,7 +160,7 @@ export function projectVotes(votes: StoredVote[], legacyKey: string | undefined,
       ...(live && !anonymous && { progress: [...people].flatMap(([id, p], index) => p.name ? [{ id: id.includes("@") ? `${vote.id}:${index}` : id, name: p.name, done: p.count >= perPerson }] : []) }),
       ...(live && { done: [...people.values()].filter(p => p.count >= perPerson).length }),
       ...(!live && !anonymous && { voters: people.size }),
-      ...(!live && { totals: vote.clearedTotals ?? voteTotals(vote) }),
+      ...(!live && { totals: vote.clearedTotals?.map(row => ({ ...row, against: row.against ?? 0 })) ?? voteTotals(vote) }),
       ...(live && !hidden && !anonymous && { totals: voteTotals(vote, vote.ballots.filter(b => b.voter.id !== mine)) }),
     }];
   });

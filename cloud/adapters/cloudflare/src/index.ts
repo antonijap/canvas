@@ -1,5 +1,5 @@
 import { route as routeComments } from "../../../core/router.ts";
-import { CLOUD_TIMERS, PER_VOTE_DESIGN, PRIVATE_VOTE_VIEWS, COMMENTS_CAPABILITIES_HEADER, LIMITS, PROTOCOL_VERSION, supportsPrivateVoteViews } from "../../../protocol";
+import { PER_VOTE_DESIGN, voteRoomCapabilities, COMMENTS_CAPABILITIES_HEADER, LIMITS, PROTOCOL_VERSION, supportsPrivateVoteViews } from "../../../protocol";
 import type { ServerInfo } from "../../../protocol";
 import { authenticate } from "./auth";
 import type { Env } from "./env";
@@ -21,7 +21,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const team = env.TEAM.getByName("team");
   if (!await team.allowMessage(me.email)) return failure(429, "quota", "Too many requests in one minute");
   if (path === "/v1/info" && method === "GET") {
-    return Response.json({ protocol: PROTOCOL_VERSION, server: env.SERVER_VERSION, capabilities: ["comments", PRIVATE_VOTE_VIEWS, CLOUD_TIMERS, PER_VOTE_DESIGN] } satisfies ServerInfo);
+    return Response.json({ protocol: PROTOCOL_VERSION, server: env.SERVER_VERSION, capabilities: ["comments", ...voteRoomCapabilities(true), PER_VOTE_DESIGN] } satisfies ServerInfo);
   }
   const role = await team.role(me.email);
   if (!role) return failure(403, "forbidden", "No access to this team");

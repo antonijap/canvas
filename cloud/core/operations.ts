@@ -128,7 +128,7 @@ export class Operations {
     return this.voteRows().map(row => JSON.parse(row.json) as Vote)
       .filter(vote => vote.state === "ended" || vote.clearedTotals)
       .map(vote => ({ id: vote.id, scope: vote.scope, anonymous: vote.anonymous,
-        totals: (vote.clearedTotals ?? voteTotals(vote)).map(({ layer, count }) => ({ layer, count })) }));
+        totals: (vote.clearedTotals ?? voteTotals(vote)).map(({ layer, count, against = 0 }) => ({ layer, count, against })) }));
   }
   privateVoting(): boolean {
     return !!this.storage.sql.exec(`SELECT 1 FROM room_votes WHERE json_extract(json, '$.state') = 'active'

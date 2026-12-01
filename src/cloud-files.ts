@@ -22,7 +22,7 @@ import { type Action, type FileServerMessage, type FileOp, type Role, CAN_EDIT, 
 import { createPackage, targetPath } from './docpath.ts';
 import { type BlobRow } from '../cloud/core/files/seam.ts';
 import { readBodyText } from './body.ts';
-import { applyOp, VOTE_CLIENT_CAPABILITIES, isRateRefusal, isVoteOp, LIMITS, needsCloudTimers, supportsCloudTimers, supportsCloudVotes, supportsPrivateVoteViews, UPDATE_TIMER_HOST, UPDATE_COMMENT_HOST, UPDATE_VOTE_HOST, type CommentsFile, type OpEnvelope, type Rejected, type StandaloneTimer, type Thread, type Vote, type VoteView } from '../cloud/protocol.ts';
+import { applyOp, VOTE_CLIENT_CAPABILITIES, supportsVoteAgainst, UPDATE_VOTE_AGAINST_HOST, isRateRefusal, isVoteOp, LIMITS, needsCloudTimers, supportsCloudTimers, supportsCloudVotes, supportsPrivateVoteViews, UPDATE_TIMER_HOST, UPDATE_COMMENT_HOST, UPDATE_VOTE_HOST, type CommentsFile, type OpEnvelope, type Rejected, type StandaloneTimer, type Thread, type Vote, type VoteView } from '../cloud/protocol.ts';
 import { COMMENTS_FILE, emptyComments, forkComments, readCommentsFile, writeCommentsFile } from './comments-file.ts';
 import { anchorVoteClock, ownLocalVotes, receiveVoteViews, sendableCommentOps, voteOpsForTransfer, voteServerTime, type VoteClock } from './vote-state.ts';
 import { finishMoveStage, MovePendingError, movePackagePath, prepareMove, restoreMovedPackage, stageMove, type MoveBlob } from './cloud-files-move.ts';
@@ -88,6 +88,7 @@ interface Session {
     assetNotice?: string;
     voting?: boolean;
     timerCapable?: boolean;
+    voteAgainstCapable?: boolean;
     cloudTimer?: StandaloneTimer | null;
     voteClock?: VoteClock;
     leasedConclusions?: boolean;
@@ -408,7 +409,7 @@ function render(s: Session) { if (s.stopped)
     return; adoptWriters(path.join(s.store.pkg, 'document.json'), s.store.replica.view().allVers()); s.store.materialize(); fileEvents.view?.(path.join(s.store.pkg, 'document.json')); }
 function commentState(s: Session): CommentsFile {
     return { format: 1, doc: s.store.meta.file, seq: s.commentsSeq, threads: s.comments, outbox: s.commentsPending,
-        rejected: s.commentsRejected ?? [], cloudVotes: s.cloudVotes, cloudTimer: s.cloudTimer, timerCapable: s.timerCapable, voteConclusions: s.voteConclusions };
+        rejected: s.commentsRejected ?? [], cloudVotes: s.cloudVotes, cloudTimer: s.cloudTimer, timerCapable: s.timerCapable, voteAgainstCapable: s.voteAgainstCapable, voteConclusions: s.voteConclusions };
 }
 export function fileVoteState(file: string): CommentsFile | undefined {
     const s = sessions.get(docFile(file));
@@ -443,6 +444,7 @@ export function queueFileVote(file: string, envelope: OpEnvelope) {
     if (!s) return fail(409, "conflict", "Open the Cloud file before voting.");
     if (!s.voting) fail(426, 'version', s.voting === false ? UPDATE_VOTE_HOST : 'Connect to the Cloud to check for voting support.');
     if (needsCloudTimers(envelope.op) && !s.timerCapable) fail(426, 'version', UPDATE_TIMER_HOST);
+    if (envelope.op.kind === "vote.cast" && envelope.op.against && !s.voteAgainstCapable) fail(426, 'version', UPDATE_VOTE_AGAINST_HOST);
     if (!s.commentsPending.some(e => e.opId === envelope.opId) && !s.commentsRejected?.some(r => r.envelope.opId === envelope.opId)) {
         s.commentsPending.push({ ...envelope, doc: s.store.meta.file });
         saveComments(s);
@@ -450,7 +452,7 @@ export function queueFileVote(file: string, envelope: OpEnvelope) {
     }
 }
 function saveComments(s: Session) {
-    s.store.db.prepare('INSERT OR REPLACE INTO comments_state VALUES(1,?)').run(JSON.stringify({ comments: s.comments, commentsSeq: s.commentsSeq, commentsPending: s.commentsPending, commentsRejected: s.commentsRejected ?? [], voting: s.voting, cloudVotes: s.cloudVotes, cloudTimer: s.cloudTimer, timerCapable: s.timerCapable, voteConclusions: s.voteConclusions, legacyVotes: s.legacyVotes, legacyVoteConclusions: s.legacyVoteConclusions, voteQueueVersion: 1 }));
+    s.store.db.prepare('INSERT OR REPLACE INTO comments_state VALUES(1,?)').run(JSON.stringify({ comments: s.comments, commentsSeq: s.commentsSeq, commentsPending: s.commentsPending, commentsRejected: s.commentsRejected ?? [], voting: s.voting, cloudVotes: s.cloudVotes, cloudTimer: s.cloudTimer, timerCapable: s.timerCapable, voteAgainstCapable: s.voteAgainstCapable, voteConclusions: s.voteConclusions, legacyVotes: s.legacyVotes, legacyVoteConclusions: s.legacyVoteConclusions, voteQueueVersion: 1 }));
     const threads = structuredClone(s.comments);
     for (const e of [...s.commentsPending, ...(s.commentsRejected ?? []).map(r => r.envelope)])
         if (!isVoteOp(e.op)) applyOp(threads, s.store.meta.file, e.op, { name: s.store.meta.author.name ?? "Me", id: s.store.meta.author.id }, e.at);
@@ -613,6 +615,7 @@ export async function receive(s: Session, m: any) {
         s.extendedBlobPaths = m.capabilities?.includes(EXTENDED_BLOB_PATHS) === true;
         s.voting = supportsCloudVotes(m.capabilities);
         s.timerCapable = supportsCloudTimers(m.capabilities);
+        s.voteAgainstCapable = supportsVoteAgainst(m.capabilities);
         s.voteClock = anchorVoteClock(m.serverTime);
         s.leasedConclusions = supportsPrivateVoteViews(m.capabilities);
         s.updateMessage = undefined;
@@ -630,7 +633,7 @@ function sendComments(s: Session) {
     if (s.ws?.readyState !== WebSocket.OPEN || !s.store.replica.joined || s.stopped || s.status !== 'connected') return;
     const inFlight = s.commentsInFlight ??= new Set<string>();
     if (inFlight.size) return;
-    const ops = sendableCommentOps(s.commentsPending, s.store.meta.role, s.voting, s.timerCapable).slice(0, LIMITS.opsPerMessage);
+    const ops = sendableCommentOps(s.commentsPending, s.store.meta.role, s.voting, s.timerCapable, s.voteAgainstCapable).slice(0, LIMITS.opsPerMessage);
     if (!ops.length) return;
     for (const e of ops) inFlight.add(e.opId);
     s.ws.send(JSON.stringify({ type: 'comments', ops }));
@@ -1134,6 +1137,8 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
                     const voting = supportsCloudVotes(info.capabilities);
                     comments = voteOpsForTransfer(comments, voting && supportsCloudTimers(info.capabilities));
                     if (comments.some(e => isVoteOp(e.op)) && !voting) fail(426, 'version', UPDATE_VOTE_HOST);
+                    if (!supportsVoteAgainst(info.capabilities) && comments.some(({ op }) => op.kind === "vote.cast" && op.against))
+                        fail(426, 'version', UPDATE_VOTE_AGAINST_HOST);
                     if (hasWhiteboard(doc.children) && !supportsWhiteboard(info.capabilities)) fail(426, 'update_host', UPDATE_WHITEBOARD_HOST);
                     const id = randomUUID();
                     const route = `/v1/files/${id}/import`;
