@@ -144,7 +144,12 @@ sc("vote", "Vote on a sticky and reveal the conclusion in the Mac app", { covers
   await t.waitJs('document.querySelector("[data-vote-end]")?.offsetWidth', "vote started");
   await t.click(center(await t.rect(note)));
   await t.waitJs('document.querySelector("[data-vote-mark]")', "my dot appears during the vote");
-  await t.move(center(await t.rect(note)));
+  // Posted mouse-moved events do not reach the web view's hover handlers, so a page pointer move shows the
+  // vote choices over the sticky; the X itself is pressed with a real click.
+  const { webFrame: frame } = await t.state();
+  const noteRect = await t.rect(note);
+  await t.js(`const x = ${noteRect.x + noteRect.w / 2 - frame.x}, y = ${noteRect.y + noteRect.h / 2 - frame.y};
+    document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y }));`);
   await click('[aria-label="Vote against"]');
   await t.waitJs('document.querySelector("[data-vote-mark].vote-against svg")', "my X appears during the vote");
   await click("[data-vote-end]");
