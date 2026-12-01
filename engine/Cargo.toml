@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 vello = { version = "=0.11.0", default-features = false, features = ["wgpu"] }
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl", "webgpu"] }
 parley = { version = "=0.12.0", default-features = false, features = ["std"] }
-taffy = "=0.15.1"
+taffy = "=0.16.0"
 peniko = "=0.6.1"
 kurbo = "=0.13.1"
 skrifa = "=0.44.0"
