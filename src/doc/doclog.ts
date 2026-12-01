@@ -55,7 +55,6 @@ const docTie = (t: string | undefined) => t?.split(":").slice(0, 2).join(":");
 /** The inode a header says its log file has (undefined: a log made before that was written). */
 const logInoOf = (t: string | undefined) => t?.split(":")[2];
 /** The document's ctime a header's tie names (undefined: a log made before the ctime was in it). */
-export const tieCtimeOf = (t: string | undefined) => t?.split(":")[3];
 /**
  * A log read from a file other than the one its header was written in: a copy of the package (or a backup put
  * back). `sig` is the log file's inode:bytes as read (inode 0: not read from a file, never a copy).
