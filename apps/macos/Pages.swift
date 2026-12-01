@@ -93,13 +93,9 @@ struct PagesSection: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 SidebarGroupLabel(title: "Pages", collapsed: $collapsed)
-                Button {
+                MiniButton(symbol: "plus", help: "Add page") {
                     model.addPage { id, name in startRename(PageInfo(id: id, name: name, count: 0)) }
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Palette.mutedFg).frame(width: Metric.sidebarRow, height: Metric.sidebarRow).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).chromeHelp("Add page").accessibilityLabel("Add page")
                 .qaID("page-add", label: "Add page").disabled(model.cloudReadOnly || model.revision.isEmpty)
             }
             if collapsed {
@@ -157,7 +153,7 @@ struct PagesSection: View {
                         .focused($focused)
                 }
                 .padding(.horizontal, 6).frame(height: SidebarStyle.row)
-                .background(RoundedRectangle(cornerRadius: SidebarStyle.radius).fill(SidebarStyle.selection))
+                .rowBackground(sidebar: true, selected: true)
                 .onSubmit { commit(p.id) }
                 .onExitCommand { editing = nil }
                 .onChange(of: focused) { _, f in if !f { commit(p.id) } }
@@ -175,7 +171,7 @@ struct PagesSection: View {
                     } preview: {
                         ListRow(title: p.name, symbol: "rectangle.portrait", sidebar: true, active: p.id == model.activePage)
                             .fixedSize(horizontal: true, vertical: false)
-                            .background(Palette.popover, in: RoundedRectangle(cornerRadius: Metric.radiusRow))
+                            .background(Palette.popover, in: RoundedRectangle(cornerRadius: SidebarStyle.radius, style: .continuous))
                             .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
                             .padding(8)
                     }
@@ -184,7 +180,8 @@ struct PagesSection: View {
         }
         .overlay {
             if dropTarget == .boards(p.id) {
-                RoundedRectangle(cornerRadius: Metric.radiusRow).stroke(Palette.sel, lineWidth: 1.5).allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: SidebarStyle.radius, style: .continuous)
+                    .stroke(Palette.sel, lineWidth: 1.5).allowsHitTesting(false)
             }
         }
         .opacity(dragging == p.id ? 0 : 1)

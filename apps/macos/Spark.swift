@@ -153,8 +153,7 @@ struct SparkButton: View {
 
 }
 
-/// The spark's tooltip, the design's (dark, single-line labels, keycaps), not the system one: "Ask about this ⌘↩", or
-/// on a ring the step under way and its count. Shown while the pointer is over the button; nil shows nothing.
+/// The shortcut or ring progress shown while the pointer is over the spark.
 private struct SparkTip: ViewModifier {
     let tipItem: SparkItem?
     @State private var hovering = false
@@ -162,35 +161,15 @@ private struct SparkTip: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .topLeading) {
-                if hovering, let t = tipItem, !t.tip.isEmpty { tooltip(t).offset(x: 28 + 8, y: 2).fixedSize().allowsHitTesting(false) }
-            }
-            .onHover { hovering = $0 }
-    }
-
-    /// The design's dark tooltip: single-line labels, keycaps for the shortcut (Symbols centred in their caps).
-    private func tooltip(_ tipItem: SparkItem) -> some View {
-        let base: CGFloat = 8
-        let gap = PillPadding.gap(vertical: TooltipInsets.vertical, horizontal: base, font: Typography.labelFont)
-        return TooltipInsets(radius: 6, base: base, trailingIcon: tipItem.kind == "ring" ? nil : 18) {
-            HStack(spacing: tipItem.kind == "ring" ? 8 : gap) {
-                Text(tipItem.tip).font(Typography.label).foregroundStyle(.white).lineLimit(1)
-                if tipItem.kind == "ring" {
-                    if !tipItem.count.isEmpty { Text(tipItem.count).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.65)).lineLimit(1) }
-                } else {
-                    HStack(spacing: 2) {
-                        keycap("command")
-                        keycap("return")
-                    }
+                if hovering, let t = tipItem, !t.tip.isEmpty {
+                    let ring = t.kind == "ring"
+                    TipBubble(text: t.tip, keys: ring ? [] : ["command", "return"], dark: true,
+                              detail: ring && !t.count.isEmpty ? t.count : nil)
+                        .offset(x: 28 + 8, y: 2)
+                        .allowsHitTesting(false)
                 }
             }
-        }
-        .glassBar(in: RoundedRectangle(cornerRadius: 6, style: .continuous), fill: Palette.tooltip)
-    }
-
-    private func keycap(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 9, weight: .medium)).foregroundStyle(Color.white.opacity(0.85))
-            .frame(width: 18, height: 18)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.15)))
+            .onHover { hovering = $0 }
     }
 }
 

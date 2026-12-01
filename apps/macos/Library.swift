@@ -802,7 +802,7 @@ struct LibRow: View {
                         .frame(width: ThemeColumns.countWidth, alignment: .trailing)
                 }
                 .padding(.leading, 12 + indent).padding(.trailing, 12).frame(height: SidebarStyle.row)
-                .background(RoundedRectangle(cornerRadius: SidebarStyle.radius, style: .continuous).fill(active ? SidebarStyle.selection : hovering ? Palette.hover : .clear))
+                .rowBackground(sidebar: true, selected: active, hovering: hovering)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

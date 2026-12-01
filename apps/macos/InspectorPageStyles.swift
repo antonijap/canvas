@@ -59,7 +59,6 @@ private struct PageStyleRow<Leading: View>: View {
     let ids: [String]
     let select: ([String]) -> Void
     @ViewBuilder var leading: () -> Leading
-    @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
     var body: some View {
@@ -85,7 +84,7 @@ private struct PageStyleRow<Leading: View>: View {
         .background {
             if hovering {
                 RoundedRectangle(cornerRadius: Metric.sidebarRadius)
-                    .fill(scheme == .dark ? Color.white.opacity(20.0 / 255) : Color.black.opacity(15.0 / 255))
+                    .fill(Palette.hover)
             }
         }
         .onHover { hovering = $0 }
