@@ -73,10 +73,10 @@
     trash:  `<svg viewBox="0 0 24 24" ${P}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`,
   };
   const rows = {
-    r1: [["drop","Drop images from Finder"],["select","Into the frame you point at"],["copy","Hold Cmd to fill a layer"],["undo","One undo"]],
-    r2: [["pen","Fill + asks for the type"],["spark","Gradient"],["file","Image"],["gauge","Shader"]],
-    r3: [["move","Hold Space while dragging"],["align","The layer stays in its frame"],["cloud","Page colours sync in Cloud"],["eye","Live for everyone"]],
-    r4: [["text","Rename files from their tab"],["cloud","Removing a Cloud never freezes"],["person","Add Cloud matches your theme"],["link","Agents say when to restart"]],
+    r1: [["cursor","Click a file to select it"],["select","Drag a rectangle for more"],["copy","Shift-click adds files"],["move","Move them all at once"]],
+    r2: [["pin","Vote against with an X"],["sync","Vote the other way to switch"],["gauge","Only a positive score wins"],["person","Your X stays yours"]],
+    r3: [["cloud","Move files to a Cloud"],["move","From any Mac"],["file","Leaves Home at once"],["eye","Opens from the Cloud"]],
+    r4: [["file","Cloud cards show pictures"],["undo","Saves never stall"],["text","Typed text kept on quit"],["trash","Return deletes a page"]],
   };
   const q = new URLSearchParams(location.search);
   const layer = q.get("layer") || "bg";
