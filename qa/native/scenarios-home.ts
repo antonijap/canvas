@@ -1107,8 +1107,7 @@ sc('home-select', 'Home cards select with a click, Command and Shift clicks, a m
     await t.click(await card('sel-a'), { right: true });
     await t.waitState((s) => s.menu, 'the card menu');
     await expect(['sel-a'], 'a right-click outside the selection selects that card');
-    await t.key('Escape');
-    await t.waitState((s) => !s.menu, 'the menu closes');
+    await t.pickMenu('Copy Link');
     // The menu on a selected card acts on the selection: one Trash confirmation for all of them.
     await t.click(await card('sel-c'));
     await t.click(await card('sel-b'), { mods: ['cmd'] });

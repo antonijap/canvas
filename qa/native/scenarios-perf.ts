@@ -171,7 +171,7 @@ sc("open-picture", "Home captures actual canvas pixels and rejects an old theme 
       await t.waitState(s => s.homeShown && !s.openFiles.includes(file), "the sample tab to close");
       card = await recentCard(view, file);
       await t.cmd("qa.opening", { holdLoad: true });
-      await t.click(card);
+      await t.doubleClick(card);
       await t.waitFor(async () => (await openingState(t.app)).saved != null, "the saved opening picture to show");
       t.eq((await t.marks(emptyText)).length, 0, "Layers never claims the opening file is empty");
       t.eq((await t.marks({ id: "page-row" })).map(m => m.label), ["artwork", "empty"], "Pages shows saved rows during the opening picture");
@@ -192,7 +192,7 @@ sc("open-picture", "Home captures actual canvas pixels and rejects an old theme 
       await t.cmd("close", { file });
       await t.waitState(s => s.homeShown && !s.openFiles.includes(file), "the sample tab to close");
       await t.cmd("qa.theme", { theme: "dark" });
-      await t.click(card);
+      await t.doubleClick(card);
       await t.waitFor(async () => (await openingState(t.app)).live != null, "the dark view to draw");
       t.eq((await openingState(t.app)).saved, undefined, "a light picture is rejected in the dark theme");
 
@@ -202,7 +202,7 @@ sc("open-picture", "Home captures actual canvas pixels and rejects an old theme 
       card = await recentCard(view, file);
       fs.copyFileSync(path.join(file, "media", "img-1.png"), path.join(file, "media", "img-0.png"));
       await t.cmd("qa.opening", { holdLoad: true });
-      await t.click(card);
+      await t.doubleClick(card);
       await t.waitFor(async () => !((await t.state()).homeShown) && (await openingState(t.app)).switched != null,
         "the edited file to leave Home while its load is held");
       await sidebarIsBlank();

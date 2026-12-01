@@ -32,7 +32,7 @@ export async function measureOpeningPicture(app: QaApp, kind: OpeningKind, board
       await t.cmd("close", { file });
       await t.waitState(s => !s.openFiles.includes(file), "the sample tab to close");
       const card = await recentCard(t, file);
-      await t.click(card);
+      await t.doubleClick(card);
     }
     const opening = await t.waitFor(async () => {
       const result = await openingState(app);
