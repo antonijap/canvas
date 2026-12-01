@@ -25,6 +25,11 @@ extension CloudMove {
     }
 
 
+    /// The packages a new move takes: one already on its way stays with its own move.
+    static func notMoving(_ packages: [URL], moving: Set<String>) -> [URL] {
+        packages.filter { !moving.contains($0.path) }
+    }
+
     static func localPackage(_ url: URL) -> URL? {
         guard url.isFileURL, CloudFilePath(url.path) == nil else { return nil }
         let file = url.standardizedFileURL

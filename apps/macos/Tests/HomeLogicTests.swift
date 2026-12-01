@@ -135,6 +135,11 @@ struct HomeLogicTests {
                      HomeCard(path: "/a/Two.canvas", opened: 1, modified: nil, exists: true, openComments: 0, server: nil)]
         check(HomeLogic.hidingMoving(cards, moving: ["/a/One.canvas"]).map(\.path) == ["/a/Two.canvas"], "a moving file leaves Home at once")
         check(HomeLogic.hidingMoving(cards, moving: []).count == 2, "no move hides nothing")
+        // A file already on its way stays out of a second move, so that move's end cannot bring its card back early.
+        let one = URL(fileURLWithPath: "/a/One.canvas"), two = URL(fileURLWithPath: "/a/Two.canvas")
+        check(CloudMove.notMoving([one, two], moving: ["/a/One.canvas"]) == [two], "a file already moving is left out")
+        check(CloudMove.notMoving([one], moving: ["/a/One.canvas"]).isEmpty, "a move of only moving files does nothing")
+        check(CloudMove.notMoving([one, two], moving: []) == [one, two], "nothing moving keeps every file")
     }
 
     static func recents() {

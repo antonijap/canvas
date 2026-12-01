@@ -845,9 +845,15 @@ final class CloudAccount: ObservableObject {
     /// Moves local files to one Cloud after one confirmation. One file opens in the Cloud; several show the Cloud's page.
     func moveFiles(_ model: CanvasModel, files: [String], to target: CloudEntry? = nil) {
         var seen = Set<String>()
-        let packages = files.compactMap { CloudMove.localPackage(URL(fileURLWithPath: $0)) }.filter { seen.insert($0.path).inserted }
-        guard !packages.isEmpty else {
+        let all = files.compactMap { CloudMove.localPackage(URL(fileURLWithPath: $0)) }.filter { seen.insert($0.path).inserted }
+        guard !all.isEmpty else {
             model.flash("Choose a local Canvas file first")
+            return
+        }
+        let home = HomeStore.shared
+        var packages = CloudMove.notMoving(all, moving: home.moving)
+        guard !packages.isEmpty else {
+            model.flash(all.count == 1 ? "This file is already moving to a Cloud" : "These files are already moving to a Cloud")
             return
         }
         afterFileWrites(model) {
@@ -857,7 +863,10 @@ final class CloudAccount: ObservableObject {
                 return
             }
             let chosen: CloudEntry
+            let underWay = "A move to this Cloud is under way. Try again when it ends."
             if choices.count == 1 {
+                // Asked before the prompt: a move can take minutes, and a confirmed Move must not do nothing.
+                guard !self.busy.contains(first.url) else { model.flash(underWay); return }
                 let what = packages.count == 1 ? HomeLogic.name(packages[0].path) : "\(packages.count) files"
                 guard await model.cloudPrompt.ask(on: model.webView.window,
                     title: "Move \(what) to \(HomeLogic.cloudName(first))",
@@ -870,11 +879,17 @@ final class CloudAccount: ObservableObject {
                 guard let picked = await CloudAccount.pick(choices, on: model.webView.window, move: true) else { return }
                 chosen = picked
             }
-            guard self.busy.insert(chosen.url).inserted else { return }
+            guard self.busy.insert(chosen.url).inserted else { model.flash(underWay); return }
             defer { self.busy.remove(chosen.url) }
-            // The files leave Home now and a line says they are on their way; a failure brings each back.
-            let home = HomeStore.shared
+            // Another move may have taken some of these while the prompt was up.
+            packages = CloudMove.notMoving(packages, moving: home.moving)
+            guard !packages.isEmpty else { return }
+            // The files leave Home now and a line says they are on their way; a failure brings each back. Their
+            // tabs close, so no edit lands mid-move (the server would then keep the source and drop the upload).
             let paths = Set(packages.map(\.path))
+            for file in model.openFiles where CloudMove.localPackage(URL(fileURLWithPath: file)).map({ paths.contains($0.path) }) == true {
+                model.close(file)
+            }
             home.moving.formUnion(paths)
             defer { home.moving.subtract(paths) }
             let what = packages.count == 1 ? HomeLogic.name(packages[0].path) : "\(packages.count) files"
@@ -923,7 +938,10 @@ final class CloudAccount: ObservableObject {
         let files = files.filter { $0.cloud == cloudURL && UUID(uuidString: $0.id) != nil }
         guard !files.isEmpty else { return }
         afterFileWrites(model) {
-            guard self.busy.insert(cloud.url).inserted else { return }
+            guard self.busy.insert(cloud.url).inserted else {
+                model.flash("A move with this Cloud is under way. Try again when it ends.")
+                return
+            }
             defer { self.busy.remove(cloud.url) }
             let what = files.count == 1 ? files[0].name : "\(files.count) files"
             guard await model.cloudPrompt.ask(on: model.webView.window, title: "Move \(what) to Local Files",
