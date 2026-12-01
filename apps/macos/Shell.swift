@@ -1291,7 +1291,7 @@ private struct ToolPalette: View {
             .onHover { hovering = $0 }
             .overlay(alignment: .bottom) {
                 if showsTooltip {
-                    TipBubble(text: item.title, keys: [item.keycap], dark: true)
+                    TipBubble(text: item.title, keys: [item.keycap])
                         .qaID("tool-tooltip", label: item.title)
                         .offset(y: -tooltipOffset)
                         .allowsHitTesting(false)

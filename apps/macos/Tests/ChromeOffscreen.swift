@@ -68,13 +68,13 @@ struct ChromeOffscreen {
             try writeOffscreenPNG(render(homeView, appearance: appearance), to: out.appendingPathComponent("\(mode)-home.png"))
 
             let titlebar = TipLabel(text: "Quick actions", shortcut: "⌘K")
-            let tool = TipBubble(text: "Sticker", keys: ["⇧S"], dark: true)
+            let tool = TipBubble(text: "Sticker", keys: ["⇧S"])
             let panelSize = fittingSize(titlebar)
             let bubbleSize = fittingSize(TipBubble(text: "Quick actions", keys: ["⌘K"]))
             let room = 2 * TipLabel.shadowRoom
             let toolSize = fittingSize(tool)
-            let key = fittingSize(Keycap(key: "S", tone: .dark))
-            let chord = fittingSize(Keycap(key: "⇧S", tone: .dark))
+            let key = fittingSize(Keycap(key: "S"))
+            let chord = fittingSize(Keycap(key: "⇧S"))
             if panelSize != NSSize(width: bubbleSize.width + room, height: bubbleSize.height + room)
                 || toolSize.height != 28 || key != NSSize(width: 20, height: 20) || chord.width <= key.width
                 || chord.height != key.height || fittingSize(Keycap(key: "⌥", size: .small)) != NSSize(width: 16, height: 16) {
