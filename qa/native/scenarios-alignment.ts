@@ -271,7 +271,7 @@ sc("home", "alignment: Home's tab, header buttons, sidebar rows, card lines and 
     for (const theme of ["light", "dark"]) {
       await t.cmd("qa.theme", { theme });
       // With a file open the tab is the round house.
-      if ((await t.state()).homeShown) await t.click(center(await t.mark({ id: "home-card" })));
+      if ((await t.state()).homeShown) await t.doubleClick(center(await t.mark({ id: "home-card" })));
       await t.waitState((s) => !s.homeShown, "a file tab");
       let s = await grab(t);
       let k = new AlignChecker("native-home", theme, s.img, s.k);

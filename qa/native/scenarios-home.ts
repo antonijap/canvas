@@ -31,7 +31,8 @@ async function home(t: NT) {
 }
 async function leaveHome(t: NT, name: string) {
   const m = await t.mark({ id: "home-card", label: name });
-  await t.click(center(m));
+  // One click selects a card; a double-click opens it.
+  await t.doubleClick(center(m));
   try { await t.waitState((s) => !s.homeShown, "a card to leave Home"); } catch (e) {
     const s = await t.state();
     throw new Error(`${(e as Error).message}: click at ${JSON.stringify(m)}, home ${s.homeShown}, file ${s.file}, recents ${JSON.stringify(s.recents)}`);
@@ -1051,4 +1052,86 @@ sc('home-card-menu', 'Home card copies its file link and duplicates the chosen f
   await t.pickMenu('Duplicate');
   const copy = path.join(t.app.docs, name + ' copy.canvas');
   await t.waitState(s => s.file === copy && !s.homeShown, 'duplicate opened');
+});
+
+sc('home-select', 'Home cards select with a click, Command and Shift clicks, a marquee and Command A; Esc and empty space clear; Return and a double-click open; Move to Trash asks once', { covers: ['home:select'] }, async (t: NT) => {
+  const mk = (n: string) => { const f = path.join(t.app.docs, `sel-${n}.canvas`); copyDir(PLAYGROUND, f); return f; };
+  const [a, b, c] = [mk('a'), mk('b'), mk('c')];
+  try {
+    for (const f of [a, b, c]) {
+      await t.app.openShown(f);
+      await t.waitState((s) => s.file === f, `${baseName(f)} to open`, 20_000);
+    }
+    await home(t);
+    // Only these three cards: earlier scenarios leave many files in Recents.
+    await t.click(center(await t.mark({ id: 'home-search' })));
+    await t.type('sel-');
+    await t.waitFor(async () => (await t.marks({ id: 'home-card' })).length === 3, 'the search shows the three cards', 4000);
+    const card = async (name: string) => center(await t.mark({ id: 'home-card', label: name, exact: true }, 6000));
+    const selected = async () => (await t.marks({ id: 'file-card-selected' })).map((m) => m.label).sort();
+    const expect = async (names: string[], what: string) => {
+      await t.waitFor(async () => JSON.stringify(await selected()) === JSON.stringify([...names].sort()), what, 3000)
+        .catch(async (e) => { throw new Error(`${(e as Error).message}: selected ${JSON.stringify(await selected())}`); });
+      t.ok(true, what);
+    };
+    await t.click(await card('sel-a'));
+    await expect(['sel-a'], 'a click selects one card');
+    // Esc and Return leave the search field to the grid once a card was clicked.
+    t.ok((await t.state()).homeShown, 'a click does not open the file');
+    await t.click(await card('sel-c'), { mods: ['cmd'] });
+    await expect(['sel-a', 'sel-c'], 'Command-click adds a card');
+    await t.click(await card('sel-a'), { mods: ['cmd'] });
+    await expect(['sel-c'], 'Command-click removes a selected card');
+    await t.key('Escape');
+    await expect([], 'Esc clears the selection');
+    // Recents are newest first: sel-c, sel-b, sel-a. Shift-click selects the run between.
+    await t.click(await card('sel-c'));
+    await t.click(await card('sel-a'), { mods: ['shift'] });
+    await expect(['sel-a', 'sel-b', 'sel-c'], 'Shift-click selects the run');
+    const first = await t.mark({ id: 'home-card', label: 'sel-c', exact: true });
+    // Under the last row of cards is empty space.
+    const emptyY = Math.max(...(await t.marks({ id: 'home-card' })).map((m) => m.y + m.h)) + 110;
+    await t.click({ x: first.x + first.w / 2, y: emptyY });
+    await expect([], 'a click on empty space clears the selection');
+    // A marquee from empty space up into sel-c and sel-b selects every card it touches, and not sel-a beside them.
+    const bCard = await t.mark({ id: 'home-card', label: 'sel-b', exact: true });
+    await t.drag({ x: first.x + 20, y: emptyY }, { x: bCard.x + bCard.w / 2, y: bCard.y + bCard.h / 2 }, { steps: 12 });
+    await t.mark({ id: 'file-card-selected', label: 'sel-b', exact: true }, 3000);
+    const marqueed = await selected();
+    t.ok(marqueed.includes('sel-c') && marqueed.includes('sel-b') && !marqueed.includes('sel-a'), `a marquee selects the cards it touches (${JSON.stringify(marqueed)})`);
+    await t.key('a', ['cmd']);
+    const all = (await t.marks({ id: 'home-card' })).map((m) => m.label ?? '');
+    await expect(all, 'Command A selects every card');
+    // A right-click on a card outside the selection selects that card alone, so the menu acts on what is grey.
+    await t.click(await card('sel-c'));
+    await t.click(await card('sel-a'), { right: true });
+    await t.waitState((s) => s.menu, 'the card menu');
+    await expect(['sel-a'], 'a right-click outside the selection selects that card');
+    await t.key('Escape');
+    await t.waitState((s) => !s.menu, 'the menu closes');
+    // The menu on a selected card acts on the selection: one Trash confirmation for all of them.
+    await t.click(await card('sel-c'));
+    await t.click(await card('sel-b'), { mods: ['cmd'] });
+    await t.click(await card('sel-b'), { right: true });
+    await t.pickMenu('Move to Trash');
+    await t.waitState((s) => s.modal?.title === 'Move 2 files to the Trash', 'one confirmation for two files', 6000);
+    const cancel = (await t.views('modal')).find((v) => v.kind === 'button' && v.title === 'Cancel');
+    t.ok(cancel, 'Cancel button');
+    await t.click(center(cancel!), { window: 'modal' });
+    await t.waitState((s) => !s.modal, 'the prompt closes');
+    t.ok(fs.existsSync(b) && fs.existsSync(c), 'Cancel keeps both files');
+    // Return opens the selection; a double-click opens one card.
+    await t.click(await card('sel-a'));
+    await t.key('Return');
+    await t.waitState((s) => !s.homeShown && s.file === a, 'Return opens the selected file');
+    await home(t);
+    await t.waitFor(async () => (await t.marks({ id: 'home-card' })).length === 3, 'the search is kept', 4000);
+    await t.doubleClick(await card('sel-b'));
+    await t.waitState((s) => !s.homeShown && s.file === b, 'a double-click opens the file');
+  } finally {
+    for (const f of [a, b, c]) {
+      await t.cmd('close', { file: f }).catch(() => {});
+      fs.rmSync(f, { recursive: true, force: true });
+    }
+  }
 });

@@ -835,8 +835,18 @@ final class CloudAccount: ObservableObject {
     }
 
     func moveOpenFile(_ model: CanvasModel, file selectedFile: String? = nil, to target: CloudEntry? = nil) {
-        guard let file = selectedFile ?? model.currentFile,
-              let package = CloudMove.localPackage(URL(fileURLWithPath: file)) else {
+        guard let file = selectedFile ?? model.currentFile else {
+            model.flash("Choose a local Canvas file first")
+            return
+        }
+        moveFiles(model, files: [file], to: target)
+    }
+
+    /// Moves local files to one Cloud after one confirmation. One file opens in the Cloud; several show the Cloud's page.
+    func moveFiles(_ model: CanvasModel, files: [String], to target: CloudEntry? = nil) {
+        var seen = Set<String>()
+        let packages = files.compactMap { CloudMove.localPackage(URL(fileURLWithPath: $0)) }.filter { seen.insert($0.path).inserted }
+        guard !packages.isEmpty else {
             model.flash("Choose a local Canvas file first")
             return
         }
@@ -848,9 +858,12 @@ final class CloudAccount: ObservableObject {
             }
             let chosen: CloudEntry
             if choices.count == 1 {
+                let what = packages.count == 1 ? HomeLogic.name(packages[0].path) : "\(packages.count) files"
                 guard await model.cloudPrompt.ask(on: model.webView.window,
-                    title: "Move \(HomeLogic.name(package.path)) to \(HomeLogic.cloudName(first))",
-                    message: "Everyone in this Cloud can open its files. The verified local package goes to the Trash.",
+                    title: "Move \(what) to \(HomeLogic.cloudName(first))",
+                    message: packages.count == 1
+                        ? "Everyone in this Cloud can open its files. The verified local package goes to the Trash."
+                        : "Everyone in this Cloud can open its files. Each verified local package goes to the Trash.",
                     button: "Move") != nil else { return }
                 chosen = first
             } else {
@@ -859,30 +872,55 @@ final class CloudAccount: ObservableObject {
             }
             guard self.busy.insert(chosen.url).inserted else { return }
             defer { self.busy.remove(chosen.url) }
-            let request = CloudMove.requestToCloud(package: package, cloud: chosen.url)
-            let (status, moved) = await CloudAccount.post(model, request.path, request.body, query: request.query)
-            if status == 200, let destination = moved["file"] as? String {
-                model.setCloudFileName(moved["name"] as? String, for: destination)
-                self.forgetMovedFiles(model) { CloudMove.localPackage(URL(fileURLWithPath: $0))?.path == package.path }
+            var moved: [String] = []
+            var notices: [String] = []
+            var problem: String?
+            for package in packages {
+                let request = CloudMove.requestToCloud(package: package, cloud: chosen.url)
+                let (status, result) = await CloudAccount.post(model, request.path, request.body, query: request.query)
+                if status == 200, let destination = result["file"] as? String {
+                    model.setCloudFileName(result["name"] as? String, for: destination)
+                    self.forgetMovedFiles(model) { CloudMove.localPackage(URL(fileURLWithPath: $0))?.path == package.path }
+                    moved.append(destination)
+                    if let notice = result["notice"] as? String { notices.append(notice) }
+                } else if ["vote_history", "move_pending", "update_move_host"].contains(result["code"] as? String ?? ""), let message = result["error"] as? String {
+                    problem = message
+                } else {
+                    problem = CloudFilesText.problem(code: result["code"] as? String,
+                        fallback: packages.count == 1 ? "Could not move the file. Your local copy is kept." : "Could not move \(HomeLogic.name(package.path)). Its local copy is kept.")
+                }
+            }
+            if packages.count == 1, let destination = moved.first {
                 model.open(destination)
-                if let notice = moved["notice"] as? String { model.flash(notice) }
-                else { model.flash("Moved to \(HomeLogic.cloudName(chosen))", level: "success") }
-            } else if ["vote_history", "move_pending", "update_move_host"].contains(moved["code"] as? String ?? ""), let message = moved["error"] as? String {
-                model.flash(message)
+            } else if !moved.isEmpty {
+                HomeStore.shared.section = .cloud(chosen.id)
+                model.showHome()
+            }
+            if let problem {
+                model.flash(moved.isEmpty || packages.count == 1 ? problem : "Moved \(moved.count) of \(packages.count) files. \(problem)")
+            } else if let notice = notices.first, notices.count == 1 {
+                model.flash(notice)
+            } else if !notices.isEmpty {
+                model.flash("Moved \(moved.count) files to \(HomeLogic.cloudName(chosen)). \(notices.joined(separator: " "))")
             } else {
-                model.flash(CloudFilesText.problem(code: moved["code"] as? String, fallback: "Could not move the file. Your local copy is kept."))
+                model.flash(moved.count == 1 ? "Moved to \(HomeLogic.cloudName(chosen))" : "Moved \(moved.count) files to \(HomeLogic.cloudName(chosen))", level: "success")
             }
         }
     }
 
-    func moveFileToLocal(_ model: CanvasModel, _ file: CloudFileDrag) {
-        guard let cloud = entry(model, url: file.cloud), cloud.kind != .server,
-              UUID(uuidString: file.id) != nil else { return }
+    func moveFileToLocal(_ model: CanvasModel, _ file: CloudFileDrag) { moveFilesToLocal(model, [file]) }
+
+    /// Moves Cloud files of one Cloud to Local Files after one confirmation. One file opens; several show On this Mac.
+    func moveFilesToLocal(_ model: CanvasModel, _ files: [CloudFileDrag]) {
+        guard let cloudURL = files.first?.cloud, let cloud = entry(model, url: cloudURL), cloud.kind != .server else { return }
+        let files = files.filter { $0.cloud == cloudURL && UUID(uuidString: $0.id) != nil }
+        guard !files.isEmpty else { return }
         afterFileWrites(model) {
             guard self.busy.insert(cloud.url).inserted else { return }
             defer { self.busy.remove(cloud.url) }
-            guard await model.cloudPrompt.ask(on: model.webView.window, title: "Move \(file.name) to Local Files",
-                    message: "Everyone in this Cloud loses access to it. Votes and timers stay in the Cloud.",
+            let what = files.count == 1 ? files[0].name : "\(files.count) files"
+            guard await model.cloudPrompt.ask(on: model.webView.window, title: "Move \(what) to Local Files",
+                    message: "Everyone in this Cloud loses access to \(files.count == 1 ? "it" : "them"). Votes and timers stay in the Cloud.",
                     button: "Move") != nil else { return }
             let fm = FileManager.default
             guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
@@ -892,30 +930,45 @@ final class CloudAccount: ObservableObject {
             let folder = documents.appendingPathComponent("Canvas", isDirectory: true)
             do { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
             catch { model.flash("Could not create the Canvas folder in Documents"); return }
-            let target = CloudMove.localTarget(name: file.name, folder: folder, exists: fm.fileExists(atPath:))
-            let request = CloudMove.requestToLocal(file: file, cloud: cloud.url, target: target)
-            let (status, result) = await CloudAccount.post(model, request.path, request.body)
-            if status == 200, result["moved"] as? Bool == true, let destination = result["file"] as? String {
-                let key = CloudFilePath.key(for: cloud.url)
-                self.forgetMovedFiles(model) {
-                    guard let path = CloudFilePath($0) else { return false }
-                    return path.key == key && path.id == file.id
+            var moved: [String] = []
+            var problem: String?
+            for file in files {
+                let target = CloudMove.localTarget(name: file.name, folder: folder, exists: fm.fileExists(atPath:))
+                let request = CloudMove.requestToLocal(file: file, cloud: cloud.url, target: target)
+                let (status, result) = await CloudAccount.post(model, request.path, request.body)
+                if status == 200, result["moved"] as? Bool == true, let destination = result["file"] as? String {
+                    let key = CloudFilePath.key(for: cloud.url)
+                    self.forgetMovedFiles(model) {
+                        guard let path = CloudFilePath($0) else { return false }
+                        return path.key == key && path.id == file.id
+                    }
+                    moved.append(destination)
+                } else {
+                    problem = Self.moveToLocalProblem(result)
                 }
-                model.open(destination)
-                model.flash("Moved to Local Files", level: "success")
-            } else if result["code"] as? String == "file_changed" {
-                model.flash("The file changed during the move. It is still in the Cloud.")
-            } else if result["code"] as? String == "move_pending", let message = result["error"] as? String {
-                model.flash(message)
-            } else if result["code"] as? String == "unsynced" {
-                model.flash("Sync this file's edits before moving it.")
-            } else if result["code"] as? String == "update_move_host" {
-                model.flash("Update Canvas on the host to move files to Local Files.")
-            } else if result["code"] as? String == "forbidden" {
-                model.flash("Only the file's creator or the Cloud owner can move it to Local Files.")
-            } else {
-                model.flash("Could not move the file to Local Files. Check the Cloud and try again.")
             }
+            if files.count == 1, let destination = moved.first {
+                model.open(destination)
+            } else if !moved.isEmpty {
+                HomeStore.shared.section = .mac
+                model.showHome()
+            }
+            if let problem {
+                model.flash(moved.isEmpty || files.count == 1 ? problem : "Moved \(moved.count) of \(files.count) files. \(problem)")
+            } else {
+                model.flash(moved.count == 1 ? "Moved to Local Files" : "Moved \(moved.count) files to Local Files", level: "success")
+            }
+        }
+    }
+
+    private static func moveToLocalProblem(_ result: [String: Any]) -> String {
+        switch result["code"] as? String {
+        case "file_changed": return "The file changed during the move. It is still in the Cloud."
+        case "move_pending": return result["error"] as? String ?? "Could not move the file to Local Files. Check the Cloud and try again."
+        case "unsynced": return "Sync this file's edits before moving it."
+        case "update_move_host": return "Update Canvas on the host to move files to Local Files."
+        case "forbidden": return "Only the file's creator or the Cloud owner can move it to Local Files."
+        default: return "Could not move the file to Local Files. Check the Cloud and try again."
         }
     }
 

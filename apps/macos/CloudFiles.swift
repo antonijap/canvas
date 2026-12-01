@@ -19,7 +19,8 @@ struct CloudFilesView: View {
     @State private var key = ""
     @State private var renameItem: CloudFileItem?
     @State private var renameDraft = ""
-    @State private var deleteItem: CloudFileItem?
+    @State private var deleteItems: [CloudFileItem] = []
+    @State private var selection = FileSelection()
     @State private var refreshVersion = 0
     @State private var role = "viewer"
     @State private var warning: String?
@@ -84,56 +85,97 @@ struct CloudFilesView: View {
     }
 
     private func perform(_ action: String, item: CloudFileItem, with values: [String: Any] = [:]) {
+        performAll(action, items: [item], with: values)
+    }
+
+    /// Runs one action on each file in turn, then lists the files again. Stops at the first failure.
+    private func performAll(_ action: String, items: [CloudFileItem], with values: [String: Any] = [:]) {
         guard !busy, !offline, action == "download" || canEdit else { return }
+        var items = items
         if action == "delete" {
-            guard let current = files.first(where: { $0.id == item.id }), canDelete(current) else { return }
+            // Files someone else removed meanwhile drop out; the rest are still deleted.
+            items = items.filter { item in files.first(where: { $0.id == item.id }).map(canDelete) ?? false }
+            if items.isEmpty { model.flash("These files are no longer in this Cloud."); return }
         }
+        guard !items.isEmpty else { return }
         opening = true
         Task {
             defer { opening = false }
-            var body = values
-            body["cloud"] = entry.url
-            body["id"] = item.id
-            let (status, j) = await CloudAccount.post(model, "api/cloud/files/" + action, body)
-            guard (200..<300).contains(status) else {
-                model.flash(CloudFilesText.problem(code: j["code"] as? String, fallback: "Could not complete the Cloud file action. Try again."))
-                return
-            }
-            if action == "download" {
-                model.flash("Local copy saved", level: "success")
-                return
-            }
-            let cached = (model.openFiles + home.recents.map(\.path)).filter {
-                guard let location = CloudFilePath($0) else { return false }
-                return location.key == key && location.id == item.id
-            }
-            if action == "delete" {
-                for file in Set(cached) { model.close(file); home.remove(file) }
-            } else if action == "rename", let name = j["name"] as? String {
-                for file in Set(cached) { model.setCloudFileName(name, for: file) }
+            for item in items {
+                var body = values
+                body["cloud"] = entry.url
+                body["id"] = item.id
+                let (status, j) = await CloudAccount.post(model, "api/cloud/files/" + action, body)
+                guard (200..<300).contains(status) else {
+                    model.flash(CloudFilesText.problem(code: j["code"] as? String, fallback: "Could not complete the Cloud file action. Try again."))
+                    if action != "download" { await refresh() }
+                    return
+                }
+                if action == "download" {
+                    model.flash("Local copy saved", level: "success")
+                    return
+                }
+                let cached = (model.openFiles + home.recents.map(\.path)).filter {
+                    guard let location = CloudFilePath($0) else { return false }
+                    return location.key == key && location.id == item.id
+                }
+                if action == "delete" {
+                    for file in Set(cached) { model.close(file); home.remove(file) }
+                } else if action == "rename", let name = j["name"] as? String {
+                    for file in Set(cached) { model.setCloudFileName(name, for: file) }
+                }
             }
             await refresh()
         }
     }
 
+    private func deleteAll(_ items: [CloudFileItem]) { performAll("delete", items: items) }
+
+    /// What the menu and a drag act on: the whole selection when this card is in it, else this card.
+    private func targets(_ item: CloudFileItem) -> [CloudFileItem] {
+        let ids = selection.targets(item.id, order: visible.map(\.id))
+        return ids.compactMap { id in files.first { $0.id == id } }
+    }
+
+    /// Esc, Return and Command A on the grid (main.swift).
+    private func gridKey(_ key: FileGridKey) -> Bool {
+        let order = visible.map(\.id)
+        switch key {
+        case .selectAll: selection.selectAll(order); return true
+        case .clear:
+            guard !selection.isEmpty else { return false }
+            selection.clear()
+            return true
+        case .open:
+            let items = selection.ordered(order).compactMap { id in files.first { $0.id == id } }
+            guard let item = items.first, !busy, !offline else { return false }
+            // A Cloud file opens through the host one at a time: the first, as a double-click would.
+            open(item)
+            return true
+        }
+    }
+
     @ViewBuilder private func fileMenu(_ item: CloudFileItem) -> some View {
-        Button("Open") { open(item) }.disabled(busy || offline)
-        Button("Duplicate") { perform("duplicate", item: item) }.disabled(busy || !canEdit)
+        let targets = targets(item)
+        let several = targets.count > 1
+        let deletable = targets.filter(canDelete)
+        Button("Open") { open(item) }.disabled(busy || offline || several)
+        Button("Duplicate") { performAll("duplicate", items: targets) }.disabled(busy || !canEdit)
         Button("Rename") {
             renameDraft = item.name
             renameItem = item
-        }.disabled(busy || !canEdit)
-        Button("Copy Link") { model.copyDocumentLink(CanvasLink.cloudURL(key: key, id: item.id)) }.disabled(key.isEmpty)
+        }.disabled(busy || !canEdit || several)
+        Button("Copy Link") { model.copyDocumentLink(CanvasLink.cloudURL(key: key, id: item.id)) }.disabled(key.isEmpty || several)
         Button("Download a Local Copy") {
             let name = TabRename.name(item.name) ?? "Download.canvas"
             if let url = model.savePanel(title: "Download a Local Copy", name: name) {
                 perform("download", item: item, with: ["target": url.path])
             }
-        }.disabled(busy || offline)
-        Button("Move to Local Files") { account.moveFileToLocal(model, dragFile(item)) }
-            .disabled(busy || !canDelete(item))
+        }.disabled(busy || offline || several)
+        Button("Move to Local Files") { account.moveFilesToLocal(model, deletable.map(dragFile)) }
+            .disabled(busy || deletable.isEmpty)
         Divider()
-        Button("Delete", role: .destructive) { deleteItem = item }.disabled(busy || !canDelete(item))
+        Button("Delete", role: .destructive) { deleteItems = deletable }.disabled(busy || deletable.isEmpty)
     }
 
     private func dragFile(_ item: CloudFileItem) -> CloudFileDrag {
@@ -154,9 +196,9 @@ struct CloudFilesView: View {
         return location.id
     }
 
-    private func move(_ url: URL) {
+    private func move(_ urls: [URL]) {
         guard !busy else { return }
-        account.moveOpenFile(model, file: url.path, to: entry)
+        account.moveFiles(model, files: urls.map(\.path), to: entry)
     }
 
     private func pickFile() {
@@ -167,7 +209,7 @@ struct CloudFilesView: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.treatsFilePackagesAsDirectories = false
-        if panel.runModal() == .OK, let url = panel.url { move(url) }
+        if panel.runModal() == .OK, let url = panel.url { move([url]) }
     }
 
     private func drop(_ providers: [NSItemProvider]) -> Bool {
@@ -224,22 +266,36 @@ struct CloudFilesView: View {
                 empty
             } else if !files.isEmpty {
                 ScrollViewReader { scroll in
+                    let order = visible.map(\.id)
+                    GeometryReader { viewport in
                     ScrollView {
+                        VStack(spacing: 0) {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: HomeMetric.cardMin, maximum: HomeMetric.cardMax), spacing: HomeMetric.gap, alignment: .top)], alignment: .leading, spacing: 24) {
                             ForEach(visible) { item in
-                                FileCard(title: item.name, thumbnail: thumbnail(item), open: { open(item) }) {
+                                FileCard(title: item.name, thumbnail: thumbnail(item), open: { open(item) },
+                                         selected: selection.contains(item.id),
+                                         select: { mods in selection.click(item.id, order: order, shift: mods.contains(.shift), command: mods.contains(.command)) }) {
                                     let subtitle = CloudFilesText.edited(item.updated)
                                     Text(subtitle).font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg)
                                         .lineLimit(1).qaText(subtitle)
                                 }
-                                .modifier(FileCardDrag(provider: canDelete(item) && !busy ? { CanvasFileDrag.provider(dragFile(item)) } : nil))
+                                .modifier(FileCardDrag(provider: canDelete(item) && !busy ? {
+                                    // A selected card drags every selected file this person may move.
+                                    let moving = targets(item).filter(canDelete)
+                                    return CanvasFileDrag.provider((moving.isEmpty ? [item] : moving).map(dragFile))
+                                } : nil))
                                 .disabled(busy).qaID("cloud-file", label: item.name)
+                                .fileGridItem(item.id)
                                 .contextMenu { fileMenu(item) }
                                 .id(item.id)
                             }
                         }.padding(.bottom, HomeMetric.gutter)
                         if visible.isEmpty { EmptyState("No files match your search.", alignment: .center) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                        .fileGrid(selection: $selection, order: order, keys: gridKey)
                     }.scrollIndicators(.never)
+                    }
                     .task(id: revealedID) {
                         guard let id = revealedID else { return }
                         scroll.scrollTo(id, anchor: .center)
@@ -261,14 +317,15 @@ struct CloudFilesView: View {
                 perform("rename", item: item, with: ["name": name])
             }
         }
-        .alert("Delete Cloud File", isPresented: Binding(get: { deleteItem != nil }, set: { if !$0 { deleteItem = nil } }), presenting: deleteItem) { item in
+        .alert(deleteItems.count > 1 ? "Delete Cloud Files" : "Delete Cloud File",
+               isPresented: Binding(get: { !deleteItems.isEmpty }, set: { if !$0 { deleteItems = [] } }), presenting: deleteItems) { items in
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { perform("delete", item: item) }
-        } message: { item in
-            Text("Delete \(item.name) from this Cloud for everyone?")
+            Button("Delete", role: .destructive) { deleteAll(items) }
+        } message: { items in
+            Text(items.count == 1 ? "Delete \(items[0].name) from this Cloud for everyone?" : "Delete \(items.count) files from this Cloud for everyone?")
         }
         .task(id: entry.url) {
-            loaded = false; files = []; role = "viewer"; warning = nil; query = ""
+            loaded = false; files = []; role = "viewer"; warning = nil; query = ""; selection.clear()
             guard await account.waitListed(model, entry.url) else { loaded = true; offline = true; warning = "This Cloud is offline."; return }
             while !Task.isCancelled {
                 await refresh()

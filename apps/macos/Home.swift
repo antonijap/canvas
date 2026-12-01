@@ -39,9 +39,11 @@ enum HomeSection: Hashable, CustomStringConvertible {
 final class HomeStore: ObservableObject {
     static let shared = HomeStore()
 
-    @Published var query = ""
+    @Published var query = "" { didSet { if query != oldValue { selection.clear() } } }
     @Published var revealPath: String?
-    @Published var section: HomeSection = .recents
+    @Published var section: HomeSection = .recents { didSet { if section != oldValue { selection.clear() } } }
+    /// The selected cards of the grid that shows (paths), FileSelectionLogic.swift.
+    @Published var selection = FileSelection()
     @Published private(set) var cards: [HomeCard] = []
     /// False until the first read of the files finished (so a view with files does not flash its empty line).
     @Published private(set) var loaded = false
@@ -306,7 +308,7 @@ struct HomeSidebar: View {
             HomeRow(symbol: "clock", title: "Recents", selected: store.section == .recents) { store.section = .recents }
             HomeRow(symbol: "laptopcomputer", title: "On this Mac", selected: store.section == .mac) { store.section = .mac }
                 .modifier(HomeFileDrop(type: CanvasFileDrag.cloudType) { providers in
-                    CanvasFileDrag.loadCloud(providers) { account.moveFileToLocal(model, $0) }
+                    CanvasFileDrag.loadCloud(providers) { account.moveFilesToLocal(model, $0) }
                 })
             HomeRow(symbol: "graduationcap", title: "Learn Canvas", selected: false) { model.openCourse() }
 
@@ -331,7 +333,7 @@ struct HomeSidebar: View {
                         .modifier(HomeFileDrop(type: e.kind == .server ? nil : UTType.fileURL.identifier, hover: {
                             store.section = .cloud(e.id)
                         }) { providers in
-                            CanvasFileDrag.loadLocal(providers) { account.moveOpenFile(model, file: $0.path, to: e) }
+                            CanvasFileDrag.loadLocal(providers) { account.moveFiles(model, files: $0.map(\.path), to: e) }
                         })
                         .help(e.adapterTooltip)
                         .contextMenu {
@@ -361,39 +363,80 @@ struct HomeSidebar: View {
 
 enum CanvasFileDrag {
     static let cloudType = "cc.getcanvas.canvas.cloud-file"
+    /// Every selected local file of a drag, beside the one file URL other apps read.
+    static let localFilesType = "cc.getcanvas.canvas.local-files"
 
-    static func provider(_ file: CloudFileDrag) -> NSItemProvider {
+    /// Cloud files dragged from a Cloud's page: all the selected ones.
+    static func provider(_ files: [CloudFileDrag]) -> NSItemProvider {
         let item = NSItemProvider()
-        item.suggestedName = file.name
+        item.suggestedName = files.count == 1 ? files[0].name : nil
         item.registerDataRepresentation(forTypeIdentifier: cloudType, visibility: .ownProcess) { done in
-            do { done(try JSONEncoder().encode(file), nil) }
+            do { done(try JSONEncoder().encode(files), nil) }
             catch { done(nil, error) }
             return nil
         }
         return item
     }
 
-    static func loadCloud(_ providers: [NSItemProvider], then action: @escaping @MainActor (CloudFileDrag) -> Void) -> Bool {
+    /// Local files dragged from Home: the first as a file URL, all of them for drops inside Canvas.
+    static func provider(local files: [URL]) -> NSItemProvider {
+        let item = NSItemProvider(object: files[0] as NSURL)
+        if files.count > 1 {
+            item.registerDataRepresentation(forTypeIdentifier: localFilesType, visibility: .ownProcess) { done in
+                do { done(try JSONEncoder().encode(files.map(\.path)), nil) }
+                catch { done(nil, error) }
+                return nil
+            }
+        }
+        return item
+    }
+
+    static func loadCloud(_ providers: [NSItemProvider], then action: @escaping @MainActor ([CloudFileDrag]) -> Void) -> Bool {
         guard providers.count == 1, let item = providers.first,
               item.hasItemConformingToTypeIdentifier(cloudType) else { return false }
         item.loadDataRepresentation(forTypeIdentifier: cloudType) { data, _ in
-            guard let data, let file = try? JSONDecoder().decode(CloudFileDrag.self, from: data) else { return }
-            Task { @MainActor in action(file) }
+            guard let data else { return }
+            let files = (try? JSONDecoder().decode([CloudFileDrag].self, from: data))
+                ?? (try? JSONDecoder().decode(CloudFileDrag.self, from: data)).map { [$0] } ?? []
+            guard !files.isEmpty else { return }
+            Task { @MainActor in action(files) }
         }
         return true
     }
 
-    static func loadLocal(_ providers: [NSItemProvider], then action: @escaping @MainActor (URL) -> Void) -> Bool {
+    /// Canvas packages from a drop: every selected card of a drag from Home, or each file dragged from the Finder.
+    static func loadLocal(_ providers: [NSItemProvider], then action: @escaping @MainActor ([URL]) -> Void) -> Bool {
         let type = UTType.fileURL.identifier
-        guard providers.count == 1, let item = providers.first, item.hasItemConformingToTypeIdentifier(type) else { return false }
-        item.loadItem(forTypeIdentifier: type, options: nil) { value, _ in
-            let url: URL?
-            if let data = value as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
-            else if let value = value as? URL { url = value }
-            else if let value = value as? String { url = URL(string: value) }
-            else { url = nil }
-            guard let url, let package = CloudMove.localPackage(url) else { return }
-            Task { @MainActor in action(package) }
+        let items = providers.filter { $0.hasItemConformingToTypeIdentifier(type) || $0.hasItemConformingToTypeIdentifier(localFilesType) }
+        guard !items.isEmpty else { return false }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var found: [(Int, [URL])] = []
+        for (index, item) in items.enumerated() {
+            group.enter()
+            let add = { (urls: [URL]) in lock.lock(); found.append((index, urls)); lock.unlock(); group.leave() }
+            if item.hasItemConformingToTypeIdentifier(localFilesType) {
+                item.loadDataRepresentation(forTypeIdentifier: localFilesType) { data, _ in
+                    let paths = data.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+                    add(paths.map { URL(fileURLWithPath: $0) })
+                }
+            } else {
+                item.loadItem(forTypeIdentifier: type, options: nil) { value, _ in
+                    let url: URL?
+                    if let data = value as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
+                    else if let value = value as? URL { url = value }
+                    else if let value = value as? String { url = URL(string: value) }
+                    else { url = nil }
+                    add(url.map { [$0] } ?? [])
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            var seen = Set<String>()
+            let packages = found.sorted { $0.0 < $1.0 }.flatMap(\.1).compactMap(CloudMove.localPackage)
+                .filter { seen.insert($0.path).inserted }
+            guard !packages.isEmpty else { return }
+            MainActor.assumeIsolated { action(packages) }
         }
         return true
     }
@@ -550,14 +593,18 @@ private struct HomeMain: View {
             .padding(.bottom, HomeMetric.gutter)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
+            let cards = visible
+            let order = cards.map(\.path)
+            GeometryReader { viewport in
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         top
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: HomeMetric.cardMin, maximum: HomeMetric.cardMax), spacing: HomeMetric.gap, alignment: .top)],
                                   alignment: .leading, spacing: 24) {
-                            ForEach(visible) { c in
-                                HomeCardView(model: model, store: store, card: c, showWhere: !onServer)
+                            ForEach(cards) { c in
+                                HomeCardView(model: model, store: store, card: c, order: order, showWhere: !onServer)
+                                    .fileGridItem(c.path)
                                     .id(c.path)
                             }
                         }
@@ -565,7 +612,8 @@ private struct HomeMain: View {
                     .padding(.horizontal, HomeMetric.gutter)
                     .padding(.top, topInset)
                     .padding(.bottom, HomeMetric.gutter)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
+                    .fileGrid(selection: $store.selection, order: order) { key in gridKey(key, cards: cards) }
                 }
                 .scrollIndicators(.never)
                 .task(id: visible.first(where: { $0.path == store.revealPath })?.path) {
@@ -574,6 +622,27 @@ private struct HomeMain: View {
                     store.revealPath = nil
                 }
             }
+            }
+        }
+    }
+
+    /// Esc, Return and Command A on the grid (main.swift).
+    private func gridKey(_ key: FileGridKey, cards: [HomeCard]) -> Bool {
+        let order = cards.map(\.path)
+        switch key {
+        case .selectAll:
+            store.selection.selectAll(order)
+            return true
+        case .clear:
+            guard !store.selection.isEmpty else { return false }
+            store.selection.clear()
+            return true
+        case .open:
+            // Read the cards now: a file can go missing while the grid order stays the same.
+            let files = store.selection.ordered(order).filter { path in store.cards.contains { $0.path == path && $0.exists } }
+            guard !files.isEmpty else { return false }
+            for file in files { model.open(file) }
+            return true
         }
     }
 
@@ -630,6 +699,8 @@ private struct HomeCardView: View {
     @ObservedObject var model: CanvasModel
     @ObservedObject var store: HomeStore
     let card: HomeCard
+    /// The grid's paths in order: Shift-click runs and the selection's order.
+    let order: [String]
     /// A shared file's cloud before its time (off on a Cloud's own page, where every file is that Cloud's).
     var showWhere = true
     @State private var renaming = false
@@ -637,11 +708,34 @@ private struct HomeCardView: View {
 
     private var local: Bool { CloudFilePath(card.path) == nil }
 
+    /// What the menu and a drag act on: the whole selection when this card is in it, else this card.
+    private var targets: [HomeCard] {
+        let paths = store.selection.targets(card.path, order: order)
+        return paths.compactMap { path in store.cards.first { $0.path == path } }
+    }
+
+    private var localTargets: [HomeCard] { targets.filter { $0.exists && CloudFilePath($0.path) == nil } }
+
+    private func trash(_ cards: [HomeCard]) {
+        let files = cards.filter { $0.exists && CloudFilePath($0.path) == nil }.map(\.path)
+        guard !files.isEmpty else { return }
+        guard files.count > 1 else { model.moveToTrash(files[0]); return }
+        // After the menu closes: an alert asked for while the menu still tracks never shows.
+        RunLoop.main.perform { MainActor.assumeIsolated { Task {
+            guard await model.cloudPrompt.ask(on: model.webView.window, title: "Move \(files.count) files to the Trash",
+                    message: "You can put them back from the Trash.", button: "Move to Trash", role: .destructive) != nil else { return }
+            for file in files { model.moveToTrash(file) }
+            store.selection.clear()
+        } } }
+    }
+
     var body: some View {
         let where_ = HomeLogic.whereLabel(server: card.server, clouds: model.prefs.clouds)
         let package = card.exists ? CloudMove.localPackage(URL(fileURLWithPath: card.path)) : nil
         let thumbnail = card.exists && store.thumbVersion >= 0 ? store.thumbnail(card.path) : nil
-        FileCard(title: card.name, thumbnail: thumbnail, thumbnailQAID: "home-card", open: card.exists ? { model.open(card.path) } : nil) {
+        FileCard(title: card.name, thumbnail: thumbnail, thumbnailQAID: "home-card", open: card.exists ? { model.open(card.path) } : nil,
+                 selected: store.selection.contains(card.path),
+                 select: { mods in store.selection.click(card.path, order: order, shift: mods.contains(.shift), command: mods.contains(.command)) }) {
             if card.exists {
                 let when = HomeLogic.whenLabel(opened: card.opened, modified: card.modified, now: Date().timeIntervalSince1970)
                 HStack(spacing: 8) {
@@ -673,22 +767,30 @@ private struct HomeCardView: View {
                 }
             }
         }
-        .modifier(FileCardDrag(provider: package.map { url in { NSItemProvider(object: url as NSURL) } }))
+        .modifier(FileCardDrag(provider: package.map { url in {
+            // A selected card drags every selected local file; another card drags itself.
+            let files = targets.filter { $0.exists }.compactMap { CloudMove.localPackage(URL(fileURLWithPath: $0.path)) }
+            return CanvasFileDrag.provider(local: files.contains(url) ? [url] + files.filter { $0 != url } : [url])
+        } }))
         .contextMenu {
-            Button("Open") { model.open(card.path) }.disabled(!card.exists)
+            // Labels from the selection as the menu opens; actions read it again when chosen.
+            let several = targets.count > 1
+            let existing = targets.filter(\.exists)
+            let locals = existing.filter { CloudFilePath($0.path) == nil }
+            Button("Open") { for c in targets.filter(\.exists) { model.open(c.path) } }.disabled(existing.isEmpty)
             if local {
-                Button("Duplicate") { model.duplicateFile(card.path) }.disabled(!card.exists)
-                Button("Rename") { draft = card.name; renaming = true }.disabled(!card.exists)
+                Button("Duplicate") { for c in localTargets { model.duplicateFile(c.path) } }.disabled(locals.isEmpty)
+                Button("Rename") { draft = card.name; renaming = true }.disabled(!card.exists || several)
             }
-            Button("Copy Link") { model.copyFileLink(card.path) }.disabled(!card.exists)
+            Button("Copy Link") { model.copyFileLink(card.path) }.disabled(!card.exists || several)
             if local {
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: card.path)]) }.disabled(!card.exists)
-                Button("Move to Cloud") { CloudAccount.shared.moveOpenFile(model, file: card.path) }.disabled(!card.exists)
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(localTargets.map { URL(fileURLWithPath: $0.path) }) }.disabled(locals.isEmpty)
+                Button("Move to Cloud") { CloudAccount.shared.moveFiles(model, files: localTargets.map(\.path)) }.disabled(locals.isEmpty)
             }
-            Button("Remove from recents") { store.remove(card.path) }
+            Button("Remove from recents") { for c in targets { store.remove(c.path) }; store.selection.prune(store.cards.map(\.path)) }
             if local {
                 Divider()
-                Button("Move to Trash", role: .destructive) { model.moveToTrash(card.path) }.disabled(!card.exists)
+                Button("Move to Trash", role: .destructive) { trash(localTargets) }.disabled(locals.isEmpty)
             }
         }
         .alert("Rename File", isPresented: $renaming) {

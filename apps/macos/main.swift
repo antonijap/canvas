@@ -638,7 +638,11 @@ final class StructureActions: NSObject, NSMenuItemValidation {
     let text = jsString(canvasClipboardText())
     model.run("{cmd:'paste',inPlace:false,text:\(text),at:{x:\(at.x),y:\(at.y)}}")
   }
-  @objc func selectAll(_ s: Any?) { clip(#selector(NSText.selectAll(_:)), "selectAll") }
+  @objc func selectAll(_ s: Any?) {
+    // Home and a Cloud's page: Command A selects every file card shown.
+    if model.homeShown, nativeText == nil, !otherWindowKey, MainActor.assumeIsolated({ FileGridKeys.shared.handle(.selectAll) }) { return }
+    clip(#selector(NSText.selectAll(_:)), "selectAll")
+  }
   private func clip(_ action: Selector, _ cmd: String, inPlace: Bool = false) {
     if let t = nativeText { NSApp.sendAction(action, to: t, from: nil); return }
     if otherWindowKey { NSApp.sendAction(action, to: nil, from: nil); return }
@@ -798,6 +802,11 @@ NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
     return e
   }
   let r = window.firstResponder
+  // Home's file grid: Esc clears the selection and Return opens it, unless a text field is being typed in.
+  if model.homeShown, !(r is NSText), e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+    if e.keyCode == 53, FileGridKeys.shared.handle(.clear) { return nil }
+    if e.keyCode == 36 || e.keyCode == 76, FileGridKeys.shared.handle(.open) { return nil }
+  }
   if r is NSText || ((r as? NSView)?.isDescendant(of: model.webView) ?? false) { return e }
   if e.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command) || e.keyCode == 48 { return e }
   window.makeFirstResponder(model.webView)

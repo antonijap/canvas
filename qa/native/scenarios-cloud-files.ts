@@ -329,7 +329,7 @@ sc('cloud-files', 'Home New File, live remote edit, offline catch-up, view mode,
         await t.click(center(await t.mark({ id: 'home-row', label: 'Studio' }, 5000)));
         await t.mark({ id: 'cloud-files-search' }, 5000);
         await t.shot(path.join(ROOT, 'qa/out/native/cloud-files-home.png'));
-        await t.click(center(await t.mark({ id: 'cloud-file', label: 'Untitled' }, 5000)));
+        await t.doubleClick(center(await t.mark({ id: 'cloud-file', label: 'Untitled' }, 5000)));
         await t.waitState(s => !s.homeShown, 'open from Home');
         const demote = await post(t.app.base, '/api/cloud/host/invite', { hostId: host.j.hostId, label: 'Ben', role: 'viewer' });
         t.eq(demote.status, 200, 'viewer mid-edit');
@@ -371,7 +371,7 @@ sc('cloud-files', 'Viewer opens from Home with disabled editing, then offline me
         t.eq(made.status, 201, 'host creates');
         await post(host.base,'/api/structure',{file:made.j.file,op:'add',nodes:[{id:'ViewerBoard',type:'frame',width:300,height:200,children:[{id:'ViewerText',type:'text',x:20,y:20,content:'Read only',fontSize:16}]}]});
         await t.waitFor(async()=>((await (await fetch(host!.base+'/api/cloud/files/info?file='+encodeURIComponent(made.j.file))).json()) as any).pending===0,'viewer fixture confirmed');
-        await t.click(center(await t.mark({ id: 'cloud-file', label: 'Design' }, 6000)));
+        await t.doubleClick(center(await t.mark({ id: 'cloud-file', label: 'Design' }, 6000)));
         await t.waitState(s => s.cloudReadOnly === true && typeof s.file === 'string' && s.file.includes('/cloud-files/'), 'viewer view mode', 10000);
         const file = (await t.state()).file;
         t.eq((await post(t.app.base, '/api/update', { file, id: 'Missing', props: { x: 1 } })).status, 403, 'viewer dispatch gate');
@@ -475,6 +475,50 @@ sc('cloud-files', 'Empty actions, page drop confirmation, matching cards and sea
         await t.waitState(s => !s.homeShown && typeof s.file === 'string' && s.file.includes('/cloud-files/'), 'header creates here', 10000);
     } finally {
         await t.cmd('qa.theme', { theme: 'light' });
+        await t.cmd('qa.cloud', { clouds: [], commentName: 'Anna' });
+        await post(t.app.base, '/api/cloud/host/stop', { hostId: h.j.hostId });
+        await post(t.app.base, '/api/cloud/host/wipe', { hostId: h.j.hostId });
+        fs.rmSync(local, { recursive: true, force: true });
+    }
+});
+
+sc('cloud-files', 'A local file moves to a Cloud from its Home menu and by dragging its card onto the Cloud row', { covers: ['cloud-files:move-home', 'home:clouds'] }, async (t: NT) => {
+    await t.cmd('qa.cloud', { clouds: [], commentName: 'Anna' });
+    const h = await post(t.app.base, '/api/cloud/host/start', { name: 'Studio', label: 'Anna' });
+    const local = path.join(t.app.docs, 'Design.canvas');
+    fs.cpSync(PLAYGROUND, local, { recursive: true });
+    try {
+        await t.cmd('qa.cloud', { clouds: [{ url: h.j.url, name: 'Studio' }] });
+        await t.app.openShown(local);
+        await t.waitState(s => s.file === local, 'the local file opens');
+        await t.key('0', ['cmd', 'shift']);
+        await t.waitState(s => s.homeShown, 'Home shows');
+        const card = async () => center(await t.mark({ id: 'home-card', label: 'Design', exact: true }, 6000));
+        await t.click(await card(), { right: true });
+        await t.pickMenu('Move to Cloud');
+        await t.waitState(s => s.modal?.title === 'Move Design to Studio', 'menu move asks first', 8000);
+        let button = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Cancel');
+        t.ok(button, 'Cancel button');
+        await t.click(center(button), { window: 'modal' });
+        await t.waitState(s => !s.modal, 'the prompt closes');
+        t.ok(fs.existsSync(local), 'cancel keeps the source');
+        const row = center(await t.mark({ id: 'home-row', label: 'Studio' }, 6000));
+        // A file dropped from the Finder onto the Cloud row asks too.
+        await t.cmd('qa.files', { files: [local], from: [row.x + 200, row.y], to: [row.x, row.y] });
+        await t.waitState(s => s.modal?.title === 'Move Design to Studio', 'a Finder drop on the Cloud row asks first', 8000);
+        button = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Cancel');
+        await t.click(center(button!), { window: 'modal' });
+        await t.waitState(s => !s.modal, 'the prompt closes again');
+        // Held over the row as a person does: after 600 ms the Cloud's page shows and the dragged card leaves the grid.
+        const dragged = await t.drag(await card(), row, { steps: 16, dwellMs: 1200 });
+        t.ok(dragged.systemDrag, `the card starts a drag (${JSON.stringify(dragged)})`);
+        await t.waitState(s => s.modal?.title === 'Move Design to Studio', 'a card dropped on the Cloud row asks first', 8000);
+        button = (await t.views('modal')).find(v => v.kind === 'button' && v.title === 'Move');
+        t.ok(button, 'Move button');
+        await t.click(center(button), { window: 'modal' });
+        await t.waitState(s => !s.homeShown && typeof s.file === 'string' && s.file.includes('/cloud-files/'), 'the moved file opens in the Cloud', 15000);
+        t.ok(!fs.existsSync(local), 'verified source moved to Trash');
+    } finally {
         await t.cmd('qa.cloud', { clouds: [], commentName: 'Anna' });
         await post(t.app.base, '/api/cloud/host/stop', { hostId: h.j.hostId });
         await post(t.app.base, '/api/cloud/host/wipe', { hostId: h.j.hostId });

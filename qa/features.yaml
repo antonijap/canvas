@@ -856,12 +856,12 @@ features:
     name: Live files on a Mac hosted Cloud
     area: chrome
     driven: [native, mcp]
-    cases: [new, open, remote, offline, viewer, removed, confinement, usage, undo, presence, move-vote-notice]
+    cases: [new, open, remote, offline, viewer, removed, confinement, usage, undo, presence, move-vote-notice, move-home]
   - id: home
     name: Home, the pinned first tab (recents, files on this Mac, a team server, first launch)
     area: chrome
     driven: [native]
-    cases: [pinned, shortcut, recents, card-open, remove, first-launch, server, server-name, clouds, cloud-context-menu, thumbnail, alignment, $themes]
+    cases: [pinned, shortcut, recents, card-open, remove, first-launch, server, server-name, clouds, cloud-context-menu, select, thumbnail, alignment, $themes]
   - id: tabs
     name: The top bar uses 28 pt chips with equal gaps, keeps Home first, and lets file tabs and the window drag
     area: chrome
