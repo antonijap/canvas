@@ -133,7 +133,7 @@ async function touchAttributes(file: string) {
 }
 
 describe("attribute changes to a document with a save log", () => {
-  test("two successive attribute changes keep the live log tied and saves land", async () => {
+  test("two successive attribute changes keep the live log in place and saves land", async () => {
     const p = pkg("attributes-live");
     const c = client(base, p.pkg);
     const minBytes = pw.writeConfig.logMinBytes;
@@ -151,6 +151,7 @@ describe("attribute changes to a document with a save log", () => {
       assert.equal(loadDoc(p.docPath).log?.records, 1);
       const baseBytes = fs.readFileSync(p.docPath);
       let raw = fs.readFileSync(p.logPath);
+      const logIno = fs.statSync(p.logPath).ino;
 
       for (const n of [2, 3]) {
         const touched = await touchAttributes(p.docPath);
@@ -160,7 +161,10 @@ describe("attribute changes to a document with a save log", () => {
         assert.deepEqual(fs.readFileSync(p.docPath), baseBytes);
         const loaded = loadDoc(p.docPath);
         assert.equal(loaded.log?.records, n);
-        assert.equal(loaded.log?.tie, `${touched.ino}:${touched.mtimeMs}:${fs.statSync(p.logPath).ino}:${touched.ctimeMs}`);
+        // Appended in place: the same log file, its header untouched (only the bytes decide whether it applies).
+        assert.equal(fs.statSync(p.logPath).ino, logIno);
+        assert.equal(loaded.log?.tie?.split(":").slice(0, 2).join(":"), `${touched.ino}:${touched.mtimeMs}`);
+        assert.notEqual(loaded.log?.tie?.split(":")[3], String(touched.ctimeMs));
         const previousRecords = raw.subarray(raw.indexOf(10) + 1);
         raw = fs.readFileSync(p.logPath);
         const recordsAt = raw.indexOf(10) + 1;

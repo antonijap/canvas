@@ -38,7 +38,7 @@ import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { boardCache, forgetBoard } from "./boardcache.ts";
 import { boardLacks } from "./doc/boardindex.ts";
-import { applyRecords, chainOf, encodeRecord, headerOf, holdsLogLock, LOG_VERSION, lockConfig, lockLog, lockLogSync, logLockable, logPathOf, logSig, logSigSync, markFold, parseLog, readLogSync, removeLogSync, tieCtimeOf, tryLockLog, type LogInfo } from "./doc/doclog.ts";
+import { applyRecords, chainOf, encodeRecord, headerOf, holdsLogLock, LOG_VERSION, lockConfig, lockLog, lockLogSync, logLockable, logPathOf, logSig, logSigSync, markFold, parseLog, readLogSync, removeLogSync, tryLockLog, type LogInfo } from "./doc/doclog.ts";
 import { boardDigestStale, snapshotOfDoc, type Snapshot } from "./boards.ts";
 import { backupDirFor, findNode, loadDoc, loadDocAsync, revisionOf, sha, StaleFileError, writeDoc, type LoadedDoc, type CanvasDoc, type DocNode } from "./engine.ts";
 import type { DocOp, NodeOp, Op, RecordMeta } from "./history.ts";
@@ -1975,53 +1975,6 @@ async function writeAt(fh: fs.promises.FileHandle, buf: Buffer, at: number): Pro
   }
 }
 
-/** Replace a log's header under the write lock, keeping every byte after it. */
-async function retieLog(st: FileState, lg: NonNullable<FileState["log"]>, base: string): Promise<"retry" | "reload" | void> {
-  const [ino, , mtime, ctime] = base.split(":");
-  const file = logPathOf(st.docFile);
-  const old = await fs.promises.open(file, "r").catch((e: NodeJS.ErrnoException) => {
-    if (e.code !== "ENOENT") throw e;
-  });
-  if (!old) return "reload";
-  let raw: Buffer, stat: fs.Stats;
-  try {
-    raw = await old.readFile();
-    stat = await old.stat();
-  } finally {
-    await old.close();
-  }
-  const recordsAt = raw.indexOf(10) + 1;
-  if (`${stat.ino}:${raw.length}` !== st.logSeen || !recordsAt) return "reload";
-  const tmp = tmpName(st.docFile);
-  const fh = await fs.promises.open(tmp, "wx", stat.mode & 0o777);
-  try {
-    const newIno = (await fh.stat()).ino;
-    const tie = `${ino}:${mtime}:${newIno}:${ctime}`;
-    const head = headerOf(lg.info.base, tie, lg.info.owner);
-    await fh.chmod(stat.mode & 0o777);
-    await writeAll(fh, [head, raw.subarray(recordsAt)]);
-    await fh.sync();
-    if ((await statKey(st.docFile)) !== base) return "retry";
-    if ((await logSig(st.docFile)) !== st.logSeen) return "reload";
-    await fs.promises.rename(tmp, file);
-    closeLog(st);
-    const delta = head.length - recordsAt;
-    lg.info = { ...lg.info, tie, size: lg.info.size + delta };
-    st.logSeen = `${newIno}:${raw.length + delta}`;
-    try {
-      await syncDirAsync(path.dirname(file));
-    } catch (e) {
-      // Either log inode still holds the old records. Keep new edits in the journal until a durable whole write.
-      st.compactDue = true;
-      throw e;
-    }
-    if ((await statKey(st.docFile)) !== base) return "retry";
-  } finally {
-    await fh.close().catch(() => {});
-    await fs.promises.rm(tmp, { force: true });
-  }
-}
-
 /**
  * Save version `v` (the snapshot `snap`) by appending what changed since `st.logDoc` to the save log, durably.
  * "full": a whole write instead (not loggable, too big, or the log is not ours to append to); "retry": the disk
@@ -2091,7 +2044,8 @@ async function appendLog(st: FileState, snap: Snapshot, format: Format, v: numbe
       if (st.logSeen !== "none") await fs.promises.rm(file, { force: true });
       fresh = await fs.promises.open(file, "wx", format.mode || 0o644);
       // The tie: the document's inode:mtime, the log file's own inode (a copy of the package has another), and the
-      // document's ctime (a change to it triggers a byte check before appending again).
+      // document's ctime when the log was made (informational: only the bytes decide whether the log applies, and an
+      // attribute change that moves the ctime later leaves the header as it is, so appends stay in place in one inode).
       const k = base!.split(":");
       const logIno = (await fresh.stat()).ino;
       const tie = `${k[0]}:${k[2]}:${logIno}:${k[3]}`;
@@ -2103,10 +2057,6 @@ async function appendLog(st: FileState, snap: Snapshot, format: Format, v: numbe
       await syncDirAsync(path.dirname(file)); // the new name, before any edit in it counts as saved
       info = { base: docHash, size: head.length + rec.bytes.length, records: 1, seq, chain: chainOf(docHash, rec.hash), version: LOG_VERSION, owner: OWNER, tie };
     } else {
-      if (tieCtimeOf(lg.info.tie) !== base!.split(":")[3]) {
-        const retied = await retieLog(st, lg, base!);
-        if (retied) return retied;
-      }
       if (!lg.fh) {
         try {
           lg.fh = await fs.promises.open(file, "r+");
