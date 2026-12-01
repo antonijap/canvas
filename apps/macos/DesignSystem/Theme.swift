@@ -24,7 +24,6 @@ enum Typography {
     static let labelFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     static let bodyFont = NSFont.systemFont(ofSize: 13)
     static let labelSemiboldFont = NSFont.systemFont(ofSize: labelFont.pointSize, weight: .semibold)
-    static let chip = Font.system(size: chipFont.pointSize, weight: .medium)
     static let micro = Font.system(size: microFont.pointSize, weight: .regular)
     static let label = Font.system(size: labelFont.pointSize, weight: .medium)
     static let body = Font.system(size: bodyFont.pointSize)
@@ -79,7 +78,7 @@ extension Animation {
 
 /// Amber adapter maturity labels, shared by sheets, headers and list rows.
 enum BadgeInk {
-    static let amber = Color(light: 0x92400E, dark: 0x92400E)
+    static let amber = Color(light: 0x92400E, dark: 0xFCD34D)
     static let amberFill = Color(light: 0xF59E0B, 0.14, dark: 0xF59E0B, 0.14)
 }
 

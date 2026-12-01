@@ -696,11 +696,7 @@ struct TokenLibrary: View {
             ForEach(sections) { s in
                 let folded = closedSections.contains(s.id) && q.isEmpty
                 Button { withAnimation(Motion.fast) { toggle(&closedSections, s.id) } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(folded ? 0 : 90))
-                            .foregroundStyle(Palette.mutedFg).frame(width: 10)
-                        Text(s.title).font(Typography.section).foregroundStyle(Palette.mutedFg).qaText(s.title)
-                        Spacer(minLength: 0)
+                    SectionHeader(title: s.title, expanded: !folded) {
                         Text("\(s.itemCount)").font(Typography.micro).monospacedDigit().foregroundStyle(Palette.mutedFg)
                     }
                     .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2).contentShape(Rectangle())
@@ -712,8 +708,7 @@ struct TokenLibrary: View {
     }
 
     private func empty(_ q: String) -> some View {
-        Text(q.isEmpty ? (styles ? "No text in this file." : "No variables in this file.") : "Nothing matches \u{201C}\(q)\u{201D}.")
-            .font(Typography.body).foregroundStyle(Palette.mutedFg).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        EmptyState(q.isEmpty ? (styles ? "No text in this file." : "No variables in this file.") : "Nothing matches \u{201C}\(q)\u{201D}.")
     }
 
     /// Light and dark labels above the swatch columns.
@@ -749,8 +744,7 @@ struct TokenLibrary: View {
             let isOpen = open.contains(e.id) || searching
             Button { withAnimation(Motion.fast) { toggle(&open, e.id) } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .foregroundStyle(Palette.mutedFg).frame(width: 10)
+                    SectionHeader.chevron(expanded: isOpen)
                     Text(e.title).font(SidebarStyle.text).foregroundStyle(Palette.fg).lineLimit(1)
                     Spacer(minLength: 8)
                     Text("\(e.items.count)").font(Typography.micro).monospacedDigit().foregroundStyle(Palette.mutedFg)

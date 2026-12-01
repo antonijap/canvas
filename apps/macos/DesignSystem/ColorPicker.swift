@@ -567,21 +567,9 @@ struct ContrastLine: View {
                 .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(background.color))
                 .shadow(color: .black.opacity(0.2), radius: 0.5)
             Spacer(minLength: 0)
-            ContrastBadge(text: "\(CSSColor.fmt(ratio, 1)):1 \(Contrast.wcagLevel(ratio))", pass: ratio >= 4.5)
-            ContrastBadge(text: "Lc \(Int(lc.rounded()))", pass: abs(lc) >= 60)
+            ChipLabel(text: "\(CSSColor.fmt(ratio, 1)):1 \(Contrast.wcagLevel(ratio))", tone: ratio >= 4.5 ? .contrastPass : .contrastFail, size: .small)
+            ChipLabel(text: "Lc \(Int(lc.rounded()))", tone: abs(lc) >= 60 ? .contrastPass : .contrastFail, size: .small)
         }
         .help("This colour as text on \(background.hex), the background behind the node: WCAG 2 ratio and APCA Lc")
-    }
-}
-
-struct ContrastBadge: View {
-    let text: String
-    let pass: Bool
-    var body: some View {
-        Text(text).font(.system(size: 10, weight: .semibold)).monospacedDigit()
-            .foregroundStyle(pass ? Palette.ok : Palette.warn)
-            .padding(.horizontal, PillPadding.text(height: 16, base: 5)).frame(height: 16)
-            .background(Capsule().fill((pass ? Palette.ok : Palette.warn).opacity(0.14)))
-            .lineLimit(1).fixedSize()
     }
 }

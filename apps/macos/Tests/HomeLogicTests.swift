@@ -218,12 +218,12 @@ struct HomeLogicTests {
     }
 
     static func empty() {
-        check(HomeLogic.emptyLine(query: "", onServer: false, files: 0) == "Files you open show up here", "no files at all: a first launch")
-        check(HomeLogic.emptyLine(query: "", onServer: false, files: 3) == "Nothing here yet", "a view whose files are all elsewhere")
-        check(HomeLogic.emptyLine(query: "", onServer: true, files: 3) == "No files shared to this Cloud yet", "a Cloud with nothing shared")
-        check(HomeLogic.emptyLine(query: "", onServer: true, files: 0) == "No files shared to this Cloud yet", "a Cloud, even before the first file")
-        check(HomeLogic.emptyLine(query: "brand", onServer: true, files: 3) == "No files match \u{201C}brand\u{201D}", "a search that matched nothing wins")
-        check(HomeLogic.emptyLine(query: "q", onServer: false, files: 0) == "No files match \u{201C}q\u{201D}", "a search with no files says so too")
+        check(HomeLogic.emptyLine(query: "", onServer: false, files: 0) == "Files you open show up here.", "no files at all: a first launch")
+        check(HomeLogic.emptyLine(query: "", onServer: false, files: 3) == "Nothing here yet.", "a view whose files are all elsewhere")
+        check(HomeLogic.emptyLine(query: "", onServer: true, files: 3) == "No files shared to this Cloud yet.", "a Cloud with nothing shared")
+        check(HomeLogic.emptyLine(query: "", onServer: true, files: 0) == "No files shared to this Cloud yet.", "a Cloud, even before the first file")
+        check(HomeLogic.emptyLine(query: "brand", onServer: true, files: 3) == "No files match \u{201C}brand\u{201D}.", "a search that matched nothing wins")
+        check(HomeLogic.emptyLine(query: "q", onServer: false, files: 0) == "No files match \u{201C}q\u{201D}.", "a search with no files says so too")
         check(!HomeLogic.showsSearch(files: 0, query: ""), "no search field before the first file")
         check(HomeLogic.showsSearch(files: 1, query: ""), "search once there is a file")
         check(HomeLogic.showsSearch(files: 0, query: "old"), "words still typed keep the field, so they can be cleared")

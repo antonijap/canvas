@@ -366,18 +366,6 @@ struct FadingScroller<Content: View>: View {
 
 // MARK: Rows and fields
 
-struct SectionHeader: View {
-    let title: String
-    var inset: CGFloat = 12
-    var body: some View {
-        Text(title.uppercased()).qaText(title)
-            .font(Typography.section).tracking(0.6)
-            .foregroundStyle(Palette.mutedFg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, inset).padding(.top, 12).padding(.bottom, 4)
-    }
-}
-
 struct ColorChip: View {
     let color: Color
     var body: some View {
@@ -749,20 +737,12 @@ struct FontFamilyRow: View {
             Text(family).font(installed ? .custom(family, size: 14) : Typography.body)
                 .foregroundStyle(Palette.fg).lineLimit(1)
             Spacer(minLength: 0)
-            if !installed { MissingTag() }
+            if !installed {
+                ChipLabel(text: "Missing", tone: .missing, size: .small)
+                    .help("Not installed on this Mac. Canvas draws it with a fallback font.")
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-    }
-}
-
-/// The orange tag on a font this Mac does not have.
-struct MissingTag: View {
-    var body: some View {
-        Text("Missing").font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(Color(light: 0x854D0E, dark: 0xF59E0B))
-            .padding(.horizontal, PillPadding.text(height: 16, base: 6)).frame(height: 16)
-            .background(Capsule().fill(Palette.warn.opacity(0.16)))
-            .help("Not installed on this Mac. Canvas draws it with a fallback font.")
     }
 }
 
@@ -795,12 +775,7 @@ struct InspectorSection<Trailing: View, Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                if let symbol { Image(systemName: symbol).glyph(10).foregroundStyle(tint ?? Palette.mutedFg) }
-                Text(title).font(Typography.section).foregroundStyle(Palette.mutedFg).qaText(title)
-                Spacer(minLength: 0)
-                trailing()
-            }
+            SectionHeader(title: title, symbol: symbol, tint: tint, trailing: trailing)
             .frame(height: Metric.sidebarRow)
             .padding(.leading, Metric.sidebarLabelInset)
             .padding(.trailing, Metric.sidebarInset)
@@ -1277,8 +1252,8 @@ struct SecretField: View {
                     .textFieldStyle(.plain).font(Typography.body).disabled(!enabled)
                     .onSubmit(save)
             }
-            HStack(spacing: 6) {
-                Circle().fill(present == true ? Palette.ok : Palette.warn).frame(width: 6, height: 6)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                StatusDot(color: present == true ? Palette.ok : Palette.warn, size: 6, textSize: Typography.microFont.pointSize)
                 Text(problem ?? (present == true ? "Saved in Keychain" : (present == false ? "Not set" : "Checking"))).font(Typography.micro)
                     .foregroundStyle(problem == nil ? Palette.mutedFg : Palette.warn)
                 Spacer(minLength: 0)

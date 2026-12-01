@@ -761,19 +761,18 @@ struct WidgetsPanel: View {
     }
 
     var body: some View {
-        SidebarGroupLabel(title: "Add", inset: Metric.sidebarInset)
+        SectionHeader(title: "Add").padding(.horizontal, Metric.sidebarInset).frame(height: 20)
         grid(model.widgetKinds.filter { $0.inPicker && !$0.isLocal }, builtIn: true)
         let local = model.widgetKinds.filter { $0.inPicker && $0.isLocal }
         if !local.isEmpty {
-            SectionHeader(title: "Mine").padding(.horizontal, 8)
-            grid(local).padding(.horizontal, 8)
+            SectionHeader(title: "Mine").padding(.horizontal, Metric.sidebarInset).frame(height: 20)
+            grid(local)
         }
         if model.widgetKinds.isEmpty {
-            Text("Open a canvas to add widgets.").font(Typography.micro).foregroundStyle(Palette.mutedFg)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
+            EmptyState("Open a canvas to add widgets.")
         }
         PaperShadersGrid(model: model)
-        SectionHeader(title: "On this canvas")
+        SectionHeader(title: "On this canvas").padding(.horizontal, Metric.sidebarInset).frame(height: 20)
         ForEach(model.widgets) { w in
             let kind = model.widgetKinds.first { $0.id == w.kind }
             ListRow(title: w.name.isEmpty ? (kind?.title ?? w.kind) : w.name, detail: kind?.title ?? w.kind, symbol: kind?.symbol ?? "square", sidebar: true) {
@@ -781,8 +780,7 @@ struct WidgetsPanel: View {
             }
         }
         if model.widgets.isEmpty {
-            Text("No widgets yet.").font(Typography.micro).foregroundStyle(Palette.mutedFg)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
+            EmptyState("No widgets yet.")
         }
     }
 }

@@ -467,7 +467,7 @@ sc('cloud-files', 'Empty actions, page drop confirmation, matching cards and sea
         }
         await t.click(center(search));
         await t.type('No match');
-        await t.mark({ id: 'text', label: 'No files match your search' }, 5000);
+        await t.mark({ id: 'text', label: 'No files match your search.' }, 5000);
         t.eq((await t.marks({ id: 'cloud-file' })).length, 0, 'nonmatching cards hidden');
         await t.key('a', ['cmd']); await t.key('Delete');
         await t.mark({ id: 'cloud-file', label: name }, 5000);

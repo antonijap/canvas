@@ -315,9 +315,7 @@ struct HomeSidebar: View {
 
             // The Clouds under one quiet label with a + for Add Cloud; sorted by name, filtered by the search, and
             // scrolling when there are many (one per client is normal).
-            HStack(spacing: 6) {
-                Text("Clouds").font(Typography.section).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText("Clouds")
-                Spacer(minLength: 8)
+            SectionHeader(title: "Clouds") {
                 MiniButton(symbol: "plus", help: "Add Cloud") { AddCloudPanel.shared.show(model) }
                     .qaID("home-add-cloud", label: "Add Cloud")
             }
@@ -461,8 +459,7 @@ private struct HomeRow: View {
                     .foregroundStyle(muted && !selected ? Palette.mutedFg : Palette.fg).qaText(title)
                 Spacer(minLength: 8)
                 if let word {
-                    Text(word.text).font(Typography.micro).fontWeight(.medium).lineLimit(1).capCentered(11)
-                        .foregroundStyle(word.tone == .attention ? CloudInk.warn : Palette.mutedFg)
+                    ChipLabel(text: word.text, tone: .cloud(word.tone))
                         .qaID("home-cloud-word", label: word.text)
                 }
             }
@@ -537,7 +534,7 @@ private struct HomeMain: View {
         } else if let cloud, let signIn {
             VStack(alignment: .leading, spacing: 0) {
                 top
-                HomeSignIn(state: signIn, signIn: { account.signIn(model, cloud) }, cancel: { account.cancelSignIn(cloud.url) })
+                signInEmpty(signIn, cloud: cloud)
             }
             .padding(.horizontal, HomeMetric.gutter)
             .padding(.top, topInset)
@@ -547,7 +544,9 @@ private struct HomeMain: View {
             // Nothing to scroll: the header on top, the line in the middle of the space left under it.
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 20) { top }
-                HomeEmpty(text: emptyLine)
+                EmptyState(emptyLine, alignment: .center)
+                    .frame(maxHeight: .infinity)
+                    .qaID("home-empty", label: emptyLine)
             }
             .padding(.horizontal, HomeMetric.gutter)
             .padding(.top, topInset)
@@ -580,6 +579,35 @@ private struct HomeMain: View {
             }
         }
     }
+
+    private func signInEmpty(_ state: HomeLogic.SignInEmpty, cloud: CloudEntry) -> some View {
+        EmptyState(title: state.title, line: state.line, symbol: "lock", titleID: "home-signin-title") {
+            if state.waiting {
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(state.button).font(Typography.label).foregroundStyle(Palette.fg).qaText(state.button)
+                    }
+                    .padding(.horizontal, 12).frame(height: Metric.field)
+                    .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.field.opacity(0.6)))
+                    Button { account.cancelSignIn(cloud.url) } label: {
+                        Text("Cancel").font(Typography.label).underline().foregroundStyle(Palette.mutedFg).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .qaID("home-signin-cancel", label: "Cancel")
+                }
+            } else {
+                VStack(spacing: 10) {
+                    FieldButton(title: state.button, symbol: nil, style: .prominent) { account.signIn(model, cloud) }.qaID("home-signin", label: state.button)
+                    if let error = state.error {
+                        Text(error).font(Typography.label).foregroundStyle(Palette.danger).multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 360)
+                            .qaID("home-signin-error", label: error)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The title and the two actions, in one row of one height: the sidebar's first control's, so the two sit level.
@@ -596,62 +624,6 @@ private struct HomeHeader: View {
             FieldButton(title: "New file", symbol: "plus", style: .prominent) { model.newCanvas() }.qaID("home-new", label: "New file")
         }
         .frame(height: height)
-    }
-}
-
-/// The one muted line where files would be: no box, no glyph, centred in the space it is given.
-private struct HomeEmpty: View {
-    let text: String
-
-    var body: some View {
-        Text(text).font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1).truncationMode(.middle).qaText(text)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .qaID("home-empty", label: text)
-    }
-}
-
-/// A signed-out Cloud's page: what to do, in the middle, with the sign-in's progress or why it failed.
-struct HomeSignIn: View {
-    let state: HomeLogic.SignInEmpty
-    let signIn: () -> Void
-    let cancel: () -> Void
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "lock").font(.system(size: 28, weight: .regular)).foregroundStyle(Palette.mutedFg)
-                .accessibilityHidden(true)
-            Text(state.title).font(Typography.display).foregroundStyle(Palette.fg).lineLimit(1).frame(height: 22)
-                .qaID("home-signin-title", label: state.title)
-            Text(state.line).font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1).frame(height: 13).qaText(state.line)
-            Group {
-                if state.waiting {
-                    VStack(spacing: 10) {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(state.button).font(Typography.label).foregroundStyle(Palette.fg).qaText(state.button)
-                        }
-                        .padding(.horizontal, 12).frame(height: Metric.field)
-                        .background(RoundedRectangle(cornerRadius: Metric.radiusField, style: .continuous).fill(Palette.field.opacity(0.6)))
-                        Button(action: cancel) {
-                            Text("Cancel").font(Typography.label).underline().foregroundStyle(Palette.mutedFg).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .qaID("home-signin-cancel", label: "Cancel")
-                    }
-                } else {
-                    VStack(spacing: 10) {
-                        FieldButton(title: state.button, symbol: nil, style: .prominent, action: signIn).qaID("home-signin", label: state.button)
-                        if let error = state.error {
-                            Text(error).font(Typography.label).foregroundStyle(Palette.danger).multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 360)
-                                .qaID("home-signin-error", label: error)
-                        }
-                    }
-                }
-            }
-            .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -748,10 +720,15 @@ private struct HomeCloudHeader: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Text(name).font(Typography.display).lineLimit(1).foregroundStyle(Palette.fg).qaText(name)
-                if entry.adapterAlpha { Badge(text: "Alpha").qaID("cloud-alpha-badge", label: "Alpha") }
+                if entry.adapterAlpha { ChipLabel(text: "Alpha", tone: .alpha).qaID("cloud-alpha-badge", label: "Alpha") }
                 // A pill only when the Cloud needs the person (Sign in, Down): a Cloud that works says nothing.
                 if let word {
-                    CloudPill(text: HomeLogic.pillText(word.text, name: name), tone: word.tone) { account.answerPrompt(model, entry) }
+                    let status = HomeLogic.pillText(word.text, name: name)
+                    Button { account.answerPrompt(model, entry) } label: {
+                        ChipLabel(text: status, tone: .cloud(word.tone))
+                    }
+                    .buttonStyle(.plain)
+                    .qaID("home-cloud-pill", label: status)
                     .help(CloudStatusText.detail(s.status, name: name) ?? CloudStatusText.line(s.status, configured: true))
                 }
                 Spacer(minLength: 8)

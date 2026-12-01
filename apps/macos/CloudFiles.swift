@@ -194,20 +194,18 @@ struct CloudFilesView: View {
     }
 
     private var empty: some View {
-        VStack(spacing: 14) {
-            let title = CloudFilesText.canEdit(role) ? "No files in \(HomeLogic.cloudName(entry)) yet" : "No files yet"
-            Text(title).font(Typography.display).foregroundStyle(Palette.fg).lineLimit(1).frame(height: 22).qaID("cloud-files-empty", label: title)
-            let line = CloudFilesText.canEdit(role) ? "Files here open for everyone in this Cloud." : "Files show up here when an editor adds them."
-            Text(line).font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1).frame(height: 13).qaText(line)
+        let title = CloudFilesText.canEdit(role) ? "No files in \(HomeLogic.cloudName(entry)) yet" : "No files yet"
+        let line = CloudFilesText.canEdit(role) ? "Files here open for everyone in this Cloud." : "Files show up here when an editor adds them."
+        return EmptyState(title: title, line: line, titleID: "cloud-files-empty") {
             if canEdit {
                 HStack(spacing: 8) {
                     FieldButton(title: "New file", symbol: "plus", style: .prominent) { account.newFile(model, in: entry) }
                         .disabled(busy).qaID("cloud-files-empty-new", label: "New file")
                     FieldButton(title: "Move a file here\u{2026}", symbol: "folder") { pickFile() }
                         .disabled(busy).qaID("cloud-files-move", label: "Move a file here")
-                }.padding(.top, 6)
+                }
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     var body: some View {
@@ -242,7 +240,7 @@ struct CloudFilesView: View {
                                 .id(item.id)
                             }
                         }.padding(.bottom, HomeMetric.gutter)
-                        if visible.isEmpty { Text("No files match your search").font(Typography.body).foregroundStyle(Palette.mutedFg).qaText("No files match your search") }
+                        if visible.isEmpty { EmptyState("No files match your search.", alignment: .center) }
                     }.scrollIndicators(.never)
                     .task(id: revealedID) {
                         guard let id = revealedID else { return }

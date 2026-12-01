@@ -612,8 +612,10 @@ private struct PalettePanel: View {
                 .padding(.horizontal, 12).frame(height: Metric.control + 8)
                 Capsule().fill(Palette.stroke).frame(height: 1).padding(.horizontal, 4).padding(.bottom, 2)
                 if palette.groups.isEmpty {
-                    Text(palette.searching ? " " : "No matches").font(Typography.body).foregroundStyle(Palette.mutedFg)
-                        .frame(maxWidth: .infinity).frame(height: Metric.row * 2)
+                    Group {
+                        if palette.searching { Color.clear } else { EmptyState("No matches.", alignment: .center) }
+                    }
+                    .frame(height: Metric.row * 2)
                 } else {
                     results
                 }

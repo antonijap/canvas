@@ -88,17 +88,10 @@ struct LayoutProbeRefresh: ViewModifier {
 
 // MARK: shared bits
 
-/// Canvas draws this; other apps do not (the value lives in metadata.canvasLayout).
-struct CanvasOnlyTag: View {
-    let what: String
-    var body: some View {
-        Text("Canvas only").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.mutedFg)
-            .padding(.horizontal, PillPadding.text(height: 16, base: 6)).frame(height: 16)
-            .background(Capsule().fill(Palette.hover))
-            .fixedSize()
-            .help("other apps draw this without \(what)")
-            .accessibilityLabel("Canvas only: other apps draw this without \(what)")
-    }
+private func canvasOnlyChip(_ what: String) -> some View {
+    ChipLabel(text: "Canvas only", tone: .neutral, size: .small)
+        .help("other apps draw this without \(what)")
+        .accessibilityLabel("Canvas only: other apps draw this without \(what)")
 }
 
 /// A row of text choices, one selected (SegmentedIcons with words).
@@ -266,7 +259,7 @@ struct LayoutSizeFields: View {
             }
             if L.hasLimits(n) {
                 HStack(spacing: 6) {
-                    CanvasOnlyTag(what: "min and max sizes")
+                    canvasOnlyChip("min and max sizes")
                     Spacer(minLength: 0)
                 }
             }
@@ -376,7 +369,7 @@ struct AutoLayoutSection: View {
                 let only = canvasOnly
                 if !only.isEmpty {
                     HStack(spacing: 6) {
-                        CanvasOnlyTag(what: only.joined(separator: ", ").lowercased())
+                        canvasOnlyChip(only.joined(separator: ", ").lowercased())
                         Text(only.joined(separator: ", ")).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 0)
                     }
@@ -597,7 +590,7 @@ struct AutoLayoutSection: View {
             if flow == .horizontal {
                 HStack(spacing: 6) {
                     CheckField(title: "Align text baseline", isOn: L.baseline(n), enabled: editable) { v in model.layoutSettings(s, ["baseline": v ? true : nil]) }
-                    if L.baseline(n) { CanvasOnlyTag(what: "text baseline alignment") }
+                    if L.baseline(n) { canvasOnlyChip("text baseline alignment") }
                 }
             }
             settingRow("Auto gap spacing", tag: L.gapMode(n) == .evenly ? "space evenly" : nil) {
@@ -619,7 +612,7 @@ struct AutoLayoutSection: View {
             HStack(spacing: 6) {
                 Text(title).font(Typography.micro).foregroundStyle(Palette.mutedFg)
                 Spacer(minLength: 0)
-                if let tag { CanvasOnlyTag(what: tag) }
+                if let tag { canvasOnlyChip(tag) }
             }
             control()
         }
