@@ -284,7 +284,9 @@ export type ExportItem = { id: string; format: ExportFormat; scale?: number; pre
  * `items` is what export-run makes (validateExport fills it from ids, format, scale and preset when not given).
  * `inline`: nothing is written; each file comes back as base64 `data` with its world position (Copy as).
  */
-export type ExportRequest = { file: string; ids: string[]; format: ExportFormat; scale?: number; preset?: PresetId; path?: string; dir?: string; items: ExportItem[]; inline?: boolean };
+export type ExportRequest = { file: string; ids: string[]; format: ExportFormat; scale?: number; preset?: PresetId; path?: string; dir?: string; items: ExportItem[]; inline?: boolean;
+  /** A file card's default picture (src/thumbnail-overview.ts): these boards fitted in one frame, `width` px wide. Server-made only. */
+  overview?: { boards: string[]; background: string; width: number } };
 export type ExportedFile = { id: string; name: string; path: string; width: number; height: number; bytes: number; data?: string; x?: number; y?: number };
 
 /** Check one export setting (an item of `items`, or a layer's saved setting). Throws with what is wrong. */

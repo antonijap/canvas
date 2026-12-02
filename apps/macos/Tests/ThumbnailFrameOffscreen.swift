@@ -1,14 +1,16 @@
 // Run: bash apps/macos/Tests/run-offscreen.sh ThumbnailFrameOffscreen
-// The file's thumbnail board, end to end in the app without a server or a window: the page names a board, the app
-// asks the export for that board into the card's PNG (once per revision), Home's card shows that picture, and the
-// inspector's and menu's choice posts the mark. Writes qa/out/thumbnail-frame-card.png to look at.
+// A file's card picture, end to end in the app without a server or a window: the app asks the server to draw the card
+// (the page's boards fitted, or the thumbnail board) instead of photographing the window, once per revision; the cards
+// on Home and on a Cloud page show it whole; the menu and inspector post the mark. Writes
+// qa/out/thumbnail-frame-cards.png to look at.
 import AppKit
 import SwiftUI
 import WebKit
 
 private final class Fixture: URLProtocol {
-    nonisolated(unsafe) static var exports: [[String: Any]] = []
+    nonisolated(unsafe) static var renders: [[String: Any]] = []
     nonisolated(unsafe) static var marks: [[String: Any]] = []
+    nonisolated(unsafe) static var marked: String?
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "thumbnail-frame.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -23,27 +25,37 @@ private final class Fixture: URLProtocol {
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
+    /// What the server draws: the thumbnail board (solid orange), or three boards fitted on the canvas colour, the
+    /// outer two close to the picture's left and right edges, as src/thumbnail-overview.ts lays them out.
+    static func picture(to path: String) {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 960, pixelsHigh: 600, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        if marked != nil {
+            NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: 960, height: 600).fill()
+        } else {
+            NSColor(srgbRed: 0.965, green: 0.965, blue: 0.965, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: 960, height: 600).fill()
+            NSColor(srgbRed: 0.9, green: 0.28, blue: 0.3, alpha: 1).setFill(); NSRect(x: 44, y: 245, width: 54, height: 110).fill()
+            NSColor(srgbRed: 0.19, green: 0.64, blue: 0.42, alpha: 1).setFill(); NSRect(x: 453, y: 245, width: 54, height: 110).fill()
+            NSColor(srgbRed: 0.03, green: 0.4, blue: 0.92, alpha: 1).setFill(); NSRect(x: 862, y: 245, width: 54, height: 110).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+    }
+
     override func startLoading() {
         let b = body()
-        var reply: [String: Any] = [:]
-        switch request.url?.path {
-        case "/api/export":
-            Fixture.exports.append(b)
-            // The board's picture: a 960 x 600 PNG, solid orange, the way the export writes it.
-            let scale = b["scale"] as? Double ?? 1
-            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(480 * scale), pixelsHigh: Int(300 * scale), bitsPerSample: 8,
-                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-            NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1).setFill()
-            NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh).fill()
-            NSGraphicsContext.restoreGraphicsState()
-            try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: b["path"] as! String))
-            reply = ["files": [["path": b["path"] as! String]]]
-        case "/api/thumbnail-frame":
-            Fixture.marks.append(b)
-            reply = ["ok": true, "id": b["id"] ?? NSNull()]
-        default: break
+        var reply: [String: Any] = ["ok": true]
+        if request.url?.path == "/api/thumbnail-frame" {
+            if let path = b["render"] as? String {
+                Fixture.renders.append(b)
+                Fixture.picture(to: path)
+                reply = ["ok": true, "kind": Fixture.marked == nil ? "page" : "board", "width": 960, "height": 600]
+            } else {
+                Fixture.marks.append(b)
+                reply = ["ok": true, "id": b["id"] ?? NSNull()]
+            }
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -70,55 +82,82 @@ struct ThumbnailFrameOffscreen {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         let model = CanvasModel(configuration: configuration, base: URL(string: "http://thumbnail-frame.test")!)
-        let file = "/Users/you/Studio.canvas"
-        model.currentFile = file
-        model.revision = "r1"
-        model.homeShown = true
+        // A real package on disk (saveThumbnail draws only for a file that exists): one on this Mac, one a Cloud's copy.
+        let local = state.appendingPathComponent("Studio.canvas").path
+        let cloud = CloudFilePath.cached(home: state.path, key: "cloudkey", id: "file1")
+        for p in [local, cloud] { try FileManager.default.createDirectory(atPath: p, withIntermediateDirectories: true) }
 
-        // The file loads with no thumbnail, then a board is marked (here, or on another Mac through a Cloud).
-        model.applyThumbnailBoard(NSNull())
-        let before = HomeStore.shared.thumbVersion
-        model.applyThumbnailBoard(["id": "T", "width": 480, "height": 300])
-        guard model.isThumbnailBoard("T"), !model.isThumbnailBoard("U") else { fail("the page's mark should be the model's") }
-        for _ in 0..<40 where HomeStore.shared.thumbVersion == before { try await Task.sleep(for: .milliseconds(50)) }
-        guard Fixture.exports.count == 1, let e = Fixture.exports.first else { fail("marking a board should draw it once, got \(Fixture.exports.count)") }
-        guard e["ids"] as? [String] == ["T"], e["format"] as? String == "png", e["scale"] as? Double == 2,
-              e["path"] as? String == Thumbnails.url(state: state.path, path: file).path else { fail("export body \(e)") }
-        guard HomeStore.shared.thumbVersion > before else { fail("the card should read its picture again") }
-        guard let picture = HomeStore.shared.thumbnail(file), Int(picture.representations.first?.pixelsWide ?? 0) == 960 else { fail("the card should hold the 960 px board picture") }
+        func open(_ file: String) {
+            model.currentFile = file
+            model.revision = "r1"
+            model.activePage = "p1"
+            model.applyThumbnailBoard(NSNull())
+        }
+        func waitRenders(_ n: Int) async throws {
+            for _ in 0..<60 where Fixture.renders.count < n { try await Task.sleep(for: .milliseconds(50)) }
+        }
 
-        // The snapshot moment with nothing changed draws nothing new; an edit draws again.
-        _ = model.renderThumbnailBoard(file: file)
-        guard Fixture.exports.count == 1 else { fail("same revision: no new export, got \(Fixture.exports.count)") }
-        model.revision = "r2"
-        _ = model.renderThumbnailBoard(file: file)
-        for _ in 0..<40 where Fixture.exports.count < 2 { try await Task.sleep(for: .milliseconds(50)) }
-        guard Fixture.exports.count == 2 else { fail("an edited board should draw again") }
-        guard !model.renderThumbnailBoard(file: "/Users/you/Other.canvas") else { fail("another file has no thumbnail board here") }
+        // No thumbnail board: the tab hiding draws the page's boards fitted, through the server, not the window.
+        for (i, file) in [local, cloud].enumerated() {
+            open(file)
+            var done = false
+            model.saveThumbnail(of: model.webView, file: file) { done = true }
+            try await waitRenders(i + 1)
+            for _ in 0..<20 where !done { try await Task.sleep(for: .milliseconds(50)) }
+            guard Fixture.renders.count == i + 1, done else { fail("hiding \(file) should draw its card once, got \(Fixture.renders.count)") }
+            let r = Fixture.renders[i]
+            guard r["file"] as? String == file, r["page"] as? String == "p1",
+                  r["render"] as? String == Thumbnails.url(state: state.path, path: file).path else { fail("render body \(r)") }
+        }
+        // The same revision again: nothing new. Another page or an edit: drawn again.
+        model.saveThumbnail(of: model.webView, file: cloud)
+        try await Task.sleep(for: .milliseconds(150))
+        guard Fixture.renders.count == 2 else { fail("same page and revision: no new render, got \(Fixture.renders.count)") }
+        model.activePage = "p2"
+        model.saveThumbnail(of: model.webView, file: cloud)
+        try await waitRenders(3)
+        guard Fixture.renders.count == 3, Fixture.renders[2]["page"] as? String == "p2" else { fail("another page should draw again") }
 
-        // Home's card shows the board's picture.
-        let card = FileCard(title: "Studio", thumbnail: picture, open: {}) { Text("Today") }.frame(width: 260).padding(20)
-        let host = NSHostingView(rootView: card.background(Color.white))
-        host.frame = NSRect(x: 0, y: 0, width: 300, height: 260)
+        // Home (on this Mac) and a Cloud page read the same pictures: every board whole, none cut at the edges.
+        let store = HomeStore.shared
+        guard let localPicture = store.thumbnail(local), let cloudPicture = store.thumbnail(cloud) else { fail("both cards should have a picture") }
+        let cards = HStack(alignment: .top, spacing: 24) {
+            FileCard(title: "Studio", thumbnail: localPicture, open: {}) { Text("On this Mac") }.frame(width: 240)
+            FileCard(title: "Shared", thumbnail: cloudPicture, open: {}) { Text("Cloud") }.frame(width: 240)
+        }.padding(20).background(Color.white)
+        let host = NSHostingView(rootView: cards)
+        host.frame = NSRect(x: 0, y: 0, width: 544, height: 240)
         let bitmap = try offscreenBitmap(host)
-        try writeOffscreenPNG(bitmap, to: out.appendingPathComponent("thumbnail-frame-card.png"))
-        let mid = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: Int(Double(bitmap.pixelsHigh) * 0.35))?.usingColorSpace(.sRGB)
-        guard let mid, mid.redComponent > 0.9, abs(mid.greenComponent - 0.5) < 0.1, mid.blueComponent < 0.1 else { fail("the card should show the board's picture, got \(String(describing: mid))") }
+        try writeOffscreenPNG(bitmap, to: out.appendingPathComponent("thumbnail-frame-cards.png"))
+        let sx = Double(bitmap.pixelsWide) / 544, sy = Double(bitmap.pixelsHigh) / 240
+        func color(_ x: Double, _ y: Double) -> NSColor? { bitmap.colorAt(x: Int(x * sx), y: Int(y * sy))?.usingColorSpace(.sRGB) }
+        // Card pictures are 240 x 150 at (20, 20) and (284, 20); the outer boards sit 4.6% to 10% in from each side.
+        for left in [20.0, 284.0] {
+            let y = 20 + 150 * 0.5
+            guard let red = color(left + 240 * 0.075, y), red.redComponent > 0.8, red.greenComponent < 0.45 else { fail("the left board should show whole on the card at \(left)") }
+            guard let blue = color(left + 240 * 0.925, y), blue.blueComponent > 0.8, blue.redComponent < 0.2 else { fail("the right board should show whole on the card at \(left)") }
+        }
 
-        // The menu and the inspector post the mark; clearing posts null.
+        // A thumbnail board marked: drawn again at once, and that picture replaces the page's.
+        Fixture.marked = "T"
+        model.applyThumbnailBoard(["id": "T", "width": 480, "height": 300])
+        try await waitRenders(4)
+        guard Fixture.renders.count == 4, model.isThumbnailBoard("T") else { fail("marking a board should draw the card again") }
+        guard let board = store.thumbnail(cloud), let c = (board.representations.first as? NSBitmapImageRep)?.colorAt(x: 480, y: 300)?.usingColorSpace(.sRGB),
+              c.redComponent > 0.9, abs(c.greenComponent - 0.5) < 0.1 else { fail("the card should show the thumbnail board") }
+
+        // The menu and the inspector post the mark; clearing posts null and draws the page's boards again.
         model.setThumbnailFrame("U")
         model.setThumbnailFrame(nil)
-        for _ in 0..<40 where Fixture.marks.count < 2 { try await Task.sleep(for: .milliseconds(50)) }
-        guard Fixture.marks.count == 2, Fixture.marks[0]["id"] as? String == "U", Fixture.marks[0]["file"] as? String == file,
-              Fixture.marks[1]["id"] is NSNull else { fail("mark requests \(Fixture.marks)") }
         model.addThumbnailBoard()
-        for _ in 0..<40 where Fixture.marks.count < 3 { try await Task.sleep(for: .milliseconds(50)) }
-        guard Fixture.marks.count == 3, Fixture.marks[2]["add"] as? Bool == true else { fail("add request \(Fixture.marks.last ?? [:])") }
-
-        // Cleared: the next snapshot is the canvas again (no export for this file).
+        for _ in 0..<60 where Fixture.marks.count < 3 { try await Task.sleep(for: .milliseconds(50)) }
+        guard Fixture.marks.count == 3, Fixture.marks[0]["id"] as? String == "U", Fixture.marks[0]["file"] as? String == cloud,
+              Fixture.marks[1]["id"] is NSNull, Fixture.marks[2]["add"] as? Bool == true else { fail("mark requests \(Fixture.marks)") }
+        Fixture.marked = nil
         model.applyThumbnailBoard(NSNull())
-        guard !model.renderThumbnailBoard(file: file) else { fail("cleared: the snapshot takes over") }
-        print("PASS offscreen thumbnail frame: export once per revision, card shows the board, mark requests")
+        try await waitRenders(5)
+        guard Fixture.renders.count == 5 else { fail("clearing the mark should draw the page's boards again") }
+        print("PASS offscreen card picture: page boards fitted on Home and a Cloud page, thumbnail board, once per revision, mark requests")
     }
 
     private static func fail(_ message: String) -> Never {

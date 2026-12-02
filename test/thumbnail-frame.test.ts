@@ -7,7 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { tmpDir } from "./helpers.ts";
-import { CARD, markThumbnail, safeGuides, thumbnailBoard, thumbnailFrameOf, withThumbnail } from "../src/thumbnail-frame.ts";
+import { overviewDoc, OVERVIEW_ID, CANVAS_BG } from "../src/thumbnail-overview.ts";
+import { CARD, pictureScale, validPicturePath, markThumbnail, safeGuides, thumbnailBoard, thumbnailFrameOf, withThumbnail } from "../src/thumbnail-frame.ts";
 import { boardsOf } from "../src/boards.ts";
 import { docFileOps } from "../src/cloud-files-ops.ts";
 import { DocTree } from "../src/cloud-files-tree.ts";
@@ -71,6 +72,53 @@ describe("thumbnail frame: pure", () => {
   });
 });
 
+describe("the default card picture: every board of the page, fitted", () => {
+  const wide = () => ({ children: [frame("L", { x: -3000 }), frame("M", { x: 0, height: 800 }), frame("R", { x: 3000 }), frame("Off", { x: 9000, enabled: false })] }) as any;
+
+  test("the page's boards move into one frame of the card's shape, centred, their arrangement kept", () => {
+    const doc = wide();
+    const o = overviewDoc(doc, ["L", "M", "R"])!;
+    assert.equal(o.id, OVERVIEW_ID);
+    assert.ok(Math.abs(o.width / o.height - 1.6) < 0.01, `${o.width} x ${o.height}`);
+    const f = o.doc.children.find((n: any) => n.id === OVERVIEW_ID) as any;
+    assert.equal(f.fill, CANVAS_BG);
+    assert.equal(f.clip, true);
+    assert.deepEqual(f.children.map((n: any) => n.id), ["L", "M", "R"]);
+    const [l, m, r] = f.children;
+    // The span is 3400 wide: L and R sit the same distance in from the frame's sides, and the gaps stay 3000.
+    assert.equal(m.x - l.x, 3000);
+    assert.equal(r.x - m.x, 3000);
+    assert.ok(Math.abs(l.x - (o.width - (r.x + 400))) < 1, "centred left to right");
+    assert.ok(l.x > 0 && r.x + 400 < o.width, "nothing cut at either side");
+    assert.ok(Math.abs(m.y - (o.height - 800) / 2) < 1, "centred top to bottom");
+    // Moved, not copied: every id once; the hidden board stays out; the document itself is untouched.
+    const ids: string[] = [];
+    const walk = (n: any) => { if (n.id) ids.push(n.id); (n.children ?? []).forEach(walk); };
+    o.doc.children.forEach(walk);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(o.doc.children.some((n: any) => n.id === "Off"), "the hidden board stays at the top level");
+    assert.equal(doc.children.length, 4);
+    assert.equal(doc.children[0].x, -3000);
+  });
+
+  test("a tall page fits by its height; no list means every visible board; nothing to draw is null", () => {
+    const tall = overviewDoc({ children: [frame("A", { height: 5000 })] } as any, [])!;
+    assert.ok(tall.height >= 5000 && Math.abs(tall.width / tall.height - 1.6) < 0.01);
+    assert.equal(overviewDoc(wide(), [])!.doc.children.find((n: any) => n.id === OVERVIEW_ID)!.children!.length, 3);
+    assert.equal(overviewDoc({ children: [] } as any, []), null);
+    assert.equal(overviewDoc(wide(), ["Off"]), null);
+  });
+
+  test("the board picture's scale and where a picture may be written", () => {
+    assert.equal(pictureScale(480), 2);
+    assert.equal(pictureScale(100), 4);
+    assert.equal(pictureScale(100000), 0.1);
+    assert.equal(pictureScale(undefined), 2);
+    assert.ok(validPicturePath("/Users/you/Library/Application Support/Canvas/thumbnails/ab.png"));
+    for (const p of ["/etc/ab.png", "thumbnails/ab.png", "/x/thumbnails/ab.jpg", "/x/thumbnails/../thumbnails/ab.png", 5]) assert.ok(!validPicturePath(p), String(p));
+  });
+});
+
 describe("thumbnail frame: the route", () => {
   const dir = tmpDir("thumbnail-frame");
   process.env.CANVAS_ROOTS = dir;
@@ -119,6 +167,7 @@ describe("thumbnail frame: the route", () => {
     const file = make("refuse");
     assert.equal((await call("POST", "/api/thumbnail-frame", { file, id: "nope" })).status, 404);
     assert.equal((await call("POST", "/api/thumbnail-frame", { file, id: 5 })).status, 400);
+    assert.equal((await call("POST", "/api/thumbnail-frame", { file, render: "/etc/x.png" })).status, 400, "a picture goes only into a thumbnails folder");
     assert.equal(marked(file), null);
   });
 

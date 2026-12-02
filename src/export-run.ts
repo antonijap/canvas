@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import { codeFor, type CodeAnswer, type CodeFormat } from "./codegen.ts";
 import { buildIndex, defaultTheme, expand, exportTargets, findNode, layoutBoxes, loadDoc, pdfFromSvgs, revisionOf, shutdownRenderer, stateHashOf, type LoadedDoc, type DocNode } from "./engine.ts";
+import { overviewDoc } from "./thumbnail-overview.ts";
 import { embedImages, ExportError, exportPaths, exportPlan, finishPng, isVector, MAX_SIDE, shotFormat, type ExportedFile, type ExportRequest } from "./export.ts";
 
 const [port, docFile] = process.argv.slice(2);
@@ -37,7 +38,15 @@ function findIn(n: DocNode, id: string, parent: DocNode | null): { node: DocNode
 async function main(): Promise<{ files: ExportedFile[]; warnings: string[]; code?: CodeAnswer[] }> {
   const req = JSON.parse(fs.readFileSync(0, "utf8")) as ExportRequest & { code?: CodeFormat };
   const loaded = await settled();
-  const doc = loaded.doc;
+  let doc = loaded.doc;
+  // A file card's default picture (src/thumbnail-overview.ts): the page's boards in one frame, drawn `width` px wide.
+  if (req.overview) {
+    const o = overviewDoc(doc, req.overview.boards, req.overview.background);
+    if (!o) throw new ExportError(422, "invalid", "The page has no boards to draw");
+    doc = o.doc;
+    req.ids = [o.id];
+    req.items = [{ id: o.id, format: "png", scale: req.overview.width / o.width }];
+  }
   const index = buildIndex(doc);
   const warnings: string[] = [];
   const roots = new Map<string, DocNode>();

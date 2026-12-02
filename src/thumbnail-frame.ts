@@ -10,8 +10,14 @@
 // POST /api/thumbnail-frame {file, id: string | null} marks a board (null: none, back to the snapshot). One undo step.
 // POST /api/thumbnail-frame {file, add: true, page?, x?, y?} adds a thumbnail board on the page and marks it.
 // Both answer {ok, id, revision}.
+// POST /api/thumbnail-frame {file, render: <...>/thumbnails/<name>.png, page?} draws the file's card picture there,
+// 960 px wide: the thumbnail board, or without one every board of the page fitted (src/thumbnail-overview.ts).
+// Answers {ok, kind: "board" | "page", id?, width, height}.
 
 import type http from "node:http";
+import path from "node:path";
+import { runExport } from "./export.ts";
+import { CANVAS_BG } from "./thumbnail-overview.ts";
 import { readBodyText } from "./body.ts";
 import { currentDoc, editDoc } from "./docwriter.ts";
 import { findNode, StaleFileError, type CanvasDoc, type DocNode, type Json } from "./engine.ts";
@@ -22,6 +28,18 @@ import { keepOnPage, runStructure, type Who } from "./structure.ts";
 export const KEY = "canvasThumbnail";
 /** The card's picture: its shape, the board's size, and how far in from the edges the corners stop cropping. */
 export const CARD = { ratio: 1.6, width: 480, height: 300, inset: 28 } as const;
+/** How wide a card's picture is drawn: the widest card (340 pt) on a Retina screen, rounded up. */
+export const PICTURE_WIDTH = 960;
+
+/** The export scale that draws a board `width` wide at PICTURE_WIDTH (2x when unknown), within the export's 0.1 to 4. */
+export function pictureScale(width: unknown): number {
+  return typeof width === "number" && Number.isFinite(width) && width > 0 ? Math.min(4, Math.max(0.1, PICTURE_WIDTH / width)) : 2;
+}
+
+/** A card picture goes only into a thumbnails folder, as a PNG. */
+export function validPicturePath(p: unknown): p is string {
+  return typeof p === "string" && path.isAbsolute(p) && p.endsWith(".png") && path.basename(path.dirname(p)) === "thumbnails" && !p.split(path.sep).includes("..");
+}
 
 const isObj = (v: unknown): v is Record<string, Json> => !!v && typeof v === "object" && !Array.isArray(v);
 const isBoard = (n: DocNode | undefined) => !!n && n.type === "frame";
@@ -138,9 +156,26 @@ export async function addThumbnailBoard(docFile: string, opts: { page?: string; 
   return { id, revision: m.revision ?? r.revision };
 }
 
+/** Draw the file's card picture into `out`: its thumbnail board, else the page's boards fitted. */
+export async function renderCard(docFile: string, out: string, deps: Pick<ThumbnailDeps, "port" | "page">, pageId?: string): Promise<{ kind: "board" | "page"; id?: string; width: number; height: number }> {
+  const doc = currentDoc(docFile).doc as CanvasDoc;
+  const id = thumbnailFrameOf(doc);
+  if (id) {
+    const scale = pictureScale(doc.children.find((n) => String(n.id) === id)?.width);
+    const r = await runExport(deps.port(), docFile, { file: docFile, ids: [id], format: "png", scale, path: out, items: [{ id, format: "png", scale }] }, 30_000);
+    return { kind: "board", id, width: r.files[0]?.width ?? 0, height: r.files[0]?.height ?? 0 };
+  }
+  const page = deps.page(docFile, pageId);
+  const r = await runExport(deps.port(), docFile, { file: docFile, ids: [], format: "png", path: out, items: [], overview: { boards: page.boards ?? [], background: page.background ?? CANVAS_BG, width: PICTURE_WIDTH } }, 30_000);
+  return { kind: "page", width: r.files[0]?.width ?? 0, height: r.files[0]?.height ?? 0 };
+}
+
 export type ThumbnailDeps = {
   prime: (file: string) => Promise<void>;
   docFileOf: (file: string) => string;
+  port: () => number;
+  /** A page's boards (null: the file's pages are implicit, every board) and its colour; the first page when `id` is not one. */
+  page: (docFile: string, id?: string) => { boards: string[] | null; background?: string };
   written: (docFile: string, revision: string | undefined, by: "mcp" | "inspector", ids: string[], label: string) => void;
 };
 
@@ -160,13 +195,18 @@ export async function handleThumbnailRoute(req: http.IncomingMessage, res: http.
     if (req.method !== "POST" || req.headers["x-canvas"] !== "1") return reply(403, { error: "forbidden", code: "forbidden" }), true;
     const raw = await readBodyText(req, 10_000);
     if (raw === null) return reply(413, { error: "too large", code: "invalid" }), true;
-    const b = JSON.parse(raw || "{}") as { file?: unknown; id?: unknown; add?: unknown; page?: unknown; x?: unknown; y?: unknown };
+    const b = JSON.parse(raw || "{}") as { file?: unknown; id?: unknown; add?: unknown; page?: unknown; x?: unknown; y?: unknown; render?: unknown };
     if (typeof b.file !== "string" || !b.file) return reply(400, { error: "file is required", code: "invalid" }), true;
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
     await deps.prime(b.file);
     const docFile = deps.docFileOf(b.file);
     const by = req.headers["x-canvas-source"] === "mcp" ? "mcp" : "inspector";
     const who: Who = { source: by === "mcp" ? "mcp" : "user", session: String(req.headers["x-canvas-session"] ?? "").slice(0, 80) || undefined };
+    if (b.render !== undefined) {
+      if (!validPicturePath(b.render)) return reply(400, { error: "render must be an absolute .png path in a thumbnails folder", code: "invalid" }), true;
+      const r = await renderCard(docFile, b.render, deps, typeof b.page === "string" && b.page ? b.page : undefined);
+      return reply(200, { ok: true, ...r }), true;
+    }
     if (b.add === true) {
       const r = await addThumbnailBoard(docFile, { page: typeof b.page === "string" && b.page ? b.page : undefined, x: num(b.x), y: num(b.y) }, who);
       deps.written(docFile, r.revision, by, [r.id], "Add thumbnail board");
@@ -181,6 +221,8 @@ export async function handleThumbnailRoute(req: http.IncomingMessage, res: http.
     if (e instanceof ThumbnailError) return reply(e.status, { error: e.message, code: e.code }), true;
     if (e instanceof StaleFileError) return reply(409, { error: (e as Error).message, code: "stale_revision" }), true;
     if (e instanceof SyntaxError) return reply(400, { error: "The request body must be JSON", code: "invalid" }), true;
+    const ex = e as { status?: unknown; code?: unknown };
+    if (e instanceof Error && typeof ex.status === "number" && typeof ex.code === "string") return reply(ex.status, { error: e.message, code: ex.code }), true;
     return reply(422, { error: (e as Error).message, code: "failed" }), true;
   }
 }

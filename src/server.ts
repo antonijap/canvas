@@ -780,7 +780,13 @@ try {
       if (await handleCopyAsRoute(req, res, url, { prime, docFileOf: (f) => resolveDocPath(f), port: () => (server.address() as { port: number }).port })) return;
       // The file's thumbnail board (src/thumbnail-frame.ts): mark one, clear it, or add a ready-made one. One undo step.
       if (await handleThumbnailRoute(req, res, url, {
-        prime, docFileOf: (f) => resolveDocPath(f),
+        prime, docFileOf: (f) => resolveDocPath(f), port: () => (server.address() as { port: number }).port,
+        page: (docFile, id) => {
+          const view = listPages(docFile, () => watched(docFile).boards.map((board) => board.id));
+          if (view.implicit) return { boards: null };
+          const p = view.pages.find((x) => x.id === id) ?? view.pages[0];
+          return { boards: p?.boards ?? null, background: p?.background ?? undefined };
+        },
         written: (docFile, rev, by, ids, label) => {
           if (rev) docChanged(docFile, rev, by, { id: ids[0] ?? null, structure: label });
           if (by === "mcp") for (const id of ids.slice(0, 20)) trackChange(docFile, id, bridgeCtx);

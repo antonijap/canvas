@@ -4,8 +4,9 @@
 // same cards, under its name, a status pill and a gear for its settings); Add Cloud opens the sheet (CloudSettings.swift). The logic (recents, summaries, order, labels) is HomeLogic.swift.
 //
 // The recents list is the app's own, in UserDefaults ("canvas.recents": path and last opened time, at most 50). Each
-// card's open comment count and server come from the file's comments.json, read here. A card's picture is a snapshot
-// of the canvas taken when its tab is closed or hidden and when the app quits, a small PNG in the state folder
+// card's open comment count and server come from the file's comments.json, read here. A card's picture is its
+// thumbnail board or its page's boards fitted (ThumbnailFrame.swift), drawn when its tab is closed or hidden and when
+// the app quits, a small PNG in the state folder
 // (<state>/thumbnails/<hash of the path>.png), never inside the .canvas package.
 
 import AppKit
@@ -198,12 +199,20 @@ extension CanvasModel {
         if let done { snapshots.notify(queue: .main, execute: done) }
     }
 
-    /// Writes a 480 px wide PNG of the page to the state folder. Nothing when the page is not up, or draws nothing.
+    /// The card's picture: the thumbnail board or the page's boards fitted, drawn by the server (ThumbnailFrame.swift).
+    /// Only when that cannot draw and the file has no picture yet, a snapshot of the window stands in.
     func saveThumbnail(of wv: WKWebView, file: String, then done: (() -> Void)? = nil) {
+        guard !file.isEmpty, FileManager.default.fileExists(atPath: file) else { done?(); return }
+        renderCard(file: file) { ok in
+            let have = FileManager.default.fileExists(atPath: Thumbnails.url(state: StateFolder.path, path: file).path)
+            if ok || have { done?() } else { self.snapshotWindow(of: wv, file: file, then: done) }
+        }
+    }
+
+    /// Writes a 480 px wide PNG of the page as it shows in the window. Nothing when the page is not up, or draws nothing.
+    func snapshotWindow(of wv: WKWebView, file: String, then done: (() -> Void)? = nil) {
         guard !file.isEmpty, wv.url != nil, !wv.isLoading, wv.bounds.width > 100, wv.bounds.height > 100,
               FileManager.default.fileExists(atPath: file) else { done?(); return }
-        // A file with a thumbnail board shows that board, not the canvas (ThumbnailFrame.swift).
-        if renderThumbnailBoard(file: file, then: done) { return }
         let cfg = WKSnapshotConfiguration()
         let scale = max(wv.window?.backingScaleFactor ?? 2, 1)
         cfg.snapshotWidth = NSNumber(value: Double(Thumbnails.width) / Double(scale))

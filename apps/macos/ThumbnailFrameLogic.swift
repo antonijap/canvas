@@ -1,4 +1,4 @@
-// The file's thumbnail board (src/thumbnail-frame.ts): which board it is, how big its picture is drawn for a card,
+// The file's card picture (src/thumbnail-frame.ts): which board is its thumbnail, what a drawn picture stands for,
 // and when it must be drawn again. Pure, so Tests/ThumbnailFrameLogicTests.swift runs it without the app.
 
 import Foundation
@@ -27,24 +27,17 @@ enum ThumbnailFrame {
     static let boardWidth = 480.0
     static let boardHeight = 300.0
     static let inset = 28.0
-    /// How wide the board's picture is drawn: the widest card on a Retina screen, so it is sharp on every card.
-    static let pixelWidth = 960.0
-
-    /// The export scale that draws a board `width` wide at pixelWidth (2x when the width is unknown), within the
-    /// export's 0.1 to 4.
-    static func scale(width: Double?) -> Double {
-        guard let w = width, w.isFinite, w > 0 else { return 2 }
-        return min(4, max(0.1, pixelWidth / w))
+    /// What a drawn picture stands for: the file at one revision, from its thumbnail board or else from one page's
+    /// boards. The same key again draws nothing new.
+    static func renderKey(file: String, board: ThumbnailBoard?, page: String?, revision: String) -> String {
+        [file, board.map { "board:" + $0.id } ?? "page:" + (page ?? ""), revision].joined(separator: "\u{1F}")
     }
 
-    /// What a drawn picture stands for: a file's board at one revision. The same key again draws nothing new.
-    static func renderKey(file: String, board: ThumbnailBoard, revision: String) -> String {
-        [file, board.id, board.width.map { String($0) } ?? "", revision].joined(separator: "\u{1F}")
-    }
-
-    /// The POST /api/export body that writes the board's PNG to `path`.
-    static func exportBody(file: String, board: ThumbnailBoard, path: String) -> [String: Any] {
-        ["file": file, "ids": [board.id], "format": "png", "scale": scale(width: board.width), "path": path]
+    /// The POST /api/thumbnail-frame body that draws the card's picture into `path` (src/thumbnail-frame.ts).
+    static func renderBody(file: String, path: String, page: String?) -> [String: Any] {
+        var b: [String: Any] = ["file": file, "render": path]
+        if let page { b["page"] = page }
+        return b
     }
 
     /// Whether the card must be drawn again now: the mark moved to another board, or went away, in the same file.

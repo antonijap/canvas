@@ -2,9 +2,9 @@
 // one (right-click on the canvas), and draw the card on Home from it. The server keeps the mark on the board
 // (src/thumbnail-frame.ts), so it syncs through a Cloud; the logic is ThumbnailFrameLogic.swift.
 //
-// The card's picture is the same PNG as the snapshot (Thumbnails.url, Home.swift): with a thumbnail board the app
-// asks the server's export for that board (POST /api/export, the PNG export's renderer) in its place. It is drawn when
-// the snapshot would be taken (the tab hides, Home shows, the app quits) and at once when the mark moves.
+// The card's picture (Thumbnails.url, Home.swift) is drawn by the server with the PNG export's renderer: the thumbnail
+// board, or without one every board of the page fitted and centred, never a crop of the window. It is drawn when the
+// tab hides, Home shows or the app quits, and at once when the mark moves.
 
 import AppKit
 import SwiftUI
@@ -58,28 +58,28 @@ extension CanvasModel {
         let old = thumbnailBoard
         thumbnailBoard = (file, board)
         guard ThumbnailFrame.changed(old: old, file: file, board: board) else { return }
-        if board != nil { _ = renderThumbnailBoard(file: file) }
-        else if !homeShown {
-            thumbnailRendered[file] = nil
-            saveThumbnail(of: webView, file: file)
-        }
+        renderCard(file: file)
     }
 
-    /// Draws the file's thumbnail board into its card's PNG. False when the file has no thumbnail board (the caller
-    /// takes the snapshot instead). Nothing is drawn when the same board at the same revision already was.
-    func renderThumbnailBoard(file: String, then done: (() -> Void)? = nil) -> Bool {
-        guard let mark = thumbnailBoard, mark.file == file, let board = mark.board else { return false }
+    /// Draws the file's card picture on the server (its thumbnail board, else every board of the page shown, fitted)
+    /// into the PNG Home reads. `ok` is false when nothing could be drawn (no renderer); the caller may fall back.
+    /// Nothing is drawn again for the same board or page at the same revision.
+    func renderCard(file: String, then done: ((Bool) -> Void)? = nil) {
         let url = Thumbnails.url(state: StateFolder.path, path: file)
-        let key = ThumbnailFrame.renderKey(file: file, board: board, revision: revision)
-        if thumbnailRendered[file] == key, FileManager.default.fileExists(atPath: url.path) { done?(); return true }
+        // The document state (mark, page, revision) is this file's while the last document message was for it; the
+        // tab going away still holds it. Without it the server picks, and nothing is cached.
+        let mine = thumbnailBoard?.file == file && !revision.isEmpty
+        let page = mine ? activePage : nil
+        let key = mine ? ThumbnailFrame.renderKey(file: file, board: thumbnailBoard?.board, page: page, revision: revision) : nil
+        if let key, thumbnailRendered[file] == key, FileManager.default.fileExists(atPath: url.path) { done?(true); return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var req = URLRequest(url: base.appendingPathComponent("api/export"))
+        var req = URLRequest(url: base.appendingPathComponent("api/thumbnail-frame"))
         req.httpMethod = "POST"
-        // Quitting waits for this: a slow export keeps the card it had.
+        // Quitting waits for this: a slow render keeps the card it had.
         req.timeoutInterval = 10
         req.setValue("1", forHTTPHeaderField: "X-Canvas")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ThumbnailFrame.exportBody(file: file, board: board, path: url.path))
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ThumbnailFrame.renderBody(file: file, path: url.path, page: page))
         URLSession.shared.dataTask(with: req) { _, response, _ in
             let ok = (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0)
             DispatchQueue.main.async {
@@ -87,10 +87,9 @@ extension CanvasModel {
                     self.thumbnailRendered[file] = key
                     HomeStore.shared.thumbnailWritten()
                 }
-                done?()
+                done?(ok)
             }
         }.resume()
-        return true
     }
 
     /// Whether this board is the file's thumbnail.

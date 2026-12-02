@@ -1,5 +1,5 @@
-// Tests for ThumbnailFrameLogic.swift: the thumbnail board from the page's message, the export scale and body, when the
-// card is drawn again, the menu titles.
+// Tests for ThumbnailFrameLogic.swift: the thumbnail board from the page's message, the render request and what a
+// picture stands for, when the card is drawn again, the menu titles.
 // Run from apps/macos:
 //   swiftc -parse-as-library ThumbnailFrameLogic.swift Tests/ThumbnailFrameLogicTests.swift -o /tmp/thumb-tests && /tmp/thumb-tests
 
@@ -16,7 +16,7 @@ struct ThumbnailFrameLogicTests {
     }
 
     static func main() {
-        parse(); scale(); export(); changes(); words()
+        parse(); render(); changes(); words()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -29,26 +29,21 @@ struct ThumbnailFrameLogicTests {
         check(ThumbnailBoard(["id": ""]) == nil, "an empty id is none")
     }
 
-    static func scale() {
-        check(ThumbnailFrame.scale(width: 480) == 2, "the ready-made board draws at 2x, 960 px")
-        check(ThumbnailFrame.scale(width: 1440) == 960.0 / 1440.0, "a desktop board draws smaller")
-        check(ThumbnailFrame.scale(width: 100) == 4, "a tiny board stops at the export's 4x")
-        check(ThumbnailFrame.scale(width: 100_000) == 0.1, "a huge board stops at 0.1x")
-        check(ThumbnailFrame.scale(width: nil) == 2, "unknown width: 2x")
-        check(ThumbnailFrame.scale(width: 0) == 2, "zero width: 2x")
+    static func render() {
         check(ThumbnailFrame.boardWidth / ThumbnailFrame.boardHeight == ThumbnailFrame.ratio, "the board is the card's shape")
-    }
-
-    static func export() {
-        let b = ThumbnailFrame.exportBody(file: "/Users/you/Studio.canvas", board: ThumbnailBoard(id: "T", width: 480), path: "/state/thumbnails/k.png")
-        check(b["ids"] as? [String] == ["T"], "the board alone")
-        check(b["format"] as? String == "png", "a PNG")
-        check(b["scale"] as? Double == 2, "at the card's pixels")
-        check(b["path"] as? String == "/state/thumbnails/k.png", "into the card's PNG")
-        let k1 = ThumbnailFrame.renderKey(file: "f", board: ThumbnailBoard(id: "T", width: 480), revision: "r1")
-        check(k1 == ThumbnailFrame.renderKey(file: "f", board: ThumbnailBoard(id: "T", width: 480), revision: "r1"), "the same picture: the same key")
-        check(k1 != ThumbnailFrame.renderKey(file: "f", board: ThumbnailBoard(id: "T", width: 480), revision: "r2"), "an edit: a new picture")
-        check(k1 != ThumbnailFrame.renderKey(file: "f", board: ThumbnailBoard(id: "U", width: 480), revision: "r1"), "another board: a new picture")
+        let b = ThumbnailFrame.renderBody(file: "/Users/you/Studio.canvas", path: "/state/thumbnails/k.png", page: "p2")
+        check(b["file"] as? String == "/Users/you/Studio.canvas", "the file")
+        check(b["render"] as? String == "/state/thumbnails/k.png", "into the card's PNG")
+        check(b["page"] as? String == "p2", "the page shown")
+        check(ThumbnailFrame.renderBody(file: "f", path: "p", page: nil)["page"] == nil, "no page: the server picks the first")
+        let t = ThumbnailBoard(id: "T", width: 480)
+        let k1 = ThumbnailFrame.renderKey(file: "f", board: t, page: "p1", revision: "r1")
+        check(k1 == ThumbnailFrame.renderKey(file: "f", board: t, page: "p2", revision: "r1"), "a thumbnail board does not depend on the page shown")
+        check(k1 != ThumbnailFrame.renderKey(file: "f", board: t, page: "p1", revision: "r2"), "an edit: a new picture")
+        check(k1 != ThumbnailFrame.renderKey(file: "f", board: ThumbnailBoard(id: "U"), page: "p1", revision: "r1"), "another board: a new picture")
+        let p1 = ThumbnailFrame.renderKey(file: "f", board: nil, page: "p1", revision: "r1")
+        check(p1 != k1, "the page's boards are another picture than the board")
+        check(p1 != ThumbnailFrame.renderKey(file: "f", board: nil, page: "p2", revision: "r1"), "another page: a new picture")
     }
 
     static func changes() {
