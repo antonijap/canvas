@@ -139,6 +139,9 @@ sc('cloud-files', 'Selected Cloud file reconnects both streams on relaunch', { c
         t.note(`perf.look ${page.perf!.look} ms, reported ${elapsed} ms after launch`);
     } finally {
         if (file) await t.cmd('close', { file }).catch(() => {});
+        // Relaunch without the settings delay: the app keeps its launch env, so later scenarios would get every
+        // Cloud list 4.5 s late, and a late list without their freshly started Cloud removes it and wipes its cache.
+        await t.app.relaunch().catch(() => {});
         await t.cmd('qa.cloud', { clouds: [] }).catch(() => {});
         await host?.stop();
         fs.rmSync(dir, { recursive: true, force: true });
