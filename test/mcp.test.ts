@@ -99,7 +99,7 @@ const TOOLS = [
   "get_selection", "select_nodes", "clear_selection", "wait_for_selection", "highlight_nodes", "clear_highlights", "get_events",
   "get_viewport", "fit_view", "set_zoom", "pan_view", "screenshot_view", "render_node", "export_nodes", "set_node_props", "move_board", "scale_nodes", "undo", "redo",
   "swap_instance", "reset_overrides", "push_overrides",
-  "add_nodes", "delete_nodes", "duplicate_nodes", "group_nodes", "ungroup_nodes", "reorder_nodes", "set_thumbnail_frame", "add_thumbnail_board",
+  "add_nodes", "delete_nodes", "duplicate_nodes", "group_nodes", "ungroup_nodes", "reorder_nodes", "get_thumbnail_frame", "set_thumbnail_frame", "add_thumbnail_board",
   "add_auto_layout", "remove_auto_layout", "place_nodes",
   "list_widgets", "list_widget_kinds", "add_widget", "update_widget", "remove_widget", "widget_action", "refresh_widget", "reveal_widget",
   "list_shaders", "list_shader_presets", "create_shader", "update_shader", "export_shader",
@@ -828,6 +828,35 @@ describe("finish_work", () => {
     const r = await call("finish_work", { summary: "x" });
     assert.equal(r.isError, false, r.text);
     assert.match(r.json.note, /No canvas page or app/);
+  });
+});
+
+describe("thumbnail frame", () => {
+  test("get, set, move, clear the file's thumbnail board, and add the ready-made one", async () => {
+    const thumb = path.join(dir, "thumb.canvas.json");
+    fs.writeFileSync(thumb, JSON.stringify(FIXTURE, null, 2));
+    const f = fs.realpathSync(thumb);
+    const marked = () => JSON.parse(fs.readFileSync(f, "utf8")).children.filter((n: any) => n.metadata?.canvasThumbnail === true).map((n: any) => n.id);
+    const g0 = await call("get_thumbnail_frame", { file: f });
+    assert.equal(g0.isError, false, g0.text);
+    assert.equal(g0.json.thumbnail, null);
+    assert.deepEqual([g0.json.card.width, g0.json.card.height, g0.json.card.inset], [480, 300, 28]);
+    const s1 = await call("set_thumbnail_frame", { file: f, id: "Scr01" });
+    assert.equal(s1.isError, false, s1.text);
+    assert.equal(s1.json.thumbnail, "Scr01");
+    assert.equal((await call("get_thumbnail_frame", { file: f })).json.thumbnail, "Scr01");
+    await call("set_thumbnail_frame", { file: f, id: "Scr02" });
+    assert.deepEqual(marked(), ["Scr02"], "one board at a time");
+    assert.match((await call("set_thumbnail_frame", { file: f, id: "Ttl01" })).text, /^invalid: .*not a board/);
+    assert.match((await call("set_thumbnail_frame", { file: f, id: "Nope" })).text, /^not_found: /);
+    const c = await call("set_thumbnail_frame", { file: f, id: null });
+    assert.equal(c.isError, false, c.text);
+    assert.deepEqual(marked(), []);
+    const a = await call("add_thumbnail_board", { file: f });
+    assert.equal(a.isError, false, a.text);
+    assert.deepEqual([a.json.width, a.json.height, a.json.safeInset], [480, 300, 28]);
+    assert.deepEqual(marked(), [a.json.id]);
+    assert.equal((await call("get_thumbnail_frame", { file: f })).json.thumbnail, a.json.id);
   });
 });
 

@@ -67,6 +67,15 @@ export function register(server: McpServer) {
     return r;
   });
 
+  tool(server, "get_thumbnail_frame", "Which board is the file's thumbnail on Home and Cloud file cards (null: the cards show every board of the page, fitted), and the card's shape: 1.6:1, a ready-made thumbnail board 480 x 300 with a 28 px safe inset. Works with Canvas closed.", {
+    file: S.file,
+  }, async (a) => {
+    await ensureServer();
+    const file = await resolveFile(a.file);
+    const r = await api<any>("GET", `/api/thumbnail-frame?file=${encodeURIComponent(file)}`);
+    return { thumbnail: r.id, card: r.card };
+  }, { readOnlyHint: true });
+
   tool(server, "set_thumbnail_frame", "Choose the board whose picture is the file's thumbnail on Home and on a Cloud's file cards, in place of the snapshot of the canvas (like choosing a cover frame). One board at a time: marking one clears any other. Pass id: null to go back to the snapshot. Saved on the board, so it syncs through a Cloud. One undo step. The card shows the picture at 1.6:1, filled and centred: a board of another shape is cropped; add_thumbnail_board makes one the card's exact size.", {
     file: S.file,
     id: z.string().min(1).max(200).nullable().describe("A board id (a top-level frame), or null to clear the thumbnail"),
