@@ -26,7 +26,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{64}$/;
 const GB = 1024 ** 3;
 // Four maximum-size files per hour, eight starts and bounded DB work. Reads have a separate budget.
-const TRANSFER_HOURLY = { starts: 8, inBytes: 4 * GB, outBytes: 12 * GB, blobs: 32_768, ops: 100_000, requests: 1_200 };
+// Per person and hour. Moving a folder of files to a Cloud is one sitting: these sit far above it (8 moves an hour
+// stopped a batch at its ninth file). The Cloud's storage cap bounds the disk; these bound churn.
+// CANVAS_CLOUD_HOURLY_MOVES lowers the moves count for tests.
+const TRANSFER_HOURLY = { starts: Number(process.env.CANVAS_CLOUD_HOURLY_MOVES) || 240, inBytes: 20 * GB, outBytes: 40 * GB, blobs: 250_000, ops: 2_000_000, requests: 30_000 };
 // Failed or cancelled moves given back their start, per person and hour (refundTransfer).
 const REFUNDED_DISCARDS_PER_HOUR = 16;
 const BATCH_DOWNLOADS_PER_PERSON = 2;

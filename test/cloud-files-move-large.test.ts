@@ -21,6 +21,8 @@ const env = (dir: string, tunnels: string) => ({
     CANVAS_STATE_DIR: path.join(dir, 'state'), CANVAS_CLOUD_SECRETS_FILE: path.join(dir, 'secrets.json'),
     CANVAS_TUNNEL_BIN: path.join(ROOT, 'test/fixtures/fake-tunnel.sh'), CANVAS_FAKE_TUNNEL_DIR: tunnels,
     CANVAS_FAKE_TUNNEL_NODE: process.execPath, CANVAS_FAKE_TUNNEL_ANY_PORT: '1',
+    // The real limit is far higher; 8 keeps the refund loop below short.
+    CANVAS_CLOUD_HOURLY_MOVES: '8',
 });
 const call = async (base: string, route: string, body?: unknown) => {
     const response = await fetch(base + route, {

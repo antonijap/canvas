@@ -48,6 +48,16 @@ test('a joined editor moves a local file to the Cloud and the local package leav
         assert.equal(fs.existsSync(local), false, 'the local package leaves at once');
         const listed = await call(host.base, '/api/cloud/files?cloud=' + encodeURIComponent(cloud));
         assert.deepEqual(listed.j.files.map((f: { name: string }) => f.name), ['Design'], 'the host lists the moved file');
+
+        // A batch of files in one sitting: 8 moves an hour used to stop it at the ninth.
+        for (let i = 1; i <= 12; i++) {
+            const pkg = path.join(clientDir, `Batch ${i}.canvas`);
+            fs.cpSync(PLAYGROUND, pkg, { recursive: true });
+            const r = await call(client.base, '/api/cloud/files/move?file=' + encodeURIComponent(pkg), { cloud });
+            assert.equal(r.status, 200, `move ${i}: ${JSON.stringify(r.j)}`);
+        }
+        const all = await call(host.base, '/api/cloud/files?cloud=' + encodeURIComponent(cloud));
+        assert.equal(all.j.files.length, 13);
     } finally {
         await host.stop(); await client.stop();
         fs.rmSync(root, { recursive: true, force: true });
