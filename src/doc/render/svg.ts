@@ -106,11 +106,16 @@ ${gradientStops.toString()}
 ${cornerRadii.toString()}
 ${roundedPath.toString()}
 ${roundedShape.toString()}
-window.__svg=function(id){
+window.__svg=async function(id){
   let root=document.querySelector('[data-id="'+CSS.escape(id)+'"]');
   if(root?.dataset.stickerAlias)root=document.querySelector('[data-id="'+CSS.escape(root.dataset.stickerAlias)+'"]');
   if(!root)throw new Error('nothing drawn for "'+id+'" (it may be hidden)');
   const warn=new Set();const defs=[];let uid=0;const nid=(p)=>p+(++uid);
+  // A tiled image fill repeats the image at its own size: read each one's size first.
+  const urlOf=(bg)=>(/url\\("?([^")]+)"?\\)/.exec(bg||'')||[])[1];
+  const tiles=new Map();
+  await Promise.all([...new Set([...root.querySelectorAll('[data-img] div')].map(d=>urlOf(getComputedStyle(d).backgroundImage)).filter(Boolean))].map(u=>{
+    const im=new Image();im.src=u;return im.decode().then(()=>{tiles.set(u,[im.naturalWidth,im.naturalHeight]);},()=>{});}));
   const esc=(s)=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const n=(v)=>Math.round(v*1000)/1000;
   // Transforms off while measuring: every box is then its layout box, and each transform goes back on as a group.
@@ -163,6 +168,34 @@ window.__svg=function(id){
     const cp=nid('c');defs.push('<clipPath id="'+cp+'">'+shape(r.left-pr.left,r.top-pr.top,r.width,r.height,radii)+'</clipPath>');
     const op=Number(cs.opacity);
     return '<image href="'+esc(img.tagName==='CANVAS'?img.toDataURL('image/png'):img.currentSrc||img.src)+'" x="'+n(r.left-pr.left)+'" y="'+n(r.top-pr.top)+'" width="'+n(r.width)+'" height="'+n(r.height)+'" preserveAspectRatio="'+fit+'" clip-path="url(#'+cp+')"'+(op<1?' opacity="'+op+'"':'')+'/>';};
+  // An image fill (html.ts imageFill): a <div data-img> that clips its <img> (fill, fit, stretch, crop) or a tiled
+  // background, maybe turned a quarter inside it. Drawn as <image> or a pattern, clipped to the layer's shape. An
+  // image Chrome could not load is named in the warnings.
+  const fillOut=(wrap,pr,radii)=>{const wr=wrap.getBoundingClientRect();const wcs=getComputedStyle(wrap);
+    const lay=wrap.closest('[data-id]');const name=(lay&&(lay.dataset.name||lay.dataset.id))||wrap.dataset.img;
+    // Transforms off inside the fill while measuring; each goes back on as a group (as layers do).
+    const offs=new Map();
+    for(const el of wrap.querySelectorAll('*')){const c=getComputedStyle(el);if(c.transform&&c.transform!=='none'){offs.set(el,{m:new DOMMatrix(c.transform),o:c.transformOrigin,was:el.style.transform});el.style.transform='none';}}
+    try{
+      const turned=(el,s)=>{for(let p=el;p&&p!==wrap;p=p.parentElement){const t=offs.get(p);if(!t)continue;
+        const r=p.getBoundingClientRect();const o=t.o.split(/\\s+/).map(parseFloat);const ox=r.left-pr.left+(o[0]||0),oy=r.top-pr.top+(o[1]||0);const M=t.m;
+        s='<g transform="translate('+n(ox)+' '+n(oy)+') matrix('+[M.a,M.b,M.c,M.d,M.e,M.f].map(n).join(' ')+') translate('+n(-ox)+' '+n(-oy)+')">'+s+'</g>';}
+        return s;};
+      const filterOf=(c)=>{const m=/url\\("?#([^")]+)"?\\)/.exec(c.filter||'');return m?' filter="url(#'+m[1]+')"':'';};
+      let out='';
+      for(const img of wrap.querySelectorAll('img')){const r=img.getBoundingClientRect();const cs=getComputedStyle(img);const src=img.currentSrc||img.src;
+        if(!img.complete||!img.naturalWidth){warn.add('the image of "'+name+'" could not be loaded ('+src.slice(0,160)+')');continue;}
+        const fit=cs.objectFit==='contain'?'xMidYMid meet':cs.objectFit==='fill'?'none':'xMidYMid slice';
+        out+=turned(img,'<image href="'+esc(src)+'" x="'+n(r.left-pr.left)+'" y="'+n(r.top-pr.top)+'" width="'+n(r.width)+'" height="'+n(r.height)+'" preserveAspectRatio="'+fit+'"'+filterOf(cs)+'/>');}
+      for(const d of wrap.querySelectorAll('div')){const cs=getComputedStyle(d);const u=urlOf(cs.backgroundImage);if(!u)continue;
+        const sz=tiles.get(u);if(!sz||!sz[0]||!sz[1]){warn.add('the image of "'+name+'" could not be loaded ('+u.slice(0,160)+')');continue;}
+        const r=d.getBoundingClientRect();const x=r.left-pr.left,y=r.top-pr.top;const pid=nid('p');
+        defs.push('<pattern id="'+pid+'" patternUnits="userSpaceOnUse" x="'+n(x)+'" y="'+n(y)+'" width="'+n(sz[0])+'" height="'+n(sz[1])+'"><image href="'+esc(u)+'" width="'+n(sz[0])+'" height="'+n(sz[1])+'"/></pattern>');
+        out+=turned(d,'<rect x="'+n(x)+'" y="'+n(y)+'" width="'+n(r.width)+'" height="'+n(r.height)+'" fill="url(#'+pid+')"'+filterOf(cs)+'/>');}
+      const cp=nid('c');defs.push('<clipPath id="'+cp+'">'+shape(wr.left-pr.left,wr.top-pr.top,wr.width,wr.height,radii)+'</clipPath>');
+      const op=Number(wcs.opacity);const bm=wcs.mixBlendMode&&wcs.mixBlendMode!=='normal'?' style="mix-blend-mode:'+wcs.mixBlendMode+'"':'';
+      return out?'<g clip-path="url(#'+cp+')"'+(op<1?' opacity="'+n(op)+'"':'')+bm+'>'+out+'</g>':'';
+    }finally{for(const [el,t] of offs)el.style.transform=t.was;}};
   const vecOut=(svg,pr,color)=>{const r=svg.getBoundingClientRect();const k=svg.cloneNode(true);
     k.setAttribute('x',n(r.left-pr.left));k.setAttribute('y',n(r.top-pr.top));k.setAttribute('width',n(r.width));k.setAttribute('height',n(r.height));
     k.removeAttribute('style');k.setAttribute('overflow','visible');
@@ -244,6 +277,7 @@ window.__svg=function(id){
     if([...el.childNodes].some(c=>(c.nodeType===3&&c.data.length)||((c.nodeName==='SPAN'||(c.nodeName==='DIV'&&el.dataset.t==='text'))&&!(c.dataset&&c.dataset.id)&&c.textContent.length)))inner+=textOut(el,r,cs);
     for(const c of el.children){
       if(c.dataset&&c.dataset.id)inner+=node(c,r);
+      else if(c.dataset&&c.dataset.img!==undefined)inner+=fillOut(c,r,radii);
       else if(c.tagName==='IMG'||(c.tagName==='CANVAS'&&c.dataset.shader!==undefined))inner+=imgOut(c,r,radii);
       else if(c instanceof SVGSVGElement)inner+=vecOut(c,r,cs.color);
       else if(c instanceof HTMLElement&&/(^|;)mask:/.test(c.getAttribute('style')||''))inner+=ringOut(c,r);}

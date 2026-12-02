@@ -266,7 +266,8 @@ export async function embedImages(svg: string, warnings: string[]): Promise<stri
       }
       map.set(u, `data:${mime};base64,${bytes.toString("base64")}`);
     } catch (e) {
-      warnings.push(`an image could not be embedded (${(e as Error).message}); the SVG links to it`);
+      const which = u.startsWith("file:") ? path.basename(fileURLToPath(u)) : u.slice(0, 160);
+      warnings.push(`the image ${which} could not be embedded (${(e as Error).message}); the file links to it`);
     }
   }
   return svg.replace(/href="((?:file|https?):[^"]+)"/g, (m, u: string) => {
