@@ -167,7 +167,7 @@ const shellSummary = (c: Client | undefined) =>
 
 // ---------- commands ----------
 
-const SHELL_OPS = new Set(["tabs", "open", "close", "theme.get", "theme.set", "snapshot", "fonts", "toast", "activate", "ping", "sound", "update.state", "update.check", "update.restart"]);
+const SHELL_OPS = new Set(["tabs", "open", "close", "theme.get", "theme.set", "snapshot", "fonts", "toast", "activate", "ping", "sound", "update.state", "update.check", "update.restart", "files.moved"]);
 /**
  * Native QA input (pnpm qa:native): a QA build of the app answers qa.* ops (post mouse and key events into its own
  * window, read its state, screenshot it). Only a server started with CANVAS_QA=1 forwards them; any other server
@@ -223,6 +223,8 @@ function cleanArgs(op: string, a: Json): Json {
     case "open": return { file: existingDoc(a.file), focus: a.focus === true };
     case "close": return a.file === undefined ? {} : { file: safeResolve(str(a.file, "file", 2000)) };
     case "theme.set": return { mode: oneOf(a.mode, "mode", ["light", "dark", "system"] as const) };
+    // An agent moved a file (MCP move_to_cloud, move_to_local): the old path is gone, the new one is a document.
+    case "files.moved": return { from: safeResolve(str(a.from, "from", 2000)), to: existingDoc(a.to), open: a.open === true };
     case "snapshot": return {
       maxSide: opt(a.maxSide, (x) => num(x, "maxSide", 100, 4000)) ?? 1600,
       format: opt(a.format, (x) => oneOf(x, "format", ["png", "jpeg"] as const)) ?? "png",

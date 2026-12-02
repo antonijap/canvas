@@ -381,6 +381,19 @@ describe("selection and camera through a page", () => {
 });
 
 describe("the app through a fake shell", () => {
+  test("files.moved reaches the app with a gone source and an existing destination", async () => {
+    const sh = await page({ role: "shell", host: "native", file: undefined });
+    sh.handler = (c) => (c.op === "files.moved" ? { forgotten: 1, file: c.args.to } : {});
+    await sh.state({ openFiles: [], currentFile: null });
+    const gone = path.join(dir, "gone.canvas");
+    const r = await postJson(base, "/api/bridge/cmd", { op: "files.moved", args: { from: gone, to: file, open: true, extra: 1 } });
+    assert.equal(r.body.result?.forgotten, 1, JSON.stringify(r.body));
+    const sent = sh.cmds.find((c) => c.op === "files.moved")!;
+    assert.deepEqual(Object.keys(sent.args).sort(), ["from", "open", "to"]);
+    assert.equal(sent.args.open, true);
+    const refused = await postJson(base, "/api/bridge/cmd", { op: "files.moved", args: { from: gone, to: path.join(dir, "missing.canvas") } });
+    assert.ok(["invalid", "not_found"].includes(refused.body.error?.code), JSON.stringify(refused.body));
+  });
   test("tabs, theme, snapshot, current file, open_file with a board", async () => {
     const sh = await page({ role: "shell", host: "native", file: undefined });
     sh.handler = (c) => {
