@@ -343,6 +343,9 @@ extension CanvasModel {
                 menu.submenu("Move to Page") { m in
                     for p in pages { m.action(p.name, enabled: !self.cloudReadOnly && p.id != self.activePage) { self.moveBoards(selectedBoards, toPage: p.id) } }
                 }
+                // The board's picture is the file's card on Home and on a Cloud (ThumbnailFrame.swift).
+                let isThumbnail = isThumbnailBoard(c.id)
+                menu.action(ThumbnailFrame.menuTitle(isThumbnail: isThumbnail), enabled: !cloudReadOnly) { self.setThumbnailFrame(isThumbnail ? nil : c.id) }
             }
             if k == 3, let sel = selection, ArrangeActions.shows(count: sel.ids.count), sel.ids.contains(c.id) {
                 menu.submenu("Align") { m in
@@ -400,6 +403,8 @@ extension CanvasModel {
         menu.action("New Board here", enabled: !cloudReadOnly) {
             self.run("{cmd:'newBoardHere',x:\(point.x),y:\(point.y)}")
         }
+        // A board the card's size with its safe area marked, made the file's thumbnail (ThumbnailFrame.swift).
+        menu.action("New Thumbnail Board", enabled: !cloudReadOnly) { self.addThumbnailBoard() }
         menu.separator()
         for group in ContextMenuLayout.canvas {
             for e in group { menu.edit(e) }

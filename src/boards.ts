@@ -16,11 +16,12 @@ const sha1 = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 
 const numOr = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 /** type: the node's type. Only frames are boards in the person's eyes: other top-level layers show no name label. */
+/** `thumbnail`: the board is the file's thumbnail on Home and Cloud cards (metadata.canvasThumbnail, src/thumbnail-frame.ts). */
 /** `guides`: ruler guides saved on the board (metadata.canvasGuides, src/page/navigate.js), offsets from its top-left. */
 /** `stickyScopes`: the board and frames containing enabled stickies, including on boards that are offscreen.
  * `layoutGuides`: the frames in the board (itself included) that have layout guides (metadata.canvasLayoutGuides,
  * src/page/layout-guides-logic.js), with their guides; the page draws them over the canvas. */
-export type BoardMeta = { id: string; name: string; type: string; x: number; y: number; width?: number; height?: number; motion?: true; key: string; stickers?: Sticker[]; stickyScopes?: string[]; guides?: { axis: "x" | "y"; at: number }[]; layoutGuides?: { id: string; guides: LayoutGuide[] }[] };
+export type BoardMeta = { id: string; name: string; type: string; x: number; y: number; width?: number; height?: number; motion?: true; key: string; stickers?: Sticker[]; stickyScopes?: string[]; guides?: { axis: "x" | "y"; at: number }[]; thumbnail?: true; layoutGuides?: { id: string; guides: LayoutGuide[] }[] };
 
 /** A board's ruler guides, when it has any: well-formed ones only. */
 function guidesOf(n: Record<string, any>): { guides?: { axis: "x" | "y"; at: number }[] } {
@@ -98,6 +99,7 @@ export function boardsOf(doc: CanvasDoc): BoardMeta[] {
       ...(f!.stickers.length ? { stickers: f!.stickers.map((s) => layers?.has(s.on.layer.split("/")[0]) ? s : { ...s, missingTarget: true }) } : {}),
       ...(f!.stickyScopes.length ? { stickyScopes: f!.stickyScopes } : {}),
       ...guidesOf(n),
+      ...((n.metadata as Record<string, unknown> | undefined)?.canvasThumbnail === true ? { thumbnail: true as const } : {}),
       ...(f!.layoutGuides.length ? { layoutGuides: f!.layoutGuides } : {}),
     }));
 }

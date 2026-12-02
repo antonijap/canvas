@@ -67,6 +67,28 @@ export function register(server: McpServer) {
     return r;
   });
 
+  tool(server, "set_thumbnail_frame", "Choose the board whose picture is the file's thumbnail on Home and on a Cloud's file cards, in place of the snapshot of the canvas (like choosing a cover frame). One board at a time: marking one clears any other. Pass id: null to go back to the snapshot. Saved on the board, so it syncs through a Cloud. One undo step. The card shows the picture at 1.6:1, filled and centred: a board of another shape is cropped; add_thumbnail_board makes one the card's exact size.", {
+    file: S.file,
+    id: z.string().min(1).max(200).nullable().describe("A board id (a top-level frame), or null to clear the thumbnail"),
+  }, async (a) => {
+    await ensureServer();
+    const file = await resolveFile(a.file);
+    const r = await api<any>("POST", "/api/thumbnail-frame", { file, id: a.id });
+    return { thumbnail: r.id, changed: r.changed, revision: r.revision };
+  });
+
+  tool(server, "add_thumbnail_board", "Add a board the size of a file card (480 x 300, the card's 1.6:1) with ruler guides 28 px in from each edge marking the safe area the card's rounded corners leave, and make it the file's thumbnail. Lands right of the page's boards, clear of them, unless x/y are given. Design the file's cover inside it with add_nodes (parent: the returned id). One undo step.", {
+    file: S.file,
+    page: z.string().min(1).max(200).optional().describe("The page id it goes on (default: the page the open canvas shows)"),
+    x: z.number().optional(), y: z.number().optional(),
+  }, async (a) => {
+    await ensureServer();
+    const file = await resolveFile(a.file);
+    const page = a.page ?? (await activeFor(file).catch(() => null)) ?? undefined;
+    const r = await api<any>("POST", "/api/thumbnail-frame", { file, add: true, ...(page ? { page } : {}), ...(a.x !== undefined ? { x: a.x } : {}), ...(a.y !== undefined ? { y: a.y } : {}) });
+    return { id: r.id, width: r.width, height: r.height, safeInset: 28, revision: r.revision };
+  });
+
   tool(server, "delete_nodes", "Delete nodes or boards (Backspace in Canvas): one undo step. Layers inside a selected board go with it. Refuses (component_in_use) when a component in the selection still has instances elsewhere. Returns what Canvas selects next.", {
     file: S.file, ids, expectedRevision: z.string().optional(),
   }, async (a) => {

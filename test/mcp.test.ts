@@ -99,7 +99,7 @@ const TOOLS = [
   "get_selection", "select_nodes", "clear_selection", "wait_for_selection", "highlight_nodes", "clear_highlights", "get_events",
   "get_viewport", "fit_view", "set_zoom", "pan_view", "screenshot_view", "render_node", "export_nodes", "set_node_props", "move_board", "scale_nodes", "undo", "redo",
   "swap_instance", "reset_overrides", "push_overrides",
-  "add_nodes", "delete_nodes", "duplicate_nodes", "group_nodes", "ungroup_nodes", "reorder_nodes",
+  "add_nodes", "delete_nodes", "duplicate_nodes", "group_nodes", "ungroup_nodes", "reorder_nodes", "set_thumbnail_frame", "add_thumbnail_board",
   "add_auto_layout", "remove_auto_layout", "place_nodes",
   "list_widgets", "list_widget_kinds", "add_widget", "update_widget", "remove_widget", "widget_action", "refresh_widget", "reveal_widget",
   "list_shaders", "list_shader_presets", "create_shader", "update_shader", "export_shader",

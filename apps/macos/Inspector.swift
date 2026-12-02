@@ -283,6 +283,7 @@ struct InspectorBody: View {
             motionSection
             selectionColorsSection
             layoutGuideSection
+            thumbnailSection
             exportSection
         }
         .modifier(LayoutProbeRefresh(probe: probe, model: model, s: s))

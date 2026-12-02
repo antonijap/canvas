@@ -56,6 +56,7 @@ import { loadBox } from "./boardbox.ts";
 import { fitCam, keepLabels, overlayNode, pickPage, retryDelay, unionRect, wheelAction, zoomAt } from "./pagelogic.ts";
 import { handleHistoryRoute, historyState, nodeDiff, nodeLabel, onAgentEdit, onHistory, resetHistory, propsOf, record, type NodeOp } from "./history.ts";
 import { agentLabel, cursorActions } from "./agent-cursor.ts";
+import { handleThumbnailRoute } from "./thumbnail-frame.ts";
 import { GROUP_MERGE_MS, handleMoveRoute, isGroupMerge, moveModeOf, moveNodes, MoveError } from "./move.ts";
 import { handleResizeRoute } from "./resize.ts";
 import { handleScaleRoute } from "./scale.ts";
@@ -777,6 +778,15 @@ try {
       if (await handleExportRoute(req, res, url, { prime, docFileOf: (f) => resolveDocPath(f),
         pageBoards: (file, page) => boardsOnPage(watched(file), page), port: () => (server.address() as { port: number }).port })) return;
       if (await handleCopyAsRoute(req, res, url, { prime, docFileOf: (f) => resolveDocPath(f), port: () => (server.address() as { port: number }).port })) return;
+      // The file's thumbnail board (src/thumbnail-frame.ts): mark one, clear it, or add a ready-made one. One undo step.
+      if (await handleThumbnailRoute(req, res, url, {
+        prime, docFileOf: (f) => resolveDocPath(f),
+        written: (docFile, rev, by, ids, label) => {
+          if (rev) docChanged(docFile, rev, by, { id: ids[0] ?? null, structure: label });
+          if (by === "mcp") for (const id of ids.slice(0, 20)) trackChange(docFile, id, bridgeCtx);
+          else bridgeEmit("user_edit", { file: displayPath(docFile), id: ids[0] ?? null, ids, structure: label, props: [], remove: [] });
+        },
+      })) return;
       // Delete, duplicate, copy/cut/paste, group, ungroup, reorder (src/structure.ts): one write, one undo step each.
       if (await handleStructureRoute(req, res, url, {
         measure: varCtx.measure, prime, docFileOf: (f) => resolveDocPath(f),
@@ -1690,7 +1700,9 @@ const host = {
 window.canvasHost = host;
 const isW = (id) => typeof id === "string" && id.startsWith("widget:");
 const pageMetas = () => (doc ? doc.boards.filter((b) => pageBoards.has(b.id)) : []);
-const docMsg = () => doc && ({ name: doc.name, revision: doc.revision, boards: pageMetas().map((b) => ({ id: b.id, name: b.name, width: b.width, height: b.height, motion: b.motion })), components: doc.components, styles: doc.styles, variables: doc.variables, tokens: doc.tokens });
+// The file's thumbnail board (src/thumbnail-frame.ts), on any page: Home's card is drawn from it.
+const thumbMsg = () => { const t = doc.boards.find((b) => b.thumbnail); return t ? { id: t.id, width: t.width ?? null, height: t.height ?? null } : null; };
+const docMsg = () => doc && ({ name: doc.name, revision: doc.revision, boards: pageMetas().map((b) => ({ id: b.id, name: b.name, width: b.width, height: b.height, motion: b.motion })), thumbnail: thumbMsg(), components: doc.components, styles: doc.styles, variables: doc.variables, tokens: doc.tokens });
 const pagesMsg = () => ({ active: activePage, implicit: pageImplicit, list: pageList.map((p) => ({ id: p.id, name: p.name, count: p.boards.length, background: p.background ?? null, pattern: p.pattern ?? null })) });
 
 // ---------- camera loop ----------

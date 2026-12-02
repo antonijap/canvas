@@ -214,6 +214,10 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
     @Published var fileName = ""
     @Published var revision = ""
     @Published var boards: [Board] = []
+    /// The file's thumbnail board (ThumbnailFrame.swift), with the file the page named it for.
+    @Published var thumbnailBoard: (file: String, board: ThumbnailBoard?)?
+    /// Per file, the board picture last drawn into its card (ThumbnailFrame.renderKey).
+    var thumbnailRendered: [String: String] = [:]
     @Published var pages: [PageInfo] = []
     @Published var activePage: String?
     var pageShortcutTarget: (file: String, id: String)?
@@ -636,6 +640,7 @@ final class CanvasModel: NSObject, ObservableObject, WKScriptMessageHandler {
         }
         revision = doc["revision"] as? String ?? ""
         openingSidebar = nil
+        applyThumbnailBoard(doc["thumbnail"])
         boards = (doc["boards"] as? [[String: Any]] ?? []).map {
             Board(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? ($0["id"] as? String ?? ""),
                   width: ($0["width"] as? NSNumber)?.doubleValue, height: ($0["height"] as? NSNumber)?.doubleValue, motion: $0["motion"] as? Bool ?? false)

@@ -202,6 +202,8 @@ extension CanvasModel {
     func saveThumbnail(of wv: WKWebView, file: String, then done: (() -> Void)? = nil) {
         guard !file.isEmpty, wv.url != nil, !wv.isLoading, wv.bounds.width > 100, wv.bounds.height > 100,
               FileManager.default.fileExists(atPath: file) else { done?(); return }
+        // A file with a thumbnail board shows that board, not the canvas (ThumbnailFrame.swift).
+        if renderThumbnailBoard(file: file, then: done) { return }
         let cfg = WKSnapshotConfiguration()
         let scale = max(wv.window?.backingScaleFactor ?? 2, 1)
         cfg.snapshotWidth = NSNumber(value: Double(Thumbnails.width) / Double(scale))
