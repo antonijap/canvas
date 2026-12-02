@@ -905,11 +905,8 @@ final class CloudAccount: ObservableObject {
                     self.forgetMovedFiles(model) { CloudMove.localPackage(URL(fileURLWithPath: $0))?.path == package.path }
                     moved.append(destination)
                     if let notice = result["notice"] as? String { notices.append(notice) }
-                } else if ["vote_history", "move_pending", "update_move_host"].contains(result["code"] as? String ?? ""), let message = result["error"] as? String {
-                    problem = message
                 } else {
-                    problem = CloudFilesText.problem(code: result["code"] as? String,
-                        fallback: packages.count == 1 ? "Could not move the file. Your local copy is kept." : "Could not move \(HomeLogic.name(package.path)). Its local copy is kept.")
+                    problem = CloudMove.failureText(result, name: HomeLogic.name(package.path), single: packages.count == 1)
                 }
             }
             if packages.count == 1, let destination = moved.first {

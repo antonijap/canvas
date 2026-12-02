@@ -119,6 +119,18 @@ struct HomeLogicTests {
         check(upload.path == "api/cloud/files/move", "the upload action uses the move route")
         check(upload.query == [URLQueryItem(name: "file", value: package.path)] && upload.body["cloud"] == cloud,
               "the upload passes the selected package and Cloud")
+        let line = "Could not move \u{201C}Large\u{201D}: The Cloud allows 120 requests a minute and this move went over it. Try again in 40 s. Your local file is kept."
+        check(CloudMove.failureText(["code": "quota", "error": "Too many requests in one minute", "moveError": line], name: "Large", single: true) == line,
+              "a failed move shows the server's line with cause, file and retry time")
+        check(CloudMove.failureText(["code": "quota", "error": "Too many requests in one minute."], name: "Large", single: true)
+              == "Could not move \u{201C}Large\u{201D}: Too many requests in one minute. Your local file is kept.",
+              "a rate limit is never shown as a full Cloud")
+        check(CloudMove.failureText(["code": "transfer_quota", "error": "Cloud file transfer limit reached for this hour (8 moves started). Try again in 25 min."], name: "Small", single: false)
+              .contains("8 moves started). Try again in 25 min"), "an hourly limit says which one and when")
+        check(CloudMove.failureText(["code": "move_pending", "error": "The Cloud did not confirm the move"], name: "A", single: true) == "The Cloud did not confirm the move",
+              "a pending move keeps its own line")
+        check(CloudMove.failureText(["code": "server"], name: "Large", single: true) == "Could not move the file. Your local copy is kept.",
+              "an unknown failure keeps the general line")
         let drag = CloudFileDrag(cloud: cloud, id: "12345678-abcd-4000-8000-0123456789ac", name: "Design")
         let download = CloudMove.requestToLocal(file: drag, cloud: cloud, target: target)
         check(download.path == "api/cloud/files/download" && download.body["move"] as? Bool == true,

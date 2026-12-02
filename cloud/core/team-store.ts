@@ -23,6 +23,7 @@ export class TeamStore {
       INSERT OR IGNORE INTO team_settings VALUES (1, 0)`);
   }
   allowMessage(email: string): boolean { return this.rates.take(email, "messages", 120) === 1; }
+  messageRetrySec(email: string): number { return this.rates.retrySec(email, "messages"); }
   takeOps(email: string, count: number): number { return this.rates.take(email, "ops", LIMITS.opsPerMinutePerUser, count); }
   admitOps(email: string, count: number) {
     const allowance = this.takeOps(email, count);

@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { moveFailureText, retryOnMinuteLimit, type MoveProgress } from './cloud-move-errors.ts';
 import type http from 'node:http';
 import { target } from './cloud.ts';
 import { cloudConfigs, onCloudsChanged, isConfigured, generation, bump, hostedId, waitForShellCloudList } from './cloud-config.ts';
@@ -259,17 +261,28 @@ export async function checkCloudMotionWrite(file: string, actionId: string | 0 |
 class CloudHttpError extends Error {
     readonly status: number;
     readonly code: string;
-    constructor(status: number, code: string, message: string) {
+    /** Which limit refused it ("minute", or an hourly transfer kind) and when it opens again, when the host says. */
+    readonly limit?: string;
+    readonly retryAfterSec?: number;
+    constructor(status: number, code: string, message: string, limit?: string, retryAfterSec?: number) {
         super(message);
         this.status = status;
         this.code = code;
+        this.limit = limit;
+        this.retryAfterSec = retryAfterSec;
     }
+}
+/** A move in progress: its requests wait out an older host's per-minute limit, and it counts what uploaded. */
+const moveScope = new AsyncLocalStorage<{ progress: MoveProgress }>();
+async function request(cloud: string, p: string, method = 'GET', body?: unknown): Promise<Response> {
+    if (!moveScope.getStore()) return requestOnce(cloud, p, method, body);
+    return retryOnMinuteLimit(() => requestOnce(cloud, p, method, body), { failure: e => e instanceof CloudHttpError ? e : null });
 }
 const checkGeneration = (cloud: string, g: number) => {
     if (generation(cloud) !== g || !isConfigured(cloud))
         fail(409, 'cloud_changed', 'Cloud sign-in or configuration changed');
 };
-async function request(cloud: string, p: string, method = 'GET', body?: unknown): Promise<Response> {
+async function requestOnce(cloud: string, p: string, method = 'GET', body?: unknown): Promise<Response> {
     cloud = resolveCloud(cloud);
     if(revoked.has(cloud))fail(403,'removed','Cloud membership was removed');
     const g = generation(cloud), t = await target(cloud);
@@ -289,7 +302,9 @@ async function request(cloud: string, p: string, method = 'GET', body?: unknown)
         checkGeneration(cloud, g);
         // A Mac host refuses a removed device's bearer with 401 unauthenticated.
         if (r.status === 401 && (hostedId(cloud) || j.code === 'removed')) removeCaches(cloud);
-        throw new CloudHttpError(r.status, j.code ?? 'cloud', j.message ?? 'The Cloud refused the request');
+        const retryAfter = Number.isFinite(j.retryAfterSec) ? Number(j.retryAfterSec) : Number(r.headers.get('retry-after'));
+        throw new CloudHttpError(r.status, j.code ?? 'cloud', j.message ?? 'The Cloud refused the request',
+            typeof j.limit === 'string' ? j.limit : undefined, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
     }
     return r;
 }
@@ -865,6 +880,16 @@ function* importBatches<T>(items: T[], count: number, byteLimit = 1024 * 1024 - 
 const IMPORT_BATCH_PAYLOAD = TRANSFER_PART_BYTES - TRANSFER_HEADER_BYTES - 4;
 async function uploadMoveBlobs(cloud: string, route: string, blobs: MoveBlob[]) {
     const unique = new Map(blobs.map(blob => [blob.op.sha256, blob]));
+    const progress = moveScope.getStore()?.progress;
+    if (progress) {
+        progress.totalBlobs = unique.size;
+        progress.totalBytes = [...unique.values()].reduce((sum, b) => sum + b.bytes.length, 0);
+    }
+    const sent = (batch: MoveBlob[]) => {
+        if (!progress) return;
+        progress.blobs += batch.length;
+        progress.bytes += batch.reduce((sum, b) => sum + b.bytes.length, 0);
+    };
     for (const batch of blobBatches(unique.values(), item => item.bytes.length, IMPORT_BATCH_PAYLOAD)) {
         if (batch[0].bytes.length > IMPORT_BATCH_PAYLOAD) {
             const { op, bytes } = batch[0];
@@ -873,11 +898,13 @@ async function uploadMoveBlobs(cloud: string, route: string, blobs: MoveBlob[]) 
             for (let offset = 0, part = 0; offset < bytes.length; offset += TRANSFER_PART_BYTES, part++)
                 await request(cloud, `${upload}/parts/${part}`, 'PUT', bytes.subarray(offset, offset + TRANSFER_PART_BYTES));
             await request(cloud, upload + '/complete', 'POST', {});
+            sent(batch);
         } else {
             const header = Buffer.from(JSON.stringify(batch.map(item => item.op)));
             const prefix = Buffer.alloc(4);
             prefix.writeUInt32BE(header.length);
             await request(cloud, route + '/blobs', 'PUT', Buffer.concat([prefix, header, ...batch.map(item => item.bytes)]));
+            sent(batch);
         }
     }
 }
@@ -1132,8 +1159,9 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
             if (movingSources.has(source)) fail(409, 'moving', 'This file is being moved');
             movingSources.add(source);
             let importing: string | undefined;
+            const scope = { progress: { blobs: 0, totalBlobs: 0, bytes: 0, totalBytes: 0 } };
             try {
-                const moved = await prepareMove(requestedFile, async (name, doc, env, blobs, comments) => {
+                const moved = await moveScope.run(scope, () => prepareMove(requestedFile, async (name, doc, env, blobs, comments) => {
                     const voting = supportsCloudVotes(info.capabilities);
                     comments = voteOpsForTransfer(comments, voting && supportsCloudTimers(info.capabilities));
                     if (comments.some(e => isVoteOp(e.op)) && !voting) fail(426, 'version', UPDATE_VOTE_HOST);
@@ -1188,17 +1216,20 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
                     finally { committingMoves.delete(source); }
                     session.importing = false;
                     session.initialConnect = connect(session);
-                });
+                }));
                 return out(200, moved);
-            } catch (error) {
+            } catch (caught) {
+                let error = caught;
                 fileEvents.problem?.((error as Error).message);
                 if (importing) {
                     if (!(error instanceof MovePendingError)) {
                         try {
                             await request(cloud, `/v1/files/${importing}/import`, 'DELETE', {});
                         } catch (cleanup) {
-                            if (!(cleanup instanceof CloudHttpError) || cleanup.status !== 404)
-                                throw new Error(`${(error as Error).message}; local source kept. Cloud cleanup: ${(cleanup as Error).message}`);
+                            if (!(cleanup instanceof CloudHttpError) || cleanup.status !== 404) {
+                                const e = error as any;
+                                error = Object.assign(new Error(`${e.message}; local source kept. Cloud cleanup: ${(cleanup as Error).message}`), { status: e.status, code: e.code, limit: e.limit, retryAfterSec: e.retryAfterSec });
+                            }
                         }
                     }
                     const pkg = path.join(root(), cloudKey(cloud), importing + '.canvas');
@@ -1207,7 +1238,11 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
                     fs.rmSync(pkg, { recursive: true, force: true });
                 }
                 if (error instanceof MovePendingError) throw new MovePendingError(`${error.message}. The local source was kept.`);
-                throw error;
+                const e = error as Error & { status?: number; code?: string; limit?: string; retryAfterSec?: number };
+                const moveError = moveFailureText({ name: path.basename(movePackagePath(requestedFile), '.canvas'), message: e.message,
+                    status: e.status, code: e.code, limit: e.limit, retryAfterSec: e.retryAfterSec, progress: importing ? scope.progress : undefined });
+                // An update refusal keeps its own line: the app shows it as it is.
+                throw e.status === 426 ? e : Object.assign(e, { moveError });
             } finally { movingSources.delete(source); }
         }
         const s = fileSession(b.file ?? url.searchParams.get('file') ?? '');
@@ -1256,7 +1291,8 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
         return out(404, { code: 'not_found' });
     }
     catch (e) {
-        return out((e as any).status ?? 400, { error: (e as Error).message, code: (e as any).code ?? 'invalid' });
+        const x = e as any;
+        return out(x.status ?? 400, { error: x.message, code: x.code ?? 'invalid', ...(x.moveError && { moveError: x.moveError }), ...(x.retryAfterSec && { retryAfterSec: x.retryAfterSec }) });
     }
 }
 

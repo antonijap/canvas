@@ -178,6 +178,8 @@ export class MacFiles {
         this.objects = new DiskObjects(path.join(root, 'objects'), bytes => this.capacity(bytes), delta => { this.usedBytes += delta; });
         db.sql.exec(`CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,name TEXT NOT NULL,state TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)`);
         db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_usage(person TEXT, hour INTEGER, kind TEXT, used INTEGER, PRIMARY KEY(person,hour,kind))");
+        // What each unfinished import took from its person's hourly counts: given back when the import is discarded.
+        db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_charges(file TEXT, person TEXT, hour INTEGER, kind TEXT, used INTEGER, PRIMARY KEY(file,person,hour,kind))");
         db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_moves(file TEXT PRIMARY KEY, token TEXT NOT NULL)");
         db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_imports(file TEXT PRIMARY KEY, source_visible INTEGER NOT NULL DEFAULT 0)");
         if (!db.sql.exec("SELECT 1 FROM pragma_table_info('file_transfer_imports') WHERE name='source_visible'").toArray().length)
@@ -222,6 +224,29 @@ export class MacFiles {
         this.db.sql.exec('DELETE FROM storage_held WHERE key LIKE ?', `${file}/%`);
         this.db.sql.exec('DELETE FROM file_transfer_imports WHERE file=?', file);
         this.db.sql.exec('DELETE FROM files WHERE id=?', file);
+        this.refundTransfer(file);
+    }
+    /** A failed or cancelled move gives back the starts, requests, blobs and ops it took. Bytes stay counted: they
+     * bound what repeated tries can send. */
+    private refundTransfer(file: string) {
+        this.db.transactionSync(() => {
+            for (const c of this.db.sql.exec<{ person: string; hour: number; kind: string; used: number }>('SELECT person,hour,kind,used FROM file_transfer_charges WHERE file=?', file).toArray())
+                this.db.sql.exec('UPDATE file_transfer_usage SET used=MAX(0,used-?) WHERE person=? AND hour=? AND kind=?', c.used, c.person, c.hour, c.kind);
+            this.db.sql.exec('DELETE FROM file_transfer_charges WHERE file=?', file);
+        });
+    }
+    /** Requests that belong to a move of this person's file: they skip the per-minute limit (host.ts) and count
+     * against the hourly transfer budget instead. */
+    isTransferRequest(file: string, sub: string, method: string, me: Me): boolean {
+        if (sub === 'blob-batch' && method === 'POST') return true;
+        // A lost reply can repeat the completion once the file is live; everything else is while it imports.
+        const state = this.transferImportState(file, me);
+        if (method === 'POST' && sub === 'import/complete') return state !== null;
+        if (state !== 'importing') return false;
+        return (method === 'GET' && (sub === '' || sub === 'manifest' || /^(boards|vers)\/[0-9a-f]{64}$/.test(sub))) || (method === 'DELETE' && sub === 'import');
+    }
+    private transferImportState(file: string, me: Me): string | null {
+        return this.db.sql.exec<{ state: string }>("SELECT files.state AS state FROM files JOIN file_transfer_imports ON file_transfer_imports.file=files.id WHERE files.id=? AND files.created_by=?", file, me.id).toArray()[0]?.state ?? null;
     }
     async expireImports() {
         const cutoff = new Date(this.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -474,13 +499,25 @@ export class MacFiles {
             }
         });
     }
-    private transferQuota(me: Me, kind: keyof typeof TRANSFER_HOURLY, amount: number, hour = Math.floor(this.now() / 3_600_000)) {
+    private transferQuota(me: Me, kind: keyof typeof TRANSFER_HOURLY, amount: number, hour = Math.floor(this.now() / 3_600_000), file?: string) {
         this.db.transactionSync(() => {
             this.db.sql.exec('DELETE FROM file_transfer_usage WHERE hour < ?', hour - 1);
+            this.db.sql.exec('DELETE FROM file_transfer_charges WHERE hour < ?', hour - 1);
             const used = this.transferUsed(me, kind, hour);
-            if (used + amount > TRANSFER_HOURLY[kind]) error(429, 'transfer_quota', 'Cloud file transfer limit reached for this hour');
+            if (used + amount > TRANSFER_HOURLY[kind]) this.hourlyLimit(kind, hour);
             this.db.sql.exec('INSERT INTO file_transfer_usage VALUES(?,?,?,?) ON CONFLICT(person,hour,kind) DO UPDATE SET used=used+excluded.used', me.id, hour, kind, amount);
+            if (file && kind !== 'inBytes' && kind !== 'outBytes')
+                this.db.sql.exec('INSERT INTO file_transfer_charges VALUES(?,?,?,?,?) ON CONFLICT(file,person,hour,kind) DO UPDATE SET used=used+excluded.used', file, me.id, hour, kind, amount);
         });
+    }
+
+    /** Which hourly limit, how much it allows and when it opens again. */
+    private hourlyLimit(kind: keyof typeof TRANSFER_HOURLY, hour: number): never {
+        const what = { starts: `${TRANSFER_HOURLY.starts} moves started`, inBytes: `${TRANSFER_HOURLY.inBytes / GB} GB uploaded`, outBytes: `${TRANSFER_HOURLY.outBytes / GB} GB downloaded`,
+            blobs: `${TRANSFER_HOURLY.blobs} media files`, ops: `${TRANSFER_HOURLY.ops} layer changes`, requests: `${TRANSFER_HOURLY.requests} transfer requests` }[kind];
+        const retryAfterSec = Math.max(1, Math.ceil(((hour + 1) * 3_600_000 - this.now()) / 1000));
+        throw Object.assign(new Error(`Cloud file transfer limit reached for this hour (${what}). Try again in ${Math.ceil(retryAfterSec / 60)} min.`),
+            { status: 429, code: 'transfer_quota', limit: kind, retryAfterSec });
     }
 
     private transferUsed(me: Me, kind: keyof typeof TRANSFER_HOURLY, hour: number) {
@@ -491,7 +528,7 @@ export class MacFiles {
         const hour = Math.floor(this.now() / 3_600_000), key = `${me.id}/${hour}`;
         const held = this.reservedTransferInput.get(key) ?? 0;
         if (this.transferUsed(me, 'inBytes', hour) + held + length > TRANSFER_HOURLY.inBytes)
-            error(429, 'transfer_quota', 'Cloud file transfer limit reached for this hour');
+            this.hourlyLimit('inBytes', hour);
         this.reservedTransferInput.set(key, held + length);
         let received = 0;
         return {
@@ -544,7 +581,7 @@ export class MacFiles {
                 total += b.bytes;
             }
             if (total !== length - end) error(400, 'invalid', 'Import batch byte count differs');
-            this.transferQuota(me, 'blobs', list.length);
+            this.transferQuota(me, 'blobs', list.length, undefined, r.core.file);
             offset = end;
             for (const b of list) {
                 const conn = this.conn(this.edit(me)), id = randomUUID();
@@ -636,7 +673,7 @@ export class MacFiles {
                     return json(400, { code: 'invalid', message: 'A file needs a uuid and name' });
                 if (this.db.sql.exec('SELECT 1 FROM files WHERE id=? UNION SELECT 1 FROM documents WHERE doc=?', id, id).toArray().length)
                     return json(409, { code: 'conflict', message: 'File id is taken' });
-                if (b.importing === true) this.transferQuota(me, 'starts', 1);
+                if (b.importing === true) this.transferQuota(me, 'starts', 1, undefined, id);
                 this.db.transactionSync(() => {
                     this.db.sql.exec("INSERT INTO files VALUES(?,?,?,?,?,?)", id, b.name, b.importing === true ? 'importing' : 'live', me.id, new Date(this.now()).toISOString(), new Date(this.now()).toISOString());
                     if (b.importing === true && b.transfer === true)
@@ -653,7 +690,10 @@ export class MacFiles {
             const blobBatch = sub === 'blob-batch' && method === 'POST';
             const importBatch = (sub === 'import/blobs' && method === 'PUT') || (method === 'POST' && ['import/actions', 'import/comments'].includes(sub));
             const importUpload = isImportUpload(sub, method);
-            if (blobBatch || importBatch || importUpload) this.transferQuota(me, 'requests', 1);
+            // Every request a move makes skips the per-minute limit (host.ts) and counts here, against the file's import.
+            const importing = this.transferImportState(file, me) === 'importing' ? file : undefined;
+            if (blobBatch || importBatch || importUpload || (this.isTransferRequest(file, sub, method, me) && !(method === 'DELETE' && sub === 'import')))
+                this.transferQuota(me, 'requests', 1, undefined, importing);
             const row = this.row(file, me);
             const batchImport = this.db.sql.exec('SELECT 1 FROM file_transfer_imports WHERE file=?', file).toArray().length > 0;
             touched = file;
@@ -756,7 +796,7 @@ export class MacFiles {
                         if (!Array.isArray(actions) || !actions.length || actions.length > 40 ||
                             actions.some(a => !Array.isArray(a?.ops) || !a.ops.length || a.ops.length > 100))
                             return json(400, { code: 'invalid', message: 'Invalid batch of import actions' });
-                        this.transferQuota(editor, 'ops', actions.reduce((total, a) => total + a.ops.length, 0));
+                        this.transferQuota(editor, 'ops', actions.reduce((total, a) => total + a.ops.length, 0), undefined, file);
                         for (const a of actions) {
                             const out = this.bounded(r, () => r.core.submit({ ...this.conn(editor), ...peer() }, { type: 'actions', epoch: 1, actions: [a] }, 0, true));
                             const refused = out.replies.find(m => m.type === 'reject' || m.type === 'error');
@@ -769,7 +809,7 @@ export class MacFiles {
                         const ops: OpEnvelope[] = b?.ops;
                         if (!Array.isArray(ops) || !ops.length || ops.length > 1000)
                             return json(400, { code: 'invalid', message: 'Invalid batch of imported comments' });
-                        this.transferQuota(editor, 'ops', ops.length);
+                        this.transferQuota(editor, 'ops', ops.length, undefined, file);
                         const voting = supportsPrivateVoteViews(caps);
                         for (let i = 0; i < ops.length; i += LIMITS.opsPerMessage) {
                             const batch = ops.slice(i, i + LIMITS.opsPerMessage);
@@ -785,6 +825,7 @@ export class MacFiles {
                     if (batchImport && (b?.seq !== seq || b?.epoch !== epoch || b?.commentsSeq !== r.comments.sequence()))
                         return json(409, { code: 'file_changed', message: 'The Cloud file changed during verification' });
                     this.db.sql.exec("UPDATE files SET state='live' WHERE id=?", file);
+                    this.db.sql.exec('DELETE FROM file_transfer_charges WHERE file=?', file);
                     r.leases.clear();
                     return json(200, { ok: true });
                 } finally { this.activeImports.delete(file); }
@@ -844,7 +885,7 @@ export class MacFiles {
                 const b = await body();
                 this.edit(me);
                 this.capacity(b.bytes);
-                if (importUpload) this.transferQuota(me, 'blobs', 1);
+                if (importUpload) this.transferQuota(me, 'blobs', 1, undefined, file);
                 const id = randomUUID();
                 reserveUpload(r.core, this.ledger, this.conn(me), { ...b, id });
                 return json(201, { id });
@@ -1039,7 +1080,9 @@ export class MacFiles {
         }
         catch (e) {
             const x = e as any;
-            return json(x.status ?? (x instanceof UploadError ? x.code === 'forbidden' ? 403 : x.code === 'quota' ? 429 : 400 : 500), { code: x.code ?? 'server', message: x.message });
+            if (Number.isSafeInteger(x.retryAfterSec) && !res.headersSent) res.setHeader('retry-after', String(x.retryAfterSec));
+            return json(x.status ?? (x instanceof UploadError ? x.code === 'forbidden' ? 403 : x.code === 'quota' ? 429 : 400 : 500),
+                { code: x.code ?? 'server', message: x.message, ...(x.limit && { limit: x.limit }), ...(Number.isSafeInteger(x.retryAfterSec) && { retryAfterSec: x.retryAfterSec }) });
         }
         finally {
             if (activeImportUpload) this.activeImports.delete(activeImportUpload);

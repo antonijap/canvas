@@ -525,7 +525,15 @@ export class CloudHost {
       if (st !== 429 && p === "/v1/members" && parseSecret("ccd", this.bearer(req))) return json(403, { code: "forbidden", message: "No access to this Cloud" });
       return json(st, { code: c, message: m });
     }
-    if (!transfer && !this.team.allowMessage(me.device)) return json(429, { code: "quota", message: "Too many requests in one minute" });
+    // A move's own requests (its import, reading back what it sent, and its cleanup) skip the per-minute limit: the
+    // hourly transfer budget and the storage cap bound them instead (MacFiles.route).
+    const fileId = /^\/v1\/files\/([0-9a-f-]{36})\//.exec(p)?.[1];
+    const moving = transfer || (fileId !== undefined && this.files.isTransferRequest(fileId, fileRoute, method, me));
+    if (!moving && !this.team.allowMessage(me.device)) {
+      const retryAfterSec = this.team.messageRetrySec(me.device);
+      res.setHeader("retry-after", String(retryAfterSec));
+      return json(429, { code: "quota", limit: "minute", retryAfterSec, message: `Too many requests in one minute. Try again in ${retryAfterSec} s.` });
+    }
     if (await this.files.route(req, res, url, me, () => this.body(req, 1024 * 1024, me.device))) return;
     if (p === "/v1/info" && method === "GET") return json(200, { protocol: PROTOCOL_VERSION, filesProtocol: FILES_PROTOCOL, server: SERVER_VERSION, capabilities: ["comments", "hosted", "files", FILE_TRANSFER, FILE_TRANSFER_PARTS, EXTENDED_BLOB_PATHS, WHITEBOARD, ...voteRoomCapabilities(true), PER_VOTE_DESIGN], hostId: this.hostId() } as ServerInfo);
     if (p === "/v1/members" && method === "GET") return json(200, this.people().filter(p => p.devices.length).map(p => ({ id: p.id, name: p.label, role: p.role })));

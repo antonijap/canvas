@@ -25,6 +25,20 @@ extension CloudMove {
     }
 
 
+    /// The toast for a move to a Cloud that failed. The server's `moveError` names the file, the cause, how much
+    /// uploaded and when to try again; without it a limit still says which one, and anything else the general line.
+    static func failureText(_ result: [String: Any], name: String, single: Bool) -> String {
+        if let line = result["moveError"] as? String, !line.isEmpty { return line }
+        let code = result["code"] as? String ?? ""
+        let error = (result["error"] as? String).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) } ?? ""
+        if ["vote_history", "move_pending", "update_move_host"].contains(code), !error.isEmpty { return error }
+        if ["quota", "transfer_quota"].contains(code), !error.isEmpty {
+            return "Could not move \u{201C}\(name)\u{201D}: \(error). Your local file is kept."
+        }
+        return CloudFilesText.problem(code: code,
+            fallback: single ? "Could not move the file. Your local copy is kept." : "Could not move \(name). Its local copy is kept.")
+    }
+
     /// The packages a new move takes: one already on its way stays with its own move.
     static func notMoving(_ packages: [URL], moving: Set<String>) -> [URL] {
         packages.filter { !moving.contains($0.path) }
