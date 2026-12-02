@@ -123,7 +123,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     const e = j?.error;
     if (e && typeof e === "object") throw new ToolError(String(e.code ?? "failed"), String(e.message ?? "request failed"), e.hint);
     const code = String(j?.code ?? (r.status === 404 ? "not_found" : r.status === 409 ? "stale_revision" : r.status === 400 || r.status === 422 ? "invalid" : "failed"));
-    throw new ToolError(WIDGET_CODES[code] ?? code, String(e ?? `HTTP ${r.status}`), j?.retryAfterSec ? `Try again in ${j.retryAfterSec}s.` : undefined);
+    throw new ToolError(WIDGET_CODES[code] ?? code, String(j?.moveError ?? e ?? `HTTP ${r.status}`), j?.retryAfterSec ? `Try again in ${j.retryAfterSec}s.` : undefined);
   }
   if (j && typeof j === "object") seeBoot(j.boot);
   return j as T;

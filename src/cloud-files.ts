@@ -1025,7 +1025,7 @@ async function downloadCloudFile(cloud: string, id: string, target: unknown, mov
             try { closeSession(source, session, true); }
             catch (error) { fileEvents.problem?.((error as Error).message); }
         }
-        return { file: fs.realpathSync(visible), verified: true, moved: true };
+        return { file: fs.realpathSync(visible), verified: true, moved: true, source };
     } finally {
         if (stage) {
             try { if (!keepStage) fs.rmSync(stage, { recursive: true, force: true }); }
@@ -1217,7 +1217,7 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
                     session.importing = false;
                     session.initialConnect = connect(session);
                 }));
-                return out(200, moved);
+                return out(200, { ...moved, source });
             } catch (caught) {
                 let error = caught;
                 fileEvents.problem?.((error as Error).message);

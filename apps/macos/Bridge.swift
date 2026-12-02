@@ -172,6 +172,27 @@ final class BridgeClient {
       guard model.openFiles.contains(file) else { throw BridgeError(code: "not_found", message: "\(file) is not an open tab") }
       model.close(file)
       return ["closed": true, "file": file, "current": model.currentFile as Any? ?? NSNull()]
+    case "files.moved":
+      // An agent moved a file (MCP move_to_cloud / move_to_local): Home drops the old path, the moved file joins
+      // Recents, and a tab that showed the file shows the moved one.
+      guard let from = args["from"] as? String, !from.isEmpty, let to = args["to"] as? String, !to.isEmpty else {
+        throw BridgeError(code: "invalid", message: "files.moved needs from and to")
+      }
+      let package = { (p: String) -> String in
+        var url = URL(fileURLWithPath: p).standardizedFileURL
+        if url.lastPathComponent == "document.json" { url.deleteLastPathComponent() }
+        return url.resolvingSymlinksInPath().path
+      }
+      let gone = package(from), home = HomeStore.shared
+      var forgotten = 0
+      for file in Set(model.openFiles + home.recents.map(\.path)) where package(file) == gone {
+        model.close(file)
+        home.remove(file)
+        forgotten += 1
+      }
+      home.touch(to)
+      if args["open"] as? Bool == true { model.openQuietly(to) }
+      return ["forgotten": forgotten, "file": to]
     case "theme.get":
       return themeInfo
     case "theme.set":
