@@ -27,6 +27,8 @@ const SHA = /^[0-9a-f]{64}$/;
 const GB = 1024 ** 3;
 // Four maximum-size files per hour, eight starts and bounded DB work. Reads have a separate budget.
 const TRANSFER_HOURLY = { starts: 8, inBytes: 4 * GB, outBytes: 12 * GB, blobs: 32_768, ops: 100_000, requests: 1_200 };
+// Failed or cancelled moves given back their start, per person and hour (refundTransfer).
+const REFUNDED_DISCARDS_PER_HOUR = 16;
 const BATCH_DOWNLOADS_PER_PERSON = 2;
 const BATCH_DOWNLOADS_TOTAL = 32;
 const BATCH_DOWNLOAD_IDLE_MS = 15_000;
@@ -178,7 +180,7 @@ export class MacFiles {
         this.objects = new DiskObjects(path.join(root, 'objects'), bytes => this.capacity(bytes), delta => { this.usedBytes += delta; });
         db.sql.exec(`CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,name TEXT NOT NULL,state TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)`);
         db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_usage(person TEXT, hour INTEGER, kind TEXT, used INTEGER, PRIMARY KEY(person,hour,kind))");
-        // What each unfinished import took from its person's hourly counts: given back when the import is discarded.
+        // The start each unfinished import took from its person's hourly count: given back when the import is discarded.
         db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_charges(file TEXT, person TEXT, hour INTEGER, kind TEXT, used INTEGER, PRIMARY KEY(file,person,hour,kind))");
         db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_moves(file TEXT PRIMARY KEY, token TEXT NOT NULL)");
         db.sql.exec("CREATE TABLE IF NOT EXISTS file_transfer_imports(file TEXT PRIMARY KEY, source_visible INTEGER NOT NULL DEFAULT 0)");
@@ -226,12 +228,18 @@ export class MacFiles {
         this.db.sql.exec('DELETE FROM files WHERE id=?', file);
         this.refundTransfer(file);
     }
-    /** A failed or cancelled move gives back the starts, requests, blobs and ops it took. Bytes stay counted: they
-     * bound what repeated tries can send. */
+    /** A failed or cancelled move gives back its start, so a few failures do not lock a person out for the hour.
+     * Requests, blobs, ops and bytes stay counted, and at most REFUNDED_DISCARDS_PER_HOUR starts come back an hour:
+     * a loop of starting and discarding imports still meets the limits. */
     private refundTransfer(file: string) {
+        const hour = Math.floor(this.now() / 3_600_000);
         this.db.transactionSync(() => {
-            for (const c of this.db.sql.exec<{ person: string; hour: number; kind: string; used: number }>('SELECT person,hour,kind,used FROM file_transfer_charges WHERE file=?', file).toArray())
-                this.db.sql.exec('UPDATE file_transfer_usage SET used=MAX(0,used-?) WHERE person=? AND hour=? AND kind=?', c.used, c.person, c.hour, c.kind);
+            for (const c of this.db.sql.exec<{ person: string; hour: number; used: number }>("SELECT person,hour,used FROM file_transfer_charges WHERE file=? AND kind='starts'", file).toArray()) {
+                const refunded = this.db.sql.exec<{ used: number }>("SELECT used FROM file_transfer_usage WHERE person=? AND hour=? AND kind='refunds'", c.person, hour).toArray()[0]?.used ?? 0;
+                if (refunded >= REFUNDED_DISCARDS_PER_HOUR) continue;
+                this.db.sql.exec("UPDATE file_transfer_usage SET used=MAX(0,used-?) WHERE person=? AND hour=? AND kind='starts'", c.used, c.person, c.hour);
+                this.db.sql.exec("INSERT INTO file_transfer_usage VALUES(?,?,'refunds',1) ON CONFLICT(person,hour,kind) DO UPDATE SET used=used+1", c.person, hour);
+            }
             this.db.sql.exec('DELETE FROM file_transfer_charges WHERE file=?', file);
         });
     }
@@ -506,7 +514,7 @@ export class MacFiles {
             const used = this.transferUsed(me, kind, hour);
             if (used + amount > TRANSFER_HOURLY[kind]) this.hourlyLimit(kind, hour);
             this.db.sql.exec('INSERT INTO file_transfer_usage VALUES(?,?,?,?) ON CONFLICT(person,hour,kind) DO UPDATE SET used=used+excluded.used', me.id, hour, kind, amount);
-            if (file && kind !== 'inBytes' && kind !== 'outBytes')
+            if (file && kind === 'starts')
                 this.db.sql.exec('INSERT INTO file_transfer_charges VALUES(?,?,?,?,?) ON CONFLICT(file,person,hour,kind) DO UPDATE SET used=used+excluded.used', file, me.id, hour, kind, amount);
         });
     }
@@ -690,10 +698,9 @@ export class MacFiles {
             const blobBatch = sub === 'blob-batch' && method === 'POST';
             const importBatch = (sub === 'import/blobs' && method === 'PUT') || (method === 'POST' && ['import/actions', 'import/comments'].includes(sub));
             const importUpload = isImportUpload(sub, method);
-            // Every request a move makes skips the per-minute limit (host.ts) and counts here, against the file's import.
-            const importing = this.transferImportState(file, me) === 'importing' ? file : undefined;
-            if (blobBatch || importBatch || importUpload || (this.isTransferRequest(file, sub, method, me) && !(method === 'DELETE' && sub === 'import')))
-                this.transferQuota(me, 'requests', 1, undefined, importing);
+            // Every request a move makes, its cleanup included, skips the per-minute limit (host.ts) and counts here.
+            if (blobBatch || importBatch || importUpload || this.isTransferRequest(file, sub, method, me))
+                this.transferQuota(me, 'requests', 1);
             const row = this.row(file, me);
             const batchImport = this.db.sql.exec('SELECT 1 FROM file_transfer_imports WHERE file=?', file).toArray().length > 0;
             touched = file;

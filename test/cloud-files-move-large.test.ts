@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { ROOT, startServer, type Scratch } from '../qa/lib.ts';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=', 'base64');
@@ -28,6 +29,22 @@ const call = async (base: string, route: string, body?: unknown) => {
     });
     return { status: response.status, j: await response.json() as any };
 };
+/** The host's hourly transfer counts, by kind, summed over people. */
+function usage(): Record<string, number> {
+    const find = (dir: string): string | undefined => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+            const p = path.join(dir, e.name);
+            if (e.isFile() && e.name === 'team.sqlite' && fs.existsSync(path.join(dir, 'files'))) return p;
+            if (e.isDirectory()) { const f = find(p); if (f) return f; }
+        }
+    };
+    const db = new DatabaseSync(find(path.join(root, 'host'))!, { readOnly: true });
+    try {
+        const out: Record<string, number> = {};
+        for (const row of db.prepare('SELECT kind, SUM(used) AS used FROM file_transfer_usage GROUP BY kind').all() as { kind: string; used: number }[]) out[row.kind] = row.used;
+        return out;
+    } finally { db.close(); }
+}
 const move = (pkg: string) => call(client.base, '/api/cloud/files/move?file=' + encodeURIComponent(pkg), { cloud });
 
 before(async () => {
@@ -80,6 +97,8 @@ test('a move with 250 media files on 130 boards goes through at once, without me
     const doc = JSON.parse(fs.readFileSync(path.join(moved.j.file, 'document.json'), 'utf8'));
     assert.equal(doc.children.length, 130);
     assert.equal(fs.readdirSync(path.join(moved.j.file, 'media')).filter(f => f.endsWith('.png')).length, 250);
+    const used = usage();
+    assert.ok(used.requests < 300 && used.ops < 5_000 && used.blobs === 250, `well inside the hourly budget: ${JSON.stringify(used)}`);
 });
 
 test('duplicate layer ids are renamed during the move and references keep their layer', async () => {
@@ -128,11 +147,16 @@ test('a file the Cloud cannot store is named in the refusal and the local file s
     fs.rmSync(pkg, { recursive: true });
 });
 
-test('failed moves do not use up the hourly move budget', async () => {
-    // Deeper than a Cloud keeps: the host refuses the import after the move started.
+// Deeper than a Cloud keeps: the host refuses the import after the move started.
+const deepDoc = () => {
     let deep: any = { type: 'frame', id: 'd0', x: 0, y: 0, width: 10, height: 10, children: [] };
     const top = deep;
     for (let i = 1; i < 300; i++) { const next = { type: 'frame', id: `d${i}`, x: 0, y: 0, width: 10, height: 10, children: [] }; deep.children.push(next); deep = next; }
+    return top;
+};
+test('failed moves do not use up the hourly move budget, but their requests and ops stay counted', async () => {
+    const top = deepDoc();
+    const before = usage();
     for (let attempt = 0; attempt < 9; attempt++) {
         const pkg = makePackage(`Deep ${attempt}`, { children: [top] });
         const failed = await move(pkg);
@@ -140,6 +164,25 @@ test('failed moves do not use up the hourly move budget', async () => {
         assert.doesNotMatch(failed.j.error, /hour/, `attempt ${attempt + 1} fails on the file, not the hourly limit: ${failed.j.error}`);
         fs.rmSync(pkg, { recursive: true });
     }
+    const failed = usage();
+    assert.equal(failed.starts, before.starts, 'failed moves give their starts back');
+    assert.ok(failed.requests > before.requests + 9, 'their requests, the cleanup included, stay counted');
+    assert.ok(failed.ops > before.ops, 'their ops stay counted');
     const moved = await move(makePackage('Small', { children: [board('s', 0)] }));
     assert.equal(moved.status, 200, JSON.stringify(moved.j));
+});
+
+test('starting and discarding imports in a loop stops being refunded after a few an hour', async () => {
+    const top = deepDoc();
+    // 4 moves went through before and 9 failed ones were refunded; refunds stop at 16 an hour, so after 7 more the
+    // starts count again and the 8-an-hour limit is reached.
+    assert.equal(usage().starts, 4);
+    let last: any;
+    for (let attempt = 0; attempt < 20; attempt++) {
+        const pkg = makePackage(`Loop ${attempt}`, { children: [top] });
+        last = await move(pkg);
+        fs.rmSync(pkg, { recursive: true });
+    }
+    assert.equal(usage().starts, 8, JSON.stringify(usage()));
+    assert.match(last.j.error, /8 moves started/);
 });
