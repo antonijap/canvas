@@ -19,7 +19,7 @@ function fake(over: Partial<ShareDeps> & { shares?: any[]; cloudflare?: boolean;
   const shares = over.shares ?? [];
   const deps: ShareDeps = {
     fileOf: (f) => (f === "/x/file.canvas" || f === FILE ? { docFile: "/x/file.canvas", cloud: `canvas-cloud://${"1".repeat(8)}-1111-4111-8111-111111111111`, id: FILE, title: "Brand" } : null),
-    boards: () => [{ id: "B1", page: "p1", pageLabel: "Flows" }, { id: "B2", page: "p1", pageLabel: "Flows" }],
+    boards: () => [{ id: "B1", page: "p1", pageLabel: "Flows", name: "Home" }, { id: "B2", page: "p1", pageLabel: "Flows", name: "Checkout" }],
     async call(_c, method, path, body: any) {
       calls.push({ method, path, body: body instanceof Uint8Array ? `png:${body.length}` : body });
       if (method === "GET" && path.endsWith("/shares")) return shares;
@@ -45,10 +45,10 @@ function fake(over: Partial<ShareDeps> & { shares?: any[]; cloudflare?: boolean;
 }
 const existing = (over: object = {}) => ({ id: SID, file: FILE, title: "Brand", mode: "link", gen: 1, expiresAt: null, comments: true, liveVersion: 2, created: "2026-12-01T00:00:00Z", updatedAt: null, url: `${ORIGIN}/s/${SID}`, guestThreads: 0, ...over });
 
-test("a first publish asks the app for exactly {file, mode, boards, expiresDays, comments}", async () => {
+test("a first publish asks the app for exactly {file, mode, boards, expiresDays, comments}, shown with the file's title, its page and the board names", async () => {
   const f = fake();
   const r = await publish({ file: "/x/file.canvas", mode: "link" }, f.deps);
-  assert.deepEqual(f.confirms, [{ action: "publish", params: { file: FILE, mode: "link", boards: ["B1", "B2"], expiresDays: null, comments: true } }]);
+  assert.deepEqual(f.confirms, [{ action: "publish", params: { file: FILE, mode: "link", boards: ["B1", "B2"], expiresDays: null, comments: true, title: "Brand", pages: ["Flows"], boardNames: ["Home", "Checkout"] } }]);
   assert.deepEqual(r, { url: `${ORIGIN}/s/${SID}`, mode: "link", version: 3 });
 });
 

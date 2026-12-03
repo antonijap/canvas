@@ -226,6 +226,18 @@ test("removing a member sends a JSON body with its content type, which the Worke
   } finally { Cl.testHooks.confirm = undefined; }
 });
 
+test("invite and removal approvals name the installation they act on", async () => {
+  await addCf();
+  const seen: { action: string; params: any }[] = [];
+  Cl.testHooks.confirm = async (action: any, params: any) => { seen.push({ action, params }); return { ok: true }; };
+  try {
+    answer = (c) => c.url.endsWith("/v1/admin/invites") ? json({ personId: "p2", code: CODE, expiresAt: "2026-12-06T00:00:00.000Z" }) : json({ ok: true });
+    await post("/api/cloud/cloudflare/invite", { hostId: HOST, label: "ben@studio.test" });
+    await post("/api/cloud/cloudflare/remove", { hostId: HOST, personId: "p2" });
+    assert.deepEqual(seen.map((c) => [c.action, c.params.installId]), [["invite", HOST], ["remove-member", HOST]]);
+  } finally { Cl.testHooks.confirm = undefined; }
+});
+
 // ---- moving a file in ----
 
 const INFO = (limits: object) => ({ protocol: 1, filesProtocol: 4, server: "1.0.0", hostId: HOST, capabilities: ["comments", "hosted", "files", "file-transfer-v1", "file-transfer-parts", "extended-blob-paths", "whiteboard"], limits });

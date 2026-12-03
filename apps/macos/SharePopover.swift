@@ -62,8 +62,7 @@ final class ShareController: ObservableObject {
         guard let t = ShareLogic.target(file: model.currentFile, clouds: model.prefs.clouds), draft.access != .private else { return }
         let boards = includedBoards(model)
         let params: [String: Any] = ["file": t.id, "mode": draft.access.rawValue, "boards": boards, "expiresDays": expiryValue(draft), "comments": draft.comments]
-        var body: [String: Any] = ["file": t.id, "mode": draft.access.rawValue, "comments": draft.comments, "expiresDays": expiryValue(draft)]
-        if !draft.excluded.isEmpty { body["scope"] = ["boards": boards] }
+        let body = ShareLogic.publishBody(fileId: t.id, mode: draft.access.rawValue, comments: draft.comments, expiresDays: expiryValue(draft), boards: boards)
         guard stagePassword(fileId: t.id) else { return }
         send(model, path: "api/share/publish", body: body, action: "publish", params: params, done: "Link ready") { [self] in
             // The password waited under the file; it belongs to the share now.
@@ -78,8 +77,7 @@ final class ShareController: ObservableObject {
         guard let t = ShareLogic.target(file: model.currentFile, clouds: model.prefs.clouds) else { return }
         let boards = includedBoards(model)
         let params: [String: Any] = ["file": t.id, "mode": state.mode.rawValue, "boards": boards, "expiresDays": expiryValue(ShareDraft(from: state)), "comments": state.comments]
-        var body: [String: Any] = ["file": t.id, "mode": state.mode.rawValue, "comments": state.comments, "expiresDays": expiryValue(ShareDraft(from: state))]
-        if !draft.excluded.isEmpty { body["scope"] = ["boards": boards] }
+        let body = ShareLogic.publishBody(fileId: t.id, mode: state.mode.rawValue, comments: state.comments, expiresDays: expiryValue(ShareDraft(from: state)), boards: boards)
         send(model, path: "api/share/update", body: body, action: "update-link", params: params, done: "Link updated") {}
     }
 

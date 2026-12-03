@@ -33,7 +33,7 @@ export interface ShareDeps {
   /** A path or a Cloud file id to the cached package, the Cloud and the file id; null when it is not a Cloud file. */
   fileOf(file: string): { docFile: string; cloud: string; id: string; title: string } | null;
   /** The boards of a page (the first page when none is named) or exactly the named boards, with the page each is on. */
-  boards(docFile: string, scope?: { page?: string; boards?: string[] }): { id: string; page: string; pageLabel: string }[];
+  boards(docFile: string, scope?: { page?: string; boards?: string[] }): { id: string; page: string; pageLabel: string; name?: string }[];
   /** A request to the Cloud: JSON in and out, or PNG bytes in. Throws with .status and .message on a refusal. */
   call(cloud: string, method: string, path: string, body?: unknown): Promise<any>;
   origin(cloud: string): Promise<string | null>;
@@ -144,7 +144,11 @@ export async function publish(body: Record<string, any>, d: ShareDeps) {
   let share = await currentShare(c, d);
   const comments = want.comments ?? share?.comments ?? true;
   const expiresDays = want.expiresDays !== undefined ? want.expiresDays : null;
-  await approve(share ? "update-link" : "publish", paramsFor(c, want.mode, boards.map((b) => b.id), expiresDays, comments), d);
+  // The dialog names the file, its page and the boards, so a wrong page never hides behind the same board count.
+  await approve(share ? "update-link" : "publish", {
+    ...paramsFor(c, want.mode, boards.map((b) => b.id), expiresDays, comments),
+    title: c.title, pages: [...new Set(boards.map((b) => b.pageLabel))], boardNames: boards.map((b) => b.name ?? b.id),
+  }, d);
   let pwAccount: string | null = null, password: string | null = null;
   if (want.mode === "password") {
     pwAccount = (share && keychainAccount("sharePw", share.id)) || keychainAccount("sharePwPending", c.id);

@@ -1059,7 +1059,7 @@ async function cloudflarePost(p: string, body: Record<string, unknown>): Promise
         const label = text(body.label, 120), role = text(body.role, 20) || undefined;
         if (!label) return [400, { error: "label is required" }];
         if (role && !["editor", "commenter", "viewer"].includes(role)) return [400, { error: "role must be editor, commenter or viewer" }];
-        const ok = await (testHooks.confirm ?? confirmInApp)("invite", { host: rec ? new URL(rec.origin).host : hostId, label, ...(role ? { role } : {}) });
+        const ok = await (testHooks.confirm ?? confirmInApp)("invite", { host: rec ? new URL(rec.origin).host : hostId, installId: hostId, label, ...(role ? { role } : {}) });
         if (!ok.ok) return [ok.code === "needs_app" ? 409 : 403, { error: ok.message, code: ok.code, message: ok.message }];
         const r = await request(hostedUrl(hostId), "/v1/admin/invites", { method: "POST", body: { label, ...(role ? { role } : {}) } });
         if (r.fail) return [failStatus(r.fail), { error: WHY[r.fail] ?? "Could not reach the Cloud.", code: r.fail }];
@@ -1072,7 +1072,7 @@ async function cloudflarePost(p: string, body: Record<string, unknown>): Promise
         const personId = text(body.personId, 64);
         if (!personId) return [400, { error: "personId is required" }];
         const rec = Cfi.installedRecord(hostId);
-        const ok = await (testHooks.confirm ?? confirmInApp)("remove-member", { host: rec ? new URL(rec.origin).host : hostId, personId });
+        const ok = await (testHooks.confirm ?? confirmInApp)("remove-member", { host: rec ? new URL(rec.origin).host : hostId, installId: hostId, personId });
         if (!ok.ok) return [ok.code === "needs_app" ? 409 : 403, { error: ok.message, code: ok.code, message: ok.message }];
         const r = await request(hostedUrl(hostId), `/v1/admin/people/${encodeURIComponent(personId)}`, { method: "DELETE", body: {} });
         if (r.fail) return [failStatus(r.fail), { error: WHY[r.fail] ?? "Could not reach the Cloud.", code: r.fail }];

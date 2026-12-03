@@ -368,20 +368,21 @@ function expandedNodeAt(s: Snapshot, id: string) {
 const bridgeCtx: BridgeCtx = { snapOf: (file) => watched(resolveDocPath(file)), nodeAt, prime };
 
 /** The boards a share link publishes: the named boards, else a page's (the first when none is named), each with its page. */
-function shareBoards(file: string, scope?: { page?: string; boards?: string[] }): { id: string; page: string; pageLabel: string }[] {
+function shareBoards(file: string, scope?: { page?: string; boards?: string[] }): { id: string; page: string; pageLabel: string; name: string }[] {
   const docFile = resolveDocPath(file);
   const snap = watched(docFile);
   const all = snap.boards.map((b) => b.id);
+  const names = new Map(snap.boards.map((b) => [b.id, b.name]));
   const view = listPages(docFile, () => all);
   const pages = view.pages.map((p) => ({ id: p.id, label: p.name, boards: view.implicit ? all : p.boards.filter((b) => all.includes(b)) }));
   if (Array.isArray(scope?.boards) && scope!.boards!.length) {
     return scope!.boards!.filter((b) => typeof b === "string" && all.includes(b)).map((b) => {
       const pg = pages.find((p) => p.boards.includes(b)) ?? pages[0];
-      return { id: b, page: pg?.id ?? "page-1", pageLabel: pg?.label ?? "Page 1" };
+      return { id: b, page: pg?.id ?? "page-1", pageLabel: pg?.label ?? "Page 1", name: names.get(b) ?? b };
     });
   }
   const pg = pages.find((p) => p.id === scope?.page) ?? pages[0];
-  return (pg?.boards ?? all).map((b) => ({ id: b, page: pg?.id ?? "page-1", pageLabel: pg?.label ?? "Page 1" }));
+  return (pg?.boards ?? all).map((b) => ({ id: b, page: pg?.id ?? "page-1", pageLabel: pg?.label ?? "Page 1", name: names.get(b) ?? b }));
 }
 const shareDeps = (port: () => number) => defaultShareDeps(shareBoards, port);
 

@@ -15,7 +15,7 @@ struct ShareLogicTests {
     }
 
     static func main() {
-        secret(); canon(); intents(); target(); buttons(); texts(); keychain()
+        secret(); canon(); intents(); cloudIntents(); publishBody(); target(); buttons(); texts(); keychain()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -66,6 +66,36 @@ struct ShareLogicTests {
         check(!s.consume(action: "publish", params: params, now: t0.addingTimeInterval(1_000_000)), "an empty store approves nothing")
         s.record(action: "publish", params: params, now: t0.addingTimeInterval(100))
         check(!s.consume(action: "publish", params: params, now: t0), "an intent from the future is not trusted")
+    }
+
+    static func cloudIntents() {
+        var s = ShareIntentStore()
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let a = "6f1c1b6e-2f0a-4b53-9d0e-7c1a2b3c4d5e", b = "7a2d2c7f-3a1b-4c64-8e1f-8d2b3c4d5e6f"
+        s.record(action: "uninstall", params: CloudIntent.of(installId: a, host: "canvas-cloud://\(a)"), now: t0)
+        // What Node sends for an uninstall (src/cloudflare-install.ts): account and host for the words, the installation bound.
+        check(!s.consume(action: "uninstall", params: ["account": "Studio", "host": "other.workers.dev", "installId": b], now: t0.addingTimeInterval(1)),
+              "an uninstall intent for one Cloud does not approve another's")
+        check(s.consume(action: "uninstall", params: ["account": "Studio", "host": "canvas-cloud-abc234.studio.workers.dev", "installId": a], now: t0.addingTimeInterval(1)),
+              "it approves its own")
+        s.record(action: "install", params: CloudIntent.install(accountId: "0123456789abcdef0123456789abcdef", account: "Studio", plan: "free"), now: t0)
+        check(!s.consume(action: "install", params: ["account": "Studio", "accountId": "fedcba9876543210fedcba9876543210", "plan": "free"], now: t0.addingTimeInterval(1)),
+              "an install intent for one account does not approve another of the same name")
+        check(s.consume(action: "install", params: ["account": "Studio", "accountId": "0123456789abcdef0123456789abcdef", "plan": "free"], now: t0.addingTimeInterval(1)),
+              "it approves its own account")
+    }
+
+    static func publishBody() {
+        let body = ShareLogic.publishBody(fileId: file, mode: "link", comments: true, expiresDays: NSNull(), boards: ["b1", "b2"])
+        check((body["scope"] as? [String: Any])?["boards"] as? [String] == ["b1", "b2"], "the boards chosen are always sent, all of them too")
+        var s = ShareIntentStore()
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let params: [String: Any] = ["file": file, "mode": "link", "boards": ["b1"], "expiresDays": 7, "comments": false]
+        s.record(action: "publish", params: params, now: t0)
+        var shown = params; shown["title"] = "Plan"; shown["pages"] = ["Flows"]; shown["boardNames"] = ["Home"]
+        check(s.consume(action: "publish", params: shown, now: t0.addingTimeInterval(1)), "the page and board names Node adds for the dialog do not change the match")
+        let d = ShareApprovalText.detail(shown)
+        check(d.contains("File: Plan") && d.contains("Page: Flows") && d.contains("Boards: 1 (Home)"), "the dialog names the file, the page and the boards: \(d)")
     }
 
     static func target() {

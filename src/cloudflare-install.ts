@@ -267,7 +267,7 @@ export async function install(req: CfInstallRequest, d: Deps, deviceName = "This
     };
     rec.plan = plan;
     if (plan !== "free") rec.planAckAt = d.now().toISOString();
-    const ok = await d.confirm("install", { account: account.name, plan });
+    const ok = await d.confirm("install", { account: account.name, accountId: account.id, plan });
     if (!ok.ok) throw new InstallError(ok.code === "needs_app" ? 409 : 403, ok.code, ok.message);
     saveRecord(rec);
     progress.set(req.nonce, rec.installId);
@@ -389,7 +389,7 @@ export function update(hostId: string, nonce: string | undefined, d: Deps): Prom
       const b = loadBundle(d.bundleDir);
       await checkIdentity(rec, api); // before anything is asked or changed
       const plan = await api.plan(rec.accountId);
-      const ok = await d.confirm("update", { account: rec.accountName, host: new URL(rec.origin).host, plan });
+      const ok = await d.confirm("update", { account: rec.accountName, host: new URL(rec.origin).host, installId: rec.installId, plan });
       if (!ok.ok) throw new InstallError(ok.code === "needs_app" ? 409 : 403, ok.code, ok.message);
       rec.plan = plan;
       const r = await api.upload(rec.accountId, rec.scriptName, uploadForm(metadata(b, rec, { update: true }), b.manifest, b.files));
@@ -408,7 +408,7 @@ export function repairOwner(hostId: string, nonce: string | undefined, d: Deps, 
     try {
       const { rec, api } = await load(hostId, nonce, d);
       await checkIdentity(rec, api);
-      const ok = await d.confirm("repair", { account: rec.accountName, host: new URL(rec.origin).host });
+      const ok = await d.confirm("repair", { account: rec.accountName, host: new URL(rec.origin).host, installId: rec.installId });
       if (!ok.ok) throw new InstallError(ok.code === "needs_app" ? 409 : 403, ok.code, ok.message);
       const next = newSecret("ccd");
       const gen = rec.ownerGen + 1;
@@ -448,7 +448,7 @@ export function uninstall(hostId: string, nonce: string | undefined, d: Deps): P
           saveRecord(rec);
         } else await checkIdentity(rec, api);
       }
-      const ok = await d.confirm("uninstall", { account: rec.accountName, host: new URL(rec.origin).host });
+      const ok = await d.confirm("uninstall", { account: rec.accountName, host: new URL(rec.origin).host, installId: rec.installId });
       if (!ok.ok) throw new InstallError(ok.code === "needs_app" ? 409 : 403, ok.code, ok.message);
       const warnings: string[] = [];
       if (!resuming) { rec.journal.push({ step: "uninstall:begin", at: d.now().toISOString() }); saveRecord(rec); }

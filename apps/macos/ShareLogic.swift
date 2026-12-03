@@ -73,8 +73,9 @@ enum ApprovalCanon {
 /// exact parameters it names (the display-only context fields aside).
 struct ShareIntentStore {
     static let lifetime: TimeInterval = 30
-    /// Fields Node adds for the dialog's wording; they do not change what is done.
-    static let displayOnly: Set<String> = ["title", "account", "host"]
+    /// Fields Node adds for the dialog's wording; they do not change what is done. The installation (installId) and the
+    /// Cloudflare account (accountId) are not among them: an intent matches only the Cloud it was made for.
+    static let displayOnly: Set<String> = ["title", "account", "host", "pages", "boardNames"]
     private var intents: [(key: String, at: Date)] = []
 
     static func key(action: String, params: [String: Any]) -> String {
@@ -93,6 +94,18 @@ struct ShareIntentStore {
         guard let i = intents.firstIndex(where: { $0.key == k }) else { return false }
         intents.remove(at: i)
         return true
+    }
+}
+
+/// The intent parameters for an action on a Cloudflare Cloud, with the same binding fields Node sends
+/// (src/cloudflare-install.ts and src/cloud.ts): the installation for update, repair, uninstall, invite and remove,
+/// the Cloudflare account for an install.
+enum CloudIntent {
+    static func of(installId: String, host: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+        extra.merging(["installId": installId.lowercased(), "host": host]) { $1 }
+    }
+    static func install(accountId: String, account: String, plan: String) -> [String: Any] {
+        ["accountId": accountId, "account": account, "plan": plan]
     }
 }
 
@@ -124,7 +137,11 @@ enum ShareApprovalText {
         if let v = params["mode"] as? String {
             lines.append("Who can open it: " + (ShareAccess(rawValue: v)?.title ?? v))
         }
-        if let v = params["boards"] as? [Any] { lines.append("Boards: \(v.count)") }
+        if let v = params["pages"] as? [String], !v.isEmpty { lines.append((v.count == 1 ? "Page: " : "Pages: ") + v.joined(separator: ", ")) }
+        if let v = params["boards"] as? [Any] {
+            let names = (params["boardNames"] as? [String] ?? []).filter { !$0.isEmpty }
+            lines.append("Boards: \(v.count)" + (names.isEmpty ? "" : " (" + names.prefix(12).joined(separator: ", ") + (names.count > 12 ? ", and more" : "") + ")"))
+        }
         if params.keys.contains("expiresDays") {
             lines.append("Expires: " + ((params["expiresDays"] as? Int).map { "in \($0) days" } ?? "never"))
         }
@@ -220,6 +237,12 @@ struct ShareDraft: Equatable {
 enum ShareLogic {
     static let disabledTip = "Move this file to a Cloudflare Cloud to share a link"
     static let shareTip = "Share a link"
+
+    /// The body of a publish or an update: the boards chosen always go as the scope, so the server publishes exactly
+    /// them (never its default page) and asks approval for exactly them.
+    static func publishBody(fileId: String, mode: String, comments: Bool, expiresDays: Any, boards: [String]) -> [String: Any] {
+        ["file": fileId, "mode": mode, "comments": comments, "expiresDays": expiresDays, "scope": ["boards": boards]]
+    }
 
     /// The Cloudflare Cloud a file lives in (its package sits in that Cloud's cache), and the file's id there.
     static func target(file: String?, clouds: [CloudEntry]) -> (cloud: CloudEntry, id: String)? {

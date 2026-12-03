@@ -134,7 +134,7 @@ test("Deny and needs_app change nothing in the account", async () => {
   assert.equal(cf.uploads.length, 0);
   assert.ok(!cf.log.some((l) => /^(PUT|POST|DELETE)/.test(l)), cf.log.join("\n"));
   assert.equal(confirms[0].action, "install");
-  assert.deepEqual(confirms[0].params, { account: "Studio", plan: "free" });
+  assert.deepEqual(confirms[0].params, { account: "Studio", accountId: ACCOUNT, plan: "free" });
 });
 
 test("a token without the Workers permission is refused before anything is changed", async () => {
@@ -397,6 +397,15 @@ test("an interrupted upload whose name now belongs to another installation is re
   script.bindings = script.bindings.map((b: any) => b.name === "INSTALL_ID" ? { ...b, text: "00000000-0000-4000-8000-000000000000" } : b);
   await assert.rejects(Inst.install(req(), deps({ fetch: f as typeof fetch })), (e: any) => e.code === "changed_outside");
   assert.equal(cf.uploads.length, 1, "not uploaded over");
+});
+
+test("every approval names the installation or the account it acts on, so it cannot approve another Cloud's", async () => {
+  const r = await installed();
+  assert.equal(confirms.find((c) => c.action === "install")!.params.accountId, ACCOUNT);
+  await Inst.update(r.hostId, undefined, deps());
+  await Inst.repairOwner(r.hostId, undefined, deps());
+  await Inst.uninstall(r.hostId, undefined, deps());
+  for (const action of ["update", "repair", "uninstall"]) assert.equal(confirms.find((c) => c.action === action)!.params.installId, r.hostId, action);
 });
 
 test("two updates at once run one after the other", async () => {

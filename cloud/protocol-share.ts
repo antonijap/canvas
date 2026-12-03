@@ -503,6 +503,13 @@ export type ApprovalAction =
 export interface ApprovalParams {
   account?: string;
   host?: string;
+  /** The installation an action on a Cloud acts on, and the Cloudflare account an install goes into: bound into the
+   * hash and into the app's intent, so an approval for one Cloud never answers a request for another. */
+  installId?: Uuid;
+  accountId?: string;
+  /** Shown only: the page labels and board names being published, so two pages with the same count look different. */
+  pages?: string[];
+  boardNames?: string[];
   file?: Uuid;
   title?: string;
   mode?: ShareMode;

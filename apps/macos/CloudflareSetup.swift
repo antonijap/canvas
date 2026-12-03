@@ -89,7 +89,7 @@ final class CloudflareSetupModel: ObservableObject {
         problem = nil
         progress = ("Starting", 0.02)
         // Pressing Install is the approval of exactly this install (Bridge.swift share.confirm).
-        ShareIntents.record(action: "install", params: ["plan": account.plan.rawValue, "account": account.name])
+        ShareIntents.record(action: "install", params: CloudIntent.install(accountId: account.id, account: account.name, plan: account.plan.rawValue))
         let poll = Task { await watch(model) }
         let (status, j) = await CloudAccount.post(model, APP_CF.install,
                                                    CloudflareSetupLogic.installBody(account: account, acknowledged: acknowledged, subdomainTyped: subdomain).merging(["nonce": nonce]) { $1 },
@@ -324,7 +324,7 @@ final class CloudflareHosts: ObservableObject {
     /// Update the Worker; the person approves it in the dialog or by pressing the button (an intent for it).
     func update(_ model: CanvasModel, _ e: CloudEntry) {
         guard let id = e.hostId, working.insert(id).inserted else { return }
-        ShareIntents.record(action: "update", params: ["host": e.url, "plan": info(e).plan.rawValue])
+        ShareIntents.record(action: "update", params: CloudIntent.of(installId: id, host: e.url, ["plan": info(e).plan.rawValue]))
         Task {
             let (status, j) = await CloudAccount.post(model, APP_CF.update, ["hostId": id], timeout: 600)
             working.remove(id)
@@ -337,7 +337,7 @@ final class CloudflareHosts: ObservableObject {
     func invite(_ model: CanvasModel, _ e: CloudEntry, label: String) {
         let who = label.trimmingCharacters(in: .whitespaces)
         guard !who.isEmpty, let id = e.hostId else { return }
-        ShareIntents.record(action: "invite", params: ["label": who, "host": e.url])
+        ShareIntents.record(action: "invite", params: CloudIntent.of(installId: id, host: e.url, ["label": who]))
         Task {
             let (status, j) = await CloudAccount.post(model, APP_CF.invite, ["hostId": id, "label": who])
             if status == 200, let link = j["link"] as? String {
@@ -358,7 +358,7 @@ final class CloudflareHosts: ObservableObject {
             guard await SettingsWindow.shared.cloudPrompt.ask(on: parent, title: "Remove \(person.label)",
                     message: "Their Macs lose access to \(HomeLogic.cloudName(e)) now. Comments they already have stay on their Macs.",
                     button: "Remove", role: .destructive) != nil else { return }
-            ShareIntents.record(action: "remove-member", params: ["personId": person.id, "host": e.url])
+            ShareIntents.record(action: "remove-member", params: CloudIntent.of(installId: id, host: e.url, ["personId": person.id]))
             let (status, j) = await CloudAccount.post(model, APP_CF.remove, ["hostId": id, "personId": person.id])
             if status != 200 { model.flash(ShareLogic.problem(code: j["code"] as? String, message: j["message"] as? String ?? j["error"] as? String), level: "error") }
             await refresh(model, e)
@@ -374,7 +374,7 @@ final class CloudflareHosts: ObservableObject {
             guard await SettingsWindow.shared.cloudPrompt.ask(on: parent, title: "Remove \(name) from Cloudflare",
                     message: CloudflareSetupLogic.removeText(name: name), button: "Remove", role: .destructive) != nil,
                   working.insert(id).inserted else { return }
-            ShareIntents.record(action: "uninstall", params: ["host": e.url])
+            ShareIntents.record(action: "uninstall", params: CloudIntent.of(installId: id, host: e.url))
             let (status, j) = await CloudAccount.post(model, APP_CF.uninstall, ["hostId": id], timeout: 300)
             working.remove(id)
             guard status == 200 else {
