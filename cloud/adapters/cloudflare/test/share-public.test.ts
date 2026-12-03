@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runInDurableObject } from "cloudflare:test";
 import type { LayerBox, ShareData } from "../../../protocol-share.ts";
 import { newShareId } from "../../../protocol-share.ts";
 import { board, createShare, E, limiter, newFile, ok, ORIGIN, ownerCall, publicCall, publish, shareStub, team } from "./share-helpers.ts";
@@ -70,6 +71,18 @@ describe("one 404 for every refusal", () => {
       expect(await r.text()).toBe(body);
       expect(HEADERS.map(h => r.headers.get(h))).toEqual(HEADERS.map(h => unknown.headers.get(h)));
     }
+  });
+
+  it("keeps nothing in storage for an unknown link, whatever is asked of it", async () => {
+    const id = newShareId();
+    for (const path of [`/s/${id}`, `/s/${id}/data`, `/s/${id}/v/1/b/0.png`, `/s/${id}/v/1/l/0`]) expect((await publicCall(path)).status).toBe(404);
+    const stub = shareStub(id);
+    expect(await stub.unlock("guess")).toMatchObject({ ok: false });
+    expect(await stub.revocation()).toEqual({ state: "live" });
+    expect(await stub.unlockAttempts()).toBe(0);
+    const tables = await runInDurableObject(stub, (_s, state) =>
+      state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\'").one().n);
+    expect(tables).toBe(0);
   });
 
   it("refuses a cookie from before a password change with the same 404", async () => {

@@ -47,14 +47,19 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
   private readonly sql: SqlStorage;
   /** Public hits not yet written to `counters` (flushed every 50). */
   private hits = 0;
+  /** Whether this share's tables exist. An id never created (any well-formed id a stranger tries) keeps no storage:
+   * every read answers as unknown from a read-only probe, and only create() makes the tables. */
+  private ready: boolean;
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.migrate();
+    this.ready = this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").toArray().length > 0;
+    if (this.ready) this.migrate();
   }
 
   private migrate() {
+    this.ready = true;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS meta (k INTEGER PRIMARY KEY CHECK (k = 1), id TEXT NOT NULL, file TEXT NOT NULL,
         title TEXT NOT NULL, mode TEXT NOT NULL, gen INTEGER NOT NULL, expires_at INTEGER, comments_on INTEGER NOT NULL,
@@ -83,13 +88,13 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
   // ---------- reading state ----------
 
   private caps(): CloudLimits { return capsFor(this.env); }
-  private meta(): Meta | null { return this.sql.exec<Meta>("SELECT * FROM meta").toArray()[0] ?? null; }
+  private meta(): Meta | null { return this.ready ? this.sql.exec<Meta>("SELECT * FROM meta").toArray()[0] ?? null : null; }
   /** The share while it is not revoked. */
   private live(): Meta | null { const m = this.meta(); return m && m.revoked === null ? m : null; }
   private team() { return this.env.TEAM.getByName("team"); }
   private room(file: string) { return this.env.ROOM.getByName(file); }
-  private password(): StoredPassword | null { return this.sql.exec<StoredPassword>("SELECT salt, verifier, iterations FROM pw").toArray()[0] ?? null; }
-  private count(day: string, kind: string) { return this.sql.exec<{ n: number }>("SELECT n FROM counters WHERE day = ? AND kind = ?", day, kind).toArray()[0]?.n ?? 0; }
+  private password(): StoredPassword | null { return !this.ready ? null : this.sql.exec<StoredPassword>("SELECT salt, verifier, iterations FROM pw").toArray()[0] ?? null; }
+  private count(day: string, kind: string) { return !this.ready ? 0 : this.sql.exec<{ n: number }>("SELECT n FROM counters WHERE day = ? AND kind = ?", day, kind).toArray()[0]?.n ?? 0; }
   private bump(day: string, kind: string, by: number) {
     this.sql.exec("INSERT INTO counters (day, kind, n) VALUES (?, ?, ?) ON CONFLICT (day, kind) DO UPDATE SET n = n + excluded.n", day, kind, by);
   }
@@ -120,6 +125,7 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
   }
 
   async alarm() {
+    if (!this.ready) return;
     const now = Date.now();
     const due = this.sql.exec<{ kind: string }>("SELECT kind FROM alarm_due WHERE at <= ?", now).toArray().map(r => r.kind);
     for (const kind of due) this.sql.exec("DELETE FROM alarm_due WHERE kind = ?", kind);
@@ -139,6 +145,7 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
     if (!isShareId(meta.id) || !UUID.test(meta.file) || !text(meta.title, 200) || !MODES.includes(meta.mode) ||
       typeof meta.comments !== "boolean" || !expiresOk(meta.expiresDays) || !text(meta.by, 200)) return fail("invalid", 400, "Share fields are not valid");
     if (this.meta() || this.tombstone()) return fail("conflict", 409, "Share exists");
+    this.migrate();
     const now = Date.now();
     this.sql.exec(`INSERT INTO meta (k, id, file, title, mode, gen, expires_at, comments_on, live_version, next_v, created, updated, revoked, by)
       VALUES (1, ?, ?, ?, ?, 1, ?, ?, NULL, 1, ?, NULL, NULL, ?)`,
@@ -335,11 +342,12 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
 
   // ---------- stop sharing (v5.1 #2) ----------
 
-  private tombstone(): { at: number; gen: number } | null { return this.sql.exec<{ at: number; gen: number }>("SELECT at, gen FROM tomb").toArray()[0] ?? null; }
+  private tombstone(): { at: number; gen: number } | null { return !this.ready ? null : this.sql.exec<{ at: number; gen: number }>("SELECT at, gen FROM tomb").toArray()[0] ?? null; }
 
   async revocation(): Promise<ShareRevocation> {
     const tomb = this.tombstone();
     if (tomb) return { state: "revoked", at: iso(tomb.at)!, gen: tomb.gen };
+    if (!this.ready) return { state: "live" };
     const r = this.sql.exec<Revoking>("SELECT * FROM revocation").toArray()[0];
     if (!r) return { state: "live" };
     return { state: "revoking", since: iso(r.since)!, gen: r.gen, steps: { share: true, room: !!r.room, team: !!r.team }, attempts: r.attempts, nextAt: iso(r.next_at)! };
@@ -497,6 +505,7 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
 
   /** How many unlock attempts this hour has counted. */
   async unlockAttempts(): Promise<number> {
+    if (!this.ready) return 0;
     return this.sql.exec<{ n: number }>("SELECT n FROM unlock_attempts WHERE hour = ?", Math.floor(Date.now() / HOUR)).toArray()[0]?.n ?? 0;
   }
 
