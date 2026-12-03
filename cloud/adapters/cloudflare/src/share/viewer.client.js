@@ -143,7 +143,7 @@
     groups.forEach(function (g) {
       var label = el("div", "page-label", g.label);
       label.style.left = "0px";
-      label.style.top = y + "px";
+      label.style.top = (y + LABEL_SPACE - 12) + "px";
       world.appendChild(label);
       y += LABEL_SPACE;
       var x = 0, rowH = 0;
@@ -181,6 +181,7 @@
 
   function apply() {
     world.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.k + ")";
+    world.style.setProperty("--inv", String(1 / view.k));
     zoomLabel.textContent = Math.round(view.k * 100) + "%";
     placeComposer();
     lazyCheck();
