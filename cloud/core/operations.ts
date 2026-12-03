@@ -1,15 +1,24 @@
-import { applyStandaloneTimer, timerExpired, applyOp, canonicalMentions, checkEnvelope, isVoteOp, isUuid, LIMITS, mayApply, UPDATE_VOTE_CLIENT } from "../protocol.ts";
-import type { Applied, Author, OpEnvelope, Rejected, Role, StandaloneTimer, Thread, TimerOp, Vote, VoteDesign, VoteOp } from "../protocol.ts";
+import { applyStandaloneTimer, timerExpired, applyOp, canonicalMentions, checkAnchor, checkEnvelope, isVoteOp, isUuid, LIMITS, mayApply, UPDATE_VOTE_CLIENT } from "../protocol.ts";
+import type { Applied, Author, ErrorCode, Op, OpEnvelope, Rejected, Role, StandaloneTimer, Thread, TimerOp, Vote, VoteDesign, VoteOp } from "../protocol.ts";
+import { cleanGuestBody, cleanGuestName, isGuestNonce, isShareId, uuidFromHash, type GuestReceipt, type GuestThreadInput } from "../protocol-share.ts";
 import { forgetAnonymousBallots, projectVotes, voteTotals, readVoteTopology, updateRoomVote, voteDesignForTopology, type StoredVote, type VoteTopology } from "./votes.ts";
 import { initializeRoom } from "./room-schema.ts";
 import type { SqlStore } from "./sql.ts";
 
-/** Who sends ops. `id` only on a Cloud hosted on a Mac (its person id; the email there is a label). */
-export interface Identity { email: string; name: string; id?: string }
+/**
+ * Who sends ops. `id` only on a Cloud hosted on a Mac (its person id; the email there is a label). `guest` marks a share
+ * link's guest; guests reach a room only through submitGuest, never submit.
+ */
+export interface Identity { email: string; name: string; id?: string; guest?: true }
+
+export type GuestResult =
+  | { ok: true; receipt: GuestReceipt; entries: Applied[] }
+  | { ok: false; code: ErrorCode; message: string };
 
 interface OpRow {
-  seq: number; op_id: string; by_email: string; by_name: string; by_id?: string | null; at: string; op_json: string;
+  seq: number; op_id: string; by_email: string; by_name: string; by_id?: string | null; by_guest?: string | null; at: string; op_json: string;
 }
+const guestAuthor = (name: string, shareId: string): Author => ({ name, guest: true, id: "guest:" + shareId });
 export interface OpResult {
   acks: { opId: string; seq: number }[];
   rejected: Rejected[];
@@ -68,7 +77,9 @@ export class Operations {
     const first = this.storage.sql.exec<{ seq: number }>("SELECT COALESCE(MIN(seq), 0) AS seq FROM ops").one().seq;
     if (since < first - 1) return null;
     return this.storage.sql.exec<OpRow & Record<string, string | number>>("SELECT * FROM ops WHERE seq > ? ORDER BY seq", since).toArray().map(row => ({
-      seq: row.seq, opId: row.op_id, by: { email: row.by_email, name: row.by_name, ...(row.by_id ? { id: String(row.by_id) } : {}) }, at: row.at, op: JSON.parse(row.op_json),
+      seq: row.seq, opId: row.op_id,
+      by: row.by_guest ? guestAuthor(row.by_name, String(row.by_guest)) : { email: row.by_email, name: row.by_name, ...(row.by_id ? { id: String(row.by_id) } : {}) },
+      at: row.at, op: JSON.parse(row.op_json),
     }));
   }
   setVoteDesign(input: unknown): boolean {
@@ -239,7 +250,7 @@ export class Operations {
       const opId = typeof rawId === "string" ? rawId : "";
       const reject = (code: Rejected["code"], message: string) => result.rejected.push({ opId, code, message });
       if (index >= allowance) { reject("quota", "Too many ops in one minute"); continue; }
-      if (!role) { reject("forbidden", "Permission removed"); continue; }
+      if (!role || me.guest) { reject("forbidden", "Permission removed"); continue; }
       const invalid = checkEnvelope(value);
       if (invalid) { reject("invalid", invalid); continue; }
       const envelope = value as OpEnvelope;
@@ -289,5 +300,51 @@ export class Operations {
       });
     }
     return result;
+  }
+  /**
+   * A share link's guest comment: always a fresh thread with one comment, never an op on an existing thread. The op id,
+   * thread id and comment id all derive from (shareId, nonce), so a retried POST is a no-op that answers the same
+   * receipt. The caller (the Room) has already checked the share's access and generation.
+   */
+  async submitGuest(doc: string, input: GuestThreadInput): Promise<GuestResult> {
+    const invalid = (message: string): GuestResult => ({ ok: false, code: "invalid", message });
+    if (!isUuid(doc)) return invalid("doc is not a uuid");
+    if (!input || typeof input !== "object") return invalid("not an object");
+    const { shareId, nonce, anchor } = input;
+    if (!isShareId(shareId)) return invalid("share id is malformed");
+    if (!isGuestNonce(nonce)) return invalid("nonce is malformed");
+    const name = cleanGuestName(input.name);
+    if (!name) return invalid("name is empty or too long");
+    const body = cleanGuestBody(input.body);
+    if (!body) return invalid("body is empty or too long");
+    const badAnchor = checkAnchor(anchor);
+    if (badAnchor) return invalid(badAnchor);
+    const [opId, thread, comment] = await Promise.all([
+      uuidFromHash(shareId, nonce), uuidFromHash(shareId, nonce + ":thread"), uuidFromHash(shareId, nonce + ":comment")]);
+    const at = new Date(this.now()).toISOString();
+    const by = guestAuthor(name, shareId);
+    const op: Op = { kind: "thread.create", thread, anchor: { ...anchor }, comment, body };
+    return this.storage.transactionSync((): GuestResult => {
+      const sql = this.storage.sql;
+      const prior = sql.exec<{ seq: number }>("SELECT seq FROM op_receipts WHERE op_id = ?", opId).toArray()[0];
+      if (prior) return { ok: true, receipt: { thread, comment, seq: prior.seq }, entries: [] };
+      if (sql.exec("SELECT 1 AS one FROM threads WHERE id = ?", thread).toArray().length ||
+        sql.exec("SELECT 1 AS one FROM comment_threads WHERE comment_id = ?", comment).toArray().length)
+        return { ok: false, code: "conflict", message: "thread exists" };
+      if (sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM threads").one().count >= LIMITS.threadsPerDoc)
+        return { ok: false, code: "quota", message: "Document has too many threads" };
+      const threads: Thread[] = [];
+      const conflict = applyOp(threads, doc, op, by, at);
+      if (conflict) return { ok: false, code: "conflict", message: conflict };
+      const json = JSON.stringify(threads[0]), opJson = JSON.stringify(op);
+      const usage = sql.exec<{ bytes: number }>("SELECT bytes FROM room_usage WHERE id = 1").one().bytes;
+      if (usage + size(json) + size(opJson) + size(opId) + 8 > DOCUMENT_BYTES) return { ok: false, code: "quota", message: "Document storage quota exceeded" };
+      sql.exec("INSERT INTO threads (id, json) VALUES (?, ?)", thread, json);
+      sql.exec("INSERT INTO comment_threads (comment_id, thread_id) VALUES (?, ?)", comment, thread);
+      const seq = sql.exec<{ seq: number }>("INSERT INTO ops (op_id, by_email, by_name, by_guest, at, op_json) VALUES (?, '', ?, ?, ?, ?) RETURNING seq",
+        opId, name, shareId, at, opJson).one().seq;
+      sql.exec("DELETE FROM ops WHERE seq < ?", seq - HISTORY_OPS + 1);
+      return { ok: true, receipt: { thread, comment, seq }, entries: [{ seq, opId, by, at, op }] };
+    });
   }
 }

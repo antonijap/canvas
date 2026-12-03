@@ -36,7 +36,7 @@ it("rejects the 20 MiB JSON quota atomically, counting UTF-8 bytes", async () =>
   await runInDurableObject(bindings.ROOM.getByName(doc), (_instance, state) => {
     const json = JSON.stringify("é".repeat(512 * 1024 - 64));
     state.storage.transactionSync(() => {
-      for (let i = 2; i <= 21; i++) state.storage.sql.exec("INSERT INTO ops VALUES (?, ?, ?, ?, ?, ?)", i, `seed-${i}`, owner, "owner", new Date().toISOString(), json);
+      for (let i = 2; i <= 21; i++) state.storage.sql.exec("INSERT INTO ops (seq, op_id, by_email, by_name, at, op_json) VALUES (?, ?, ?, ?, ?, ?)", i, `seed-${i}`, owner, "owner", new Date().toISOString(), json);
     });
   });
   const op = envelope(doc);
@@ -50,7 +50,7 @@ it("prunes to 10000 ops while preserving increasing sequence numbers", async () 
   await post(doc, [envelope(doc)]);
   await runInDurableObject(bindings.ROOM.getByName(doc), (_instance, state) => {
     state.storage.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 2 UNION ALL SELECT x+1 FROM n WHERE x<10000)
-      INSERT INTO ops SELECT x, 'seed-' || x, ?, 'owner', ?, '{}' FROM n`, owner, new Date().toISOString());
+      INSERT INTO ops (seq, op_id, by_email, by_name, at, op_json) SELECT x, 'seed-' || x, ?, 'owner', ?, '{}' FROM n`, owner, new Date().toISOString());
   });
   expect((await post(doc, [envelope(doc)])).acks[0].seq).toBe(10001);
   await runInDurableObject(bindings.ROOM.getByName(doc), (_instance, state) => {
@@ -74,7 +74,7 @@ it("backfills legacy comments and byte totals once, and compacts old history on 
     for (const table of ["ops", "threads"]) for (const action of ["insert", "update", "delete"]) state.storage.sql.exec(`DROP TRIGGER IF EXISTS ${table}_bytes_${action}`);
     state.storage.sql.exec("DROP TRIGGER IF EXISTS ops_receipt_insert; DROP TABLE IF EXISTS op_receipts; DROP TABLE IF EXISTS comment_threads; DROP TABLE IF EXISTS room_usage");
     state.storage.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 2 UNION ALL SELECT x+1 FROM n WHERE x<10001)
-      INSERT INTO ops SELECT x, 'seed-' || x, ?, 'owner', ?, '{}' FROM n`, owner, new Date().toISOString());
+      INSERT INTO ops (seq, op_id, by_email, by_name, at, op_json) SELECT x, 'seed-' || x, ?, 'owner', ?, '{}' FROM n`, owner, new Date().toISOString());
     new Operations(state.storage);
     expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM ops").one()).toEqual({ n: 10000 });
     expect(state.storage.sql.exec("SELECT comment_id FROM comment_threads").one()).toEqual({ comment_id: comment });
@@ -103,7 +103,7 @@ it("acknowledges a pruned op's original sequence without reverting newer edits",
   await post(doc, [first, edit, envelope(doc, { kind: "comment.edit", comment, body: "new edit" })]);
   await runInDurableObject(bindings.ROOM.getByName(doc), (_instance, state) => {
     state.storage.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 4 UNION ALL SELECT x+1 FROM n WHERE x<10001)
-      INSERT INTO ops SELECT x, 'seed-' || x, ?, 'owner', ?, '{}' FROM n`, owner, new Date().toISOString());
+      INSERT INTO ops (seq, op_id, by_email, by_name, at, op_json) SELECT x, 'seed-' || x, ?, 'owner', ?, '{}' FROM n`, owner, new Date().toISOString());
   });
   expect((await post(doc, [envelope(doc)])).acks[0].seq).toBe(10002);
   expect((await post(doc, [edit])).acks).toEqual([{ opId: edit.opId, seq: 2 }]);

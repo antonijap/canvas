@@ -47,6 +47,11 @@ export interface Author {
   id?: string;
   /** An agent (Claude Code, Codex) wrote it through MCP, not a person. Set by whoever records the comment. */
   agent?: boolean;
+  /**
+   * A guest on a share link wrote it (cloud/protocol-share.ts): `id` is "guest:<shareId>" and the name is what they typed,
+   * unverified. Only the server sets it. Additive: an older side shows the name.
+   */
+  guest?: true;
 }
 
 /**
@@ -233,6 +238,8 @@ export interface ServerInfo {
   /** The server template's version, e.g. "0.1.0". */
   server: string;
   capabilities: string[];
+  /** A Cloudflare Cloud's caps, so the app refuses early with the exact one. */
+  limits?: import("./protocol-share.ts").CloudLimits;
 }
 
 /** A people rule (owner only: GET and PUT /v1/people). An email rule beats a domain rule; a deny beats any role. */

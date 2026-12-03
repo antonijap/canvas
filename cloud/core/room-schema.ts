@@ -19,6 +19,9 @@ export function initializeRoom(storage: SqlStore): void {
       CREATE TABLE IF NOT EXISTS room_usage (id INTEGER PRIMARY KEY CHECK (id = 1), bytes INTEGER NOT NULL)`);
     if (!sql.exec("SELECT 1 FROM pragma_table_info('vote_designs') WHERE name = 'scoped'").toArray().length)
       sql.exec("ALTER TABLE vote_designs ADD COLUMN scoped INTEGER NOT NULL DEFAULT 0");
+    // A guest's share id on ops a share link posted (Operations.submitGuest). Added to older rooms in place.
+    if (!sql.exec("SELECT 1 FROM pragma_table_info('ops') WHERE name = 'by_guest'").toArray().length)
+      sql.exec("ALTER TABLE ops ADD COLUMN by_guest TEXT");
     if (!sql.exec("SELECT 1 FROM room_usage WHERE id = 1").toArray().length) {
       sql.exec(`INSERT OR IGNORE INTO op_receipts SELECT op_id, seq FROM ops;
         INSERT INTO comment_threads (comment_id, thread_id)

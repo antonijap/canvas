@@ -1,0 +1,368 @@
+// The share-link and Cloudflare Cloud contract shared by the Canvas app (src/), the shell (apps/macos, by hand) and the
+// Worker (cloud/adapters/cloudflare). Plain types, constants and pure helpers. No node:* imports, no Buffer: it runs
+// in Node and in workerd.
+
+import type { Anchor, Iso, Uuid } from "./protocol.ts";
+
+// ---------- ids ----------
+
+/** A share id: 16 random bytes (128 bits) as 22 base64url characters. It is the only secret in a link URL. */
+export const SHARE_ID = /^[A-Za-z0-9_-]{22}$/;
+/** An installation id: the Cloud's address is canvas-cloud://<installId>. */
+export const INSTALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A guest's per-comment nonce, made by the viewer page; the same nonce twice is one comment. */
+export const GUEST_NONCE = /^[A-Za-z0-9_-]{16,64}$/;
+/** An opaque layer id in a published version (l1..lN), fresh for every version. */
+export const LAYER_ID = /^l[1-9][0-9]{0,5}$/;
+
+export const isShareId = (s: unknown): s is string => typeof s === "string" && SHARE_ID.test(s);
+export const isInstallId = (s: unknown): s is string => typeof s === "string" && INSTALL_ID.test(s);
+export const isGuestNonce = (s: unknown): s is string => typeof s === "string" && GUEST_NONCE.test(s);
+
+const base64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+export function newShareId(): string {
+  return base64url(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+/**
+ * A stable UUID for one guest comment: the first 16 bytes of SHA-256("canvas-guest\0" + shareId + "\0" + nonce), with
+ * the RFC 9562 version 8 and variant bits set. The Room uses it as the op id, so a retried POST is a no-op.
+ */
+export async function uuidFromHash(shareId: string, nonce: string): Promise<Uuid> {
+  const input = new TextEncoder().encode(`canvas-guest\u0000${shareId}\u0000${nonce}`);
+  const b = new Uint8Array(await crypto.subtle.digest("SHA-256", input)).slice(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x80;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// ---------- origins and invites ----------
+
+const CF_ORIGIN = /^https:\/\/([a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.workers\.dev)\/?$/;
+
+/** A Worker's origin, "https://<script>.<subdomain>.workers.dev", or null. No path, port, query or user. Custom domains are out of v1. */
+export function cleanCfOrigin(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 200) return null;
+  const m = CF_ORIGIN.exec(raw);
+  return m ? `https://${m[1]}` : null;
+}
+
+/** canvas://cloud/join?v=2&host=<installId>&o=<origin>&code=ccj_…&name=… : an invite to a Cloudflare Cloud. */
+export interface InviteV2 { name: string; hostId: string; origin: string; code: string }
+
+const JOIN_CODE = /^ccj_[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/;
+const cleanName = (raw: string, max: number) =>
+  raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+
+export function formatInviteV2(inv: InviteV2): string {
+  const q = new URLSearchParams({ v: "2", host: inv.hostId, o: inv.origin, code: inv.code, name: inv.name });
+  return `canvas://cloud/join?${q}`;
+}
+
+export function parseInviteV2(raw: unknown): InviteV2 | null {
+  if (typeof raw !== "string" || raw.length > 8192) return null;
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { return null; }
+  if (u.protocol !== "canvas:" || u.host !== "cloud" || u.pathname !== "/join") return null;
+  const q = u.searchParams;
+  if (q.get("v") !== "2") return null;
+  const hostId = (q.get("host") ?? "").toLowerCase();
+  const origin = cleanCfOrigin(q.get("o") ?? "");
+  const code = q.get("code") ?? "";
+  if (!isInstallId(hostId) || !origin || !JOIN_CODE.test(code)) return null;
+  return { name: cleanName(q.get("name") ?? "", 60) || "Cloud", hostId, origin, code };
+}
+
+// ---------- guest text ----------
+
+const GUEST_NAME_CHARS = 60;
+const GUEST_BODY_CHARS = 2000;
+
+/** A guest's display name: one line, controls and bidi marks removed, trimmed, at most 60 characters. Null when empty or longer. */
+export function cleanGuestName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim();
+  return name && name.length <= GUEST_NAME_CHARS ? name : null;
+}
+
+/** A guest's comment: plain text, line breaks kept, other controls and bidi marks removed, trimmed, at most 2,000 characters. */
+export function cleanGuestBody(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const body = raw.replace(/\r\n?/g, "\n").replace(/\t/g, " ")
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, "")
+    .replace(/[^\S\n]+\n/g, "\n").trim();
+  return body && body.length <= GUEST_BODY_CHARS ? body : null;
+}
+
+// ---------- caps ----------
+
+/** What a Cloudflare Cloud refuses past. Served as ServerInfo.limits; the app checks before it uploads. MB are binary. */
+export interface CloudLimits {
+  plan: "free" | "paid";
+  assetBytes: number;
+  fontBytes: number;
+  shaderBytes: number;
+  /** One file, all its blobs. */
+  fileBytes: number;
+  /** The whole Cloud. */
+  storageBytes: number;
+  partBytes: number;
+  jsonBytes: number;
+  opsJsonBytes: number;
+  /** The blob-batch answer is streamed up to this size. */
+  blobBatchBytes: number;
+  /** One board's snapshot JSON, uncompressed; one board in memory at a time. */
+  snapshotJsonBytes: number;
+  /** Upload bytes in flight per Room. */
+  uploadInFlightBytes: number;
+  files: number;
+  people: number;
+  devicesPerPerson: number;
+  roomSockets: number;
+  liveShares: number;
+  boardsPerShare: number;
+  pngBytes: number;
+  pngSide: number;
+  /** One version, all its PNGs. */
+  publishBytes: number;
+  /** Every share's live and staged versions together. */
+  allSharesBytes: number;
+  layerBoxesPerBoard: number;
+  layersJsonBytes: number;
+  stagedVersionMs: number;
+  guestName: number;
+  guestBody: number;
+  guestThreadsPerShare: number;
+  guestThreadsPerShareDay: number;
+  /** Rate-limit bindings, per IP per `periodSec`. */
+  rate: { comment: number; view: number; unlock: number; auth: number; periodSec: number };
+  /** Counted in the Share DO before any hashing. */
+  unlockPerShareHour: number;
+  /** Public requests per UTC day, leased from the Team in blocks of publicLeaseBlock. */
+  publicPerDay: number;
+  publicLeaseBlock: number;
+  /** Past publicPerDay: Free pauses until 00:00 UTC ("busy"), Paid answers 503. */
+  publicExhausted: "busy" | "503";
+  /** Worker limits.cpu_ms (Paid only). */
+  cpuMs?: number;
+}
+
+const MB = 1024 * 1024;
+const shared = () => ({
+  assetBytes: 25 * MB, fontBytes: 10 * MB, shaderBytes: 1 * MB,
+  partBytes: 8 * MB, jsonBytes: 1 * MB, opsJsonBytes: 8 * MB, blobBatchBytes: 24 * MB, snapshotJsonBytes: 16 * MB,
+  uploadInFlightBytes: 48 * MB,
+  files: 500, people: 50, devicesPerPerson: 5, roomSockets: 64,
+  liveShares: 50, boardsPerShare: 40, pngBytes: 6 * MB, pngSide: 4096, publishBytes: 40 * MB, allSharesBytes: 500 * MB,
+  layerBoxesPerBoard: 5000, layersJsonBytes: 1 * MB, stagedVersionMs: 3600_000,
+  guestName: GUEST_NAME_CHARS, guestBody: GUEST_BODY_CHARS, guestThreadsPerShare: 300, guestThreadsPerShareDay: 100,
+  rate: { comment: 6, view: 300, unlock: 5, auth: 30, periodSec: 60 },
+  unlockPerShareHour: 30, publicLeaseBlock: 500,
+});
+
+/** The defaults the installer passes as the CAPS binding. They fail closed: no partial write past a cap. */
+export const CF_LIMITS: { readonly free: CloudLimits; readonly paid: CloudLimits } = {
+  free: { ...shared(), plan: "free", fileBytes: 250 * MB, storageBytes: 2048 * MB, publicPerDay: 40_000, publicExhausted: "busy" },
+  paid: { ...shared(), plan: "paid", fileBytes: 500 * MB, storageBytes: 4096 * MB, publicPerDay: 100_000, publicExhausted: "503", cpuMs: 50 },
+};
+
+/** The API token's permission groups for the prefilled token page. Confirm against GET /user/tokens/permission_groups. */
+export const PERMISSION_KEYS: readonly { key: string; type: "edit" | "read"; optional?: true }[] = [
+  { key: "workers_scripts", type: "edit" },
+  { key: "turnstile_sites", type: "edit", optional: true },
+  { key: "billing", type: "read", optional: true },
+];
+
+// ---------- shares ----------
+
+export type ShareMode = "private" | "link" | "password";
+export type ExpiresDays = 7 | 30 | null;
+
+/** A file's share as the owner sees it. Never carries a password or a verifier. */
+export interface ShareInfo {
+  id: string;
+  file: Uuid;
+  title: string;
+  mode: ShareMode;
+  /** Bumped by any widening or password change; old cookies stop working. */
+  gen: number;
+  expiresAt: Iso | null;
+  comments: boolean;
+  liveVersion: number | null;
+  created: Iso;
+  updatedAt: Iso | null;
+  url: string;
+  guestThreads: number;
+}
+
+/** One board's picture in a staged version. */
+export interface BoardManifest {
+  n: number;
+  pageLabel: string;
+  /** PNG pixels, at most CloudLimits.pngSide. */
+  w: number;
+  h: number;
+  /** The board's size in canvas units. */
+  logicalW: number;
+  logicalH: number;
+  bytes: number;
+  sha256: string;
+}
+
+/** POST /v1/shares/:s/versions body. The answer is { v } once the bytes are reserved. */
+export interface VersionManifest { boards: BoardManifest[] }
+
+/** A hit-test box on a published board, as fractions of the board. `l` is opaque (LAYER_ID); higher z is on top. */
+export interface LayerBox { l: string; x: number; y: number; w: number; h: number; z: number }
+
+/** The private side of a layer box, sent only on the owner route and never served. */
+export interface PrivateLayer { l: string; page: string; board: string; node: string }
+
+/** PUT /v1/shares/:s/versions/:v/layers body. */
+export interface VersionLayers { boards: { n: number; boxes: LayerBox[] }[]; map: PrivateLayer[] }
+
+/** POST /v1/shares/:s/versions/:v/commit body: compare-and-swap on the live version. */
+export interface VersionCommit { expect: number | null }
+
+/** POST /s/:id/comments from the viewer page. fx and fy are fractions of the layer's box. */
+export interface GuestCommentRequest {
+  csrf: string;
+  nonce: string;
+  name: string;
+  body: string;
+  /** Board number in the version. */
+  n: number;
+  layer: string;
+  fx: number;
+  fy: number;
+  version: number;
+  turnstile?: string;
+}
+
+/** The answer to a guest comment. The same nonce again gets the same receipt. */
+export interface GuestReceipt { thread: Uuid; comment: Uuid; seq: number }
+
+/** What the Share DO hands the Room (room.guestComment), after mapping the opaque layer to the private anchor. */
+export interface GuestThreadInput { shareId: string; nonce: string; name: string; body: string; anchor: Anchor }
+
+/** GET /s/:id/data: the viewer's published version. */
+export interface ShareData {
+  title: string;
+  version: number;
+  comments: boolean;
+  turnstile?: string;
+  csrf: string;
+  boards: (Omit<BoardManifest, "bytes" | "sha256"> & { boxes: LayerBox[] })[];
+}
+
+/** PATCH /v1/shares/:s body. Widening or a password change bumps gen. A password reaches the Worker only here. */
+export interface ShareAccessPatch { mode?: ShareMode; password?: string; expiresDays?: ExpiresDays; comments?: boolean }
+
+export interface RouteSpec { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string }
+const route = (method: RouteSpec["method"], path: string): RouteSpec => ({ method, path });
+
+/** Worker routes for shares. `owner` takes a device bearer (file owner or creator, or the Cloud's owner); `public` is open. */
+export const SHARE_ROUTES = {
+  owner: {
+    list: route("GET", "/v1/files/:f/shares"),
+    create: route("POST", "/v1/files/:f/shares"),
+    access: route("PATCH", "/v1/shares/:s"),
+    stage: route("POST", "/v1/shares/:s/versions"),
+    board: route("PUT", "/v1/shares/:s/versions/:v/boards/:n"),
+    layers: route("PUT", "/v1/shares/:s/versions/:v/layers"),
+    commit: route("POST", "/v1/shares/:s/versions/:v/commit"),
+    stop: route("DELETE", "/v1/shares/:s"),
+  },
+  public: {
+    page: route("GET", "/s/:id"),
+    data: route("GET", "/s/:id/data"),
+    png: route("GET", "/s/:id/v/:v/b/:n.png"),
+    unlock: route("POST", "/s/:id/unlock"),
+    comments: route("POST", "/s/:id/comments"),
+    viewerJs: route("GET", "/_s/viewer.js"),
+    viewerCss: route("GET", "/_s/viewer.css"),
+    robots: route("GET", "/robots.txt"),
+  },
+} as const;
+
+// ---------- app routes (Node server, src/) ----------
+
+/** Codes the app routes answer with besides the Cloud's own. */
+export type AppShareError = "needs_app" | "denied" | "not_cloudflare" | "not_found" | "invalid" | "quota" | "down" | "changed_outside";
+
+/** Every POST needs the header x-canvas: 1. Publish, update and any widening pass the native confirm. */
+export const APP_SHARE_ROUTES = {
+  get: route("GET", "/api/share"),
+  publish: route("POST", "/api/share/publish"),
+  update: route("POST", "/api/share/update"),
+  access: route("POST", "/api/share/access"),
+  stop: route("POST", "/api/share/stop"),
+  stopAll: route("POST", "/api/share/stop-all"),
+} as const;
+
+/** GET /api/share?file= */
+export type AppShareState = { shared: false } | ({ shared: true } & ShareInfo);
+/** POST /api/share/publish and /update. Scope defaults to the current page's boards. */
+export interface AppSharePublish { file: Uuid; mode: Exclude<ShareMode, "private">; scope?: { page?: string; boards?: string[] }; comments?: boolean; expiresDays?: ExpiresDays }
+export interface AppSharePublished { url: string; mode: ShareMode; version: number }
+/** POST /api/share/access. A password is never in the body: Node reads Keychain share-pw:<shareId>. */
+export interface AppShareAccess { file: Uuid; mode?: ShareMode; comments?: boolean; expiresDays?: ExpiresDays }
+/** POST /api/share/stop. stop-all takes no body. */
+export interface AppShareStop { file: Uuid }
+export interface AppShareFailure { code: AppShareError; message: string }
+
+/** Every POST needs x-canvas: 1; install, update, uninstall and repair-owner pass the native confirm. */
+export const APP_CLOUDFLARE_ROUTES = {
+  verify: route("POST", "/api/cloud/cloudflare/verify"),
+  install: route("POST", "/api/cloud/cloudflare/install"),
+  update: route("POST", "/api/cloud/cloudflare/update"),
+  uninstall: route("POST", "/api/cloud/cloudflare/uninstall"),
+  repairOwner: route("POST", "/api/cloud/cloudflare/repair-owner"),
+  status: route("GET", "/api/cloud/cloudflare/status"),
+  people: route("GET", "/api/cloud/cloudflare/people"),
+  invite: route("POST", "/api/cloud/cloudflare/invite"),
+  remove: route("POST", "/api/cloud/cloudflare/remove"),
+} as const;
+
+export type CfPlan = "free" | "paid" | "unknown";
+
+/** POST /api/cloud/cloudflare/verify. The token is read from Keychain cf-api:pending, never sent in the body. */
+export interface CfVerifyResult {
+  accounts: { id: string; name: string; plan: CfPlan; canDeploy: boolean; turnstile: boolean; subdomain: string | null }[];
+}
+/** POST /api/cloud/cloudflare/install. planAck is required unless the plan is free. */
+export interface CfInstallRequest { accountId: string; subdomain?: string; planAck?: boolean; turnstile?: boolean }
+export interface CfInstallResult { url: string; hostId: string; origin: string }
+/** POST /update, /uninstall and /repair-owner. */
+export interface CfHostRequest { hostId: string }
+/** GET /api/cloud/cloudflare/status?hostId= (also MCP cloudflare_status). */
+export interface CfStatus { installed: boolean; plan: CfPlan; workerVersion: string | null; updateAvailable: boolean; host: string | null }
+/** GET /people?hostId= answers the people list as a Mac Cloud does. */
+export interface CfPerson {
+  id: string; label: string; role: "owner" | "editor" | "commenter" | "viewer";
+  devices: { id: string; name: string; joinedAt: Iso }[]; invite?: { expiresAt: Iso };
+}
+/** POST /invite answers the link to the shell only, never to MCP. */
+export interface CfInviteRequest { hostId: string; label: string; role?: "editor" | "commenter" | "viewer" }
+export interface CfInviteResult { link: string; expiresAt: Iso }
+export interface CfRemoveRequest { hostId: string; personId: string }
+
+/** stateDir()/cloudflare/<installId>.json (mode 0600). Non-secret. */
+export interface InstallRecord {
+  installId: string;
+  accountId: string;
+  accountName: string;
+  scriptName: string;
+  scriptTag: string;
+  subdomain: string;
+  origin: string;
+  plan: CfPlan;
+  planAckAt: Iso | null;
+  workerVersion: string;
+  rateLimitIds: Record<"RL_AUTH" | "RL_VIEW" | "RL_COMMENT" | "RL_UNLOCK", number>;
+  turnstile?: { widgetId: string; sitekey: string };
+  journal: { step: string; id?: string; at: Iso }[];
+}
