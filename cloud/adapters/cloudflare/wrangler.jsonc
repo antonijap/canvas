@@ -1,22 +1,32 @@
 {
+  // A team's own Canvas Cloud on the owner's Cloudflare account (spec section 3). The installer in Canvas uploads the
+  // built bundle (dist/worker.json) with its own metadata, secrets and rate-limit ids; this file is for the build and
+  // for local tests. No R2, KV, D1 or cron: three SQLite Durable Object classes and their alarms.
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "canvas-server",
+  "name": "canvas-cloud",
   "main": "src/index.ts",
   "workers_dev": true,
   "preview_urls": false,
   "compatibility_date": "2026-08-22",
+  "rules": [{ "type": "Text", "globs": ["**/*.client.js", "**/*.css"], "fallthrough": true }],
   "durable_objects": {
     "bindings": [
       { "name": "TEAM", "class_name": "Team" },
-      { "name": "ROOM", "class_name": "Room" }
+      { "name": "ROOM", "class_name": "Room" },
+      { "name": "SHARE", "class_name": "Share" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Team", "Room"] }],
+  "migrations": [{ "tag": "cf1", "new_sqlite_classes": ["Team", "Room", "Share"] }],
+  "ratelimits": [
+    { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
+    { "name": "RL_VIEW", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
+    { "name": "RL_COMMENT", "namespace_id": "1003", "simple": { "limit": 6, "period": 60 } },
+    { "name": "RL_UNLOCK", "namespace_id": "1004", "simple": { "limit": 5, "period": 60 } }
+  ],
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "studio.cloudflareaccess.com",
-    "ACCESS_AUD": "replace-with-access-application-audience",
-    "OWNER_EMAILS": "owner@example.com",
-    "SERVER_VERSION": "0.1.0"
+    "INSTALL_ID": "00000000-0000-4000-8000-000000000000",
+    "PLAN": "free",
+    "SERVER_VERSION": "0.2.0"
   },
-  "observability": { "enabled": true, "traces": { "enabled": true } }
+  "observability": { "enabled": false, "logs": { "enabled": false }, "traces": { "enabled": false } }
 }

@@ -1,122 +1,161 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import { createAuthenticator } from "../src/auth";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { newSecret, parseSecret, sameHash, sha256Hex } from "../src/auth.ts";
+import worker from "../src/index.ts";
+import type { Env } from "../src/env.ts";
+import { bindings, call, invite, join, member, ORIGIN, owner, ownerToken } from "./helpers.ts";
 
-const settings = { ACCESS_TEAM_DOMAIN: "studio.cloudflareaccess.com", ACCESS_AUD: "test-audience" };
-const email = "member@example.com";
-let keys: CryptoKeyPair;
-let jwk: JsonWebKey & { kid: string };
-const encode = (value: unknown) => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-async function token(claims: Record<string, unknown> = {}, header: Record<string, unknown> = {}, signingKey?: CryptoKey) {
-  const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${encode({ alg: "RS256", kid: "current", ...header })}.${encode({
-    iss: `https://${settings.ACCESS_TEAM_DOMAIN}`, aud: [settings.ACCESS_AUD],
-    exp: now + 300, nbf: now - 30, email, ...claims,
-  })}`;
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", signingKey ?? keys.privateKey, new TextEncoder().encode(unsigned));
-  return `${unsigned}.${btoa(String.fromCharCode(...new Uint8Array(signature))).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_")}`;
-}
-const request = (jwt: string) => new Request("https://server.example/v1/me", { headers: { "Cf-Access-Jwt-Assertion": jwt } });
-beforeAll(async () => {
-  keys = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
-  jwk = { ...await crypto.subtle.exportKey("jwk", keys.publicKey) as JsonWebKey, kid: "current" };
+const UNIFORM = { code: "unauthenticated", message: "A valid device token is required" };
+
+describe("route screening", () => {
+  it("serves /v1/info without a token, with the install id and limits and no secrets", async () => {
+    const r = await call("/v1/info", { token: null });
+    expect(r.status).toBe(200);
+    const info = await r.json<any>();
+    expect(info.hostId).toBe(bindings.INSTALL_ID);
+    expect(info.limits.assetBytes).toBe(25 * 1024 * 1024);
+    expect(JSON.stringify(info)).not.toMatch(/pepper|cookie|bootstrap|ccd_/i);
+  });
+  it("refuses a browser on the API before any auth", async () => {
+    const r = await call("/v1/me", { headers: { origin: "https://example.com" } });
+    expect(r.status).toBe(403);
+    expect((await call("/v1/me", { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+  });
+  it("answers 404 for a path outside /v1 and the share routes", async () => {
+    expect((await call("/admin", { token: null })).status).toBe(404);
+  });
 });
 
-describe("Access identity", () => {
-  it("validates RS256 against the configured keys and caches them", async () => {
-    const fetcher = vi.fn(async (url: string) => {
-      expect(url).toBe(`https://${settings.ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`);
-      return Response.json({ keys: [jwk] });
+describe("owner bootstrap", () => {
+  it("bootstraps the owner once and answers the same owner for the same token again", async () => {
+    const first = await call("/v1/bootstrap", { method: "POST", body: { device: { name: "Anna's Mac" } } });
+    expect(first.status).toBe(200);
+    const a = await first.json<any>();
+    const again = await call("/v1/bootstrap", { method: "POST", body: { device: { name: "Anna's Mac" } } });
+    expect(again.status).toBe(200);
+    const b = await again.json<any>();
+    expect(b.me).toEqual(a.me);
+    expect(a.me.role).toBe("owner");
+    expect(a.hostId).toBe(bindings.INSTALL_ID);
+  });
+  it("refuses another token once the owner is bootstrapped", async () => {
+    await owner();
+    const r = await call("/v1/bootstrap", { method: "POST", token: newSecret("ccd"), body: { device: "A Mac" } });
+    expect(r.status).toBe(401);
+    expect(await r.json()).toEqual(UNIFORM);
+  });
+  it("makes the bootstrap token the owner's device token", async () => {
+    await owner();
+    const me = await (await call("/v1/me")).json<any>();
+    expect(me.role).toBe("owner");
+  });
+});
+
+describe("join codes", () => {
+  it("lets a ccj code join once, and answers the same person again for the same device token (a lost answer)", async () => {
+    const inv = await invite("Ben", "commenter");
+    expect(inv.code).toMatch(/^ccj_/);
+    const token = newSecret("ccd");
+    const first = await join(inv.code, token);
+    expect(first.status).toBe(200);
+    expect(first.body.me.role).toBe("commenter");
+    const again = await join(inv.code, token);
+    expect(again.status).toBe(200);
+    expect(again.body.me).toEqual(first.body.me);
+    const other = await join(inv.code);
+    expect(other.status).toBe(401);
+    expect(other.body).toEqual(UNIFORM);
+  });
+  it("refuses a code past 48 hours", async () => {
+    const inv = await invite("Cleo");
+    const until = Date.parse(inv.expiresAt) - Date.now();
+    expect(until).toBeGreaterThan(47.9 * 3600_000);
+    expect(until).toBeLessThanOrEqual(48 * 3600_000);
+    await runInDurableObject(bindings.TEAM.getByName("team"), (_team, state) => {
+      state.storage.sql.exec("UPDATE invites SET expires_at = ? WHERE id = ?", Date.now() - 1, parseSecret("ccj", inv.code)!.id);
     });
-    const authenticate = createAuthenticator(fetcher);
-    expect(await authenticate(request(await token()), settings)).toEqual({ email, name: "member" });
-    expect(await authenticate(request(await token()), settings)).toEqual({ email, name: "member" });
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect((await join(inv.code)).status).toBe(401);
   });
-  it.each([
-    ["wrong audience", { aud: ["other"] }, {}],
-    ["wrong issuer", { iss: "https://other.example" }, {}],
-    ["expired", { exp: Math.floor(Date.now() / 1000) - 61 }, {}],
-    ["not yet valid", { nbf: Math.floor(Date.now() / 1000) + 180 }, {}],
-    ["missing expiry", { exp: null }, {}],
-    ["missing email", { email: null }, {}],
-    ["alg none", {}, { alg: "none" }],
-    ["alg HS256", {}, { alg: "HS256" }],
-  ])("rejects %s", async (_label, claims, header) => {
-    const authenticate = createAuthenticator(async () => Response.json({ keys: [jwk] }));
-    expect(await authenticate(request(await token(claims, header)), settings)).toBeNull();
+  it("drops expired codes by alarm", async () => {
+    const inv = await invite("Dora");
+    const team = bindings.TEAM.getByName("team");
+    await runInDurableObject(team, (_t, state) => {
+      state.storage.sql.exec("UPDATE invites SET expires_at = ? WHERE id = ?", Date.now() - 1, parseSecret("ccj", inv.code)!.id);
+      state.storage.sql.exec("UPDATE alarm_due SET at = ? WHERE kind = 'invite-expiry'", Date.now() - 1);
+    });
+    await runInDurableObject(team, t => t.alarm());
+    const left = await runInDurableObject(team, (_t, state) => state.storage.sql.exec("SELECT COUNT(*) AS n FROM invites WHERE id = ?", parseSecret("ccj", inv.code)!.id).one().n);
+    expect(left).toBe(0);
   });
-  it("rejects a bad signature", async () => {
-    const other = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
-    const authenticate = createAuthenticator(async () => Response.json({ keys: [jwk] }));
-    expect(await authenticate(request(await token({}, {}, other.privateKey)), settings)).toBeNull();
+  it("is the bearer for /v1/join only: a ccj code is not a device token", async () => {
+    const inv = await invite("Emil");
+    expect((await call("/v1/me", { token: inv.code })).status).toBe(401);
   });
-  it("refetches once on an unknown kid and accepts rotation", async () => {
-    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ keys: [] })).mockResolvedValueOnce(Response.json({ keys: [jwk] }));
-    expect(await createAuthenticator(fetcher)(request(await token()), settings)).toEqual({ email, name: "member" });
-    expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+describe("device bearer", () => {
+  it("answers the same 401 for a malformed, an unknown and a removed device token", async () => {
+    const ben = await member("editor");
+    expect((await call("/v1/me", { token: ben.token })).status).toBe(200);
+    const removed = await call(`/v1/admin/people/${ben.id}`, { method: "DELETE", body: {} });
+    expect(removed.status).toBe(200);
+    const answers = await Promise.all([
+      call("/v1/me", { token: "not-a-token" }),
+      call("/v1/me", { token: newSecret("ccd") }),
+      call("/v1/me", { token: ben.token }),
+      call("/v1/me", { token: null }),
+    ]);
+    for (const r of answers) {
+      expect(r.status).toBe(401);
+      expect(await r.json()).toEqual(UNIFORM);
+    }
   });
-  it("stops after one unknown-kid refetch", async () => {
-    const fetcher = vi.fn(async () => Response.json({ keys: [] }));
-    expect(await createAuthenticator(fetcher)(request(await token()), settings)).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(2);
+  it("counts a malformed bearer on RL_AUTH and never asks the Team", async () => {
+    const calls: string[] = [];
+    let limited = 0;
+    const team = new Proxy({}, { get: (_t, name) => (...args: unknown[]) => { calls.push(String(name)); return Promise.resolve(null); } });
+    const env = { ...bindings, TEAM: { getByName: () => team } as unknown as Env["TEAM"], RL_AUTH: { limit: async () => { limited++; return { success: true }; } } } as Env;
+    const r = await worker.fetch(new Request(ORIGIN + "/v1/me", { headers: { authorization: "Bearer ccd_short" } }), env);
+    expect(r.status).toBe(401);
+    expect(limited).toBe(1);
+    expect(calls).toEqual([]);
   });
-  it("throttles varying unknown kids per domain for 60 seconds, including fetch failures", async () => {
-    const fetcher = vi.fn(async () => Response.json({ keys: [jwk] }));
-    const authenticate = createAuthenticator(fetcher);
-    await authenticate(request(await token()), settings);
-    for (let i = 0; i < 5; i++) expect(await authenticate(request(await token({}, { kid: `unknown-${i}` })), settings)).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_001);
-    try { await authenticate(request(await token({}, { kid: "rotated" })), settings); }
-    finally { clock.mockRestore(); }
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    fetcher.mockRejectedValue(new Error("offline"));
-    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_002);
-    try {
-      for (let i = 0; i < 3; i++) await authenticate(request(await token({}, { kid: `missing-${i}` })), settings);
-    } finally { later.mockRestore(); }
-    expect(fetcher).toHaveBeenCalledTimes(4);
+  it("answers 429 once RL_AUTH refuses", async () => {
+    const env = { ...bindings, RL_AUTH: { limit: async () => ({ success: false }) } } as Env;
+    const r = await call("/v1/me", { token: newSecret("ccd"), env });
+    expect(r.status).toBe(429);
+    expect(r.headers.get("retry-after")).toBe("60");
   });
-  it("verifies the signature before parsing claims", async () => {
-    const authenticate = createAuthenticator(async () => Response.json({ keys: [jwk] }));
-    const jwt = await token();
-    const [head, , signature] = jwt.split(".");
-    const parse = vi.spyOn(JSON, "parse");
-    const verify = vi.spyOn(crypto.subtle, "verify");
-    try {
-      expect(await authenticate(request(`${head}.${btoa("unparseable claims")}.${signature}`), settings)).toBeNull();
-      expect(verify).toHaveBeenCalledTimes(1);
-      expect(parse.mock.calls.some(([value]) => value === "unparseable claims")).toBe(false);
-    } finally { parse.mockRestore(); verify.mockRestore(); }
+  it("needs the owner role for admin routes", async () => {
+    const ben = await member("editor");
+    expect((await call("/v1/admin/people", { token: ben.token })).status).toBe(403);
+    expect((await call("/v1/admin/people")).status).toBe(200);
   });
-  it("caps signed and dev emails at 254 characters", async () => {
-    const authenticate = createAuthenticator(async () => Response.json({ keys: [jwk] }));
-    const long = `${"a".repeat(243)}@example.com`;
-    expect(long).toHaveLength(255);
-    expect(await authenticate(request(await token({ email: long })), settings)).toBeNull();
-    expect(await authenticate(new Request("http://localhost/v1/me", { headers: { "x-canvas-dev-email": long } }), { ...settings, DEV: "1" })).toBeNull();
-    expect(await authenticate(request(await token({ email: long.slice(1) })), settings)).not.toBeNull();
+});
+
+describe("hashes", () => {
+  it("compares a secret with its stored hash, and refuses a malformed stored value", async () => {
+    const s = newSecret("ccd");
+    expect(await sameHash(await sha256Hex(s), s)).toBe(true);
+    expect(await sameHash(await sha256Hex(s), newSecret("ccd"))).toBe(false);
+    expect(await sameHash("zz", s)).toBe(false);
+    expect(await sameHash(undefined, s)).toBe(false);
   });
-  it("backs off when the first JWKS load fails", async () => {
-    const fetcher = vi.fn(async () => { throw new Error("offline"); });
-    const authenticate = createAuthenticator(fetcher);
-    for (let i = 0; i < 3; i++) expect(await authenticate(request(await token({}, { kid: `unknown-${i}` })), settings)).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  });
-  it("accepts the clock skew window", async () => {
-    const authenticate = createAuthenticator(async () => Response.json({ keys: [jwk] }));
-    const now = Math.floor(Date.now() / 1000);
-    expect(await authenticate(request(await token({ exp: now - 30, nbf: now + 30 })), settings)).not.toBeNull();
-  });
-  it.each([
-    ["localhost", "1", true], ["127.0.0.1", "1", true],
-    ["localhost", undefined, false], ["localhost", "0", false],
-    ["server.example", "1", false], ["localhost.example", "1", false],
-  ])("gates dev identity on %s with DEV=%s", async (hostname, DEV, allowed) => {
-    const fetcher = vi.fn();
-    const authenticate = createAuthenticator(fetcher);
-    const req = new Request(`http://${hostname}/v1/me`, { headers: { "x-canvas-dev-email": email } });
-    expect(await authenticate(req, { ...settings, DEV })).toEqual(allowed ? { email, name: "member" } : null);
-    expect(fetcher).not.toHaveBeenCalled();
+});
+
+// Last: it replaces the owner token every other test bootstraps with.
+describe("owner repair", () => {
+  it("repairs the owner with a higher OWNER_RESET generation, and the old owner token stops working for good", async () => {
+    await owner();
+    const fresh = newSecret("ccd");
+    const reset = JSON.stringify({ gen: 1, hash: await sha256Hex(fresh) });
+    const env = { ...bindings, OWNER_RESET: reset } as Env;
+    const r = await call("/v1/bootstrap", { method: "POST", token: fresh, body: { device: "Anna's new Mac" }, env });
+    expect(r.status).toBe(200);
+    expect((await r.json<any>()).me.role).toBe("owner");
+    expect((await call("/v1/me", { token: fresh })).status).toBe(200);
+    expect((await call("/v1/me", { token: ownerToken() })).status).toBe(401);
+    // The original bootstrap token cannot come back either.
+    expect((await call("/v1/bootstrap", { method: "POST", body: { device: "x" }, env })).status).toBe(401);
   });
 });
