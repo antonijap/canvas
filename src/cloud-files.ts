@@ -883,7 +883,20 @@ function* importBatches<T>(items: T[], count: number, byteLimit = 1024 * 1024 - 
 }
 
 const IMPORT_BATCH_PAYLOAD = TRANSFER_PART_BYTES - TRANSFER_HEADER_BYTES - 4;
-async function uploadMoveBlobs(cloud: string, route: string, blobs: MoveBlob[]) {
+
+/**
+ * What a Cloud with caps (a Cloudflare Cloud, /v1/info `limits`) would refuse about a move, found before anything is
+ * uploaded: one asset over its cap, or all the file's media together over the file cap. Null when it fits or the Cloud
+ * states no caps.
+ */
+export function moveLimitProblem(sizes: number[], limits: { assetBytes?: number; fileBytes?: number } | undefined): { code: 'quota_asset' | 'quota_file'; message: string } | null {
+    if (!limits) return null;
+    const mb = (n: number) => `${Math.round(n / 1048576)} MB`;
+    if (limits.assetBytes && sizes.some(n => n > limits.assetBytes!)) return { code: 'quota_asset', message: `This Cloud stores media up to ${mb(limits.assetBytes)} each. Make the largest image or video smaller and move again.` };
+    if (limits.fileBytes && sizes.reduce((a, b) => a + b, 0) > limits.fileBytes) return { code: 'quota_file', message: `This Cloud stores up to ${mb(limits.fileBytes)} of media in one file. Remove some media and move again.` };
+    return null;
+}
+async function uploadMoveBlobs(cloud: string, route: string, blobs: MoveBlob[], partBytes = TRANSFER_PART_BYTES) {
     const unique = new Map(blobs.map(blob => [blob.op.sha256, blob]));
     const progress = moveScope.getStore()?.progress;
     if (progress) {
@@ -900,8 +913,8 @@ async function uploadMoveBlobs(cloud: string, route: string, blobs: MoveBlob[]) 
             const { op, bytes } = batch[0];
             const { id } = await cloudJson(await request(cloud, route + '/uploads', 'POST', op));
             const upload = `${route}/uploads/${id}`;
-            for (let offset = 0, part = 0; offset < bytes.length; offset += TRANSFER_PART_BYTES, part++)
-                await request(cloud, `${upload}/parts/${part}`, 'PUT', bytes.subarray(offset, offset + TRANSFER_PART_BYTES));
+            for (let offset = 0, part = 0; offset < bytes.length; offset += partBytes, part++)
+                await request(cloud, `${upload}/parts/${part}`, 'PUT', bytes.subarray(offset, offset + partBytes));
             await request(cloud, upload + '/complete', 'POST', {});
             sent(batch);
         } else {
@@ -1157,7 +1170,8 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
             if (fileInfo(url.searchParams.get('file')!))
                 return out(409, { code: 'conflict', error: 'This file already belongs to a Cloud' });
             const cloud = resolveCloud(b.cloud);
-            const info = await cloudJson(await request(cloud, '/v1/info')) as { capabilities?: string[]; filesProtocol?: number };
+            const info = await cloudJson(await request(cloud, '/v1/info')) as { capabilities?: string[]; filesProtocol?: number; limits?: { assetBytes?: number; fileBytes?: number; partBytes?: number } };
+            const partBytes = Math.min(TRANSFER_PART_BYTES, info.limits?.partBytes ?? TRANSFER_PART_BYTES);
             if (!info.capabilities?.includes(FILE_TRANSFER)) fail(426, 'update_move_host', 'Update Canvas on the host to move files');
             const requestedFile = url.searchParams.get('file')!;
             const source = docFile(movePackagePath(requestedFile));
@@ -1185,9 +1199,11 @@ export async function handleCloudFiles(req: http.IncomingMessage, res: http.Serv
                         fail(426, 'update_host', UPDATE_BLOB_PATHS_HOST);
                     if (!info.capabilities?.includes(FILE_TRANSFER_PARTS) && blobs.some(blob => blob.bytes.length > IMPORT_BATCH_PAYLOAD))
                         fail(426, 'update_host', 'Update Canvas on the Mac that hosts this Cloud to move large assets.');
+                    const tooBig = moveLimitProblem([...new Map(blobs.map(blob => [blob.op.sha256, blob.bytes.length])).values()], info.limits);
+                    if (tooBig) fail(413, tooBig.code, tooBig.message);
                     importing = id;
                     await request(cloud, '/v1/files', 'POST', { id, name: title, importing: true, transfer: true, sourceVisible: true, version: doc.version });
-                    await uploadMoveBlobs(cloud, route, blobs);
+                    await uploadMoveBlobs(cloud, route, blobs, partBytes);
                     const actions: Action[] = [];
                     let seq = 0;
                     for (const opsPart of importBatches(ops, 100, 1024 * 1024 - 500)) {

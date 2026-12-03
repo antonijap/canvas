@@ -14,6 +14,7 @@ delete process.env.CANVAS_CLOUD_URL;
 const Cfg = await import("../src/cloud-config.ts");
 const Cl = await import("../src/cloud.ts");
 const Sec = await import("../src/cloud-secrets.ts");
+const Files = await import("../src/cloud-files.ts");
 const { formatInviteV2 } = await import("../cloud/protocol-share.ts");
 
 const HOST = "6f1c1b6e-2f0a-4b53-9d0e-7c1a2b3c4d5e";
@@ -46,7 +47,9 @@ after(() => { Cl.stopAll(); fs.rmSync(tmp, { recursive: true, force: true }); })
 
 const app = http.createServer(async (req, res) => {
   const u = new URL(req.url ?? "/", "http://127.0.0.1");
-  if (!(await Cl.handleCloudRoute(req, res, u))) { res.writeHead(404); res.end(); }
+  if (await Files.handleCloudFiles(req, res, u)) return;
+  if (await Cl.handleCloudRoute(req, res, u)) return;
+  res.writeHead(404); res.end();
 });
 await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
 after(() => { app.closeAllConnections(); app.close(); });
@@ -185,4 +188,57 @@ test("an approved invite answers the v2 link to the caller and removal asks the 
     assert.equal(calls[0].method, "DELETE");
     assert.ok(calls[0].url.endsWith("/v1/admin/people/p2"));
   } finally { Cl.testHooks.confirm = undefined; }
+});
+
+// ---- moving a file in ----
+
+const INFO = (limits: object) => ({ protocol: 1, filesProtocol: 4, server: "1.0.0", hostId: HOST, capabilities: ["comments", "hosted", "files", "file-transfer-v1", "file-transfer-parts", "extended-blob-paths", "whiteboard"], limits });
+const tree = (dir: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else out[path.relative(dir, p)] = String(fs.statSync(p).size) + ":" + fs.readFileSync(p).toString("base64").slice(0, 40); } };
+  walk(dir);
+  return out;
+};
+const movePost = (pkg: string) => realFetch(`${base}/api/cloud/files/move?file=${encodeURIComponent(pkg)}`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json" }, body: JSON.stringify({ cloud: URL_ }) });
+
+test("a move that the Cloud's caps would refuse stops before anything is created, and the source stays", async () => {
+  await addCf();
+  const pkg = path.join(tmp, "Design.canvas");
+  fs.cpSync(path.resolve(import.meta.dirname, "..", "demos", "playground.canvas"), pkg, { recursive: true });
+  const before = tree(pkg);
+  answer = (c) => c.url.endsWith("/v1/info") ? json(INFO({ assetBytes: 1, fileBytes: 10, partBytes: 1024 })) : json({});
+  const r = await movePost(pkg);
+  const j = (await r.json()) as any;
+  assert.equal(r.status, 413, JSON.stringify(j));
+  assert.equal(j.code, "quota_asset");
+  assert.ok(!calls.some((c) => c.method === "POST" && c.url.endsWith("/v1/files")), "no file was made in the Cloud");
+  assert.deepEqual(tree(pkg), before);
+});
+
+test("a move cut off mid-upload leaves the source file exactly as it was, and tidies the Cloud's half import", async () => {
+  await addCf();
+  const pkg = path.join(tmp, "Design2.canvas");
+  fs.cpSync(path.resolve(import.meta.dirname, "..", "demos", "playground.canvas"), pkg, { recursive: true });
+  const before = tree(pkg);
+  const origFetch = globalThis.fetch;
+  answer = (c) => {
+    if (c.url.endsWith("/v1/info")) return json(INFO({}));
+    if (c.method === "POST" && c.url.endsWith("/v1/files")) return json({ id: "x" });
+    if (c.method === "PUT") throw new TypeError("fetch failed");
+    return json({});
+  };
+  const r = await movePost(pkg);
+  assert.ok(r.status >= 400, `status ${r.status}`);
+  assert.deepEqual(tree(pkg), before, "every byte of the source is still there");
+  assert.ok(calls.some((c) => c.method === "DELETE" && /\/import$/.test(c.url)), "the half import was asked to go");
+  assert.equal(globalThis.fetch, origFetch);
+});
+
+test("moveLimitProblem names the cap that is hit: one asset, or the file's media together", () => {
+  const MB = 1048576;
+  const limits = { assetBytes: 25 * MB, fileBytes: 250 * MB };
+  assert.equal(Files.moveLimitProblem([MB, 25 * MB], limits), null);
+  assert.equal(Files.moveLimitProblem([25 * MB + 1], limits)?.code, "quota_asset");
+  assert.equal(Files.moveLimitProblem(Array(11).fill(24 * MB), limits)?.code, "quota_file");
+  assert.equal(Files.moveLimitProblem([999 * MB], undefined), null, "a Cloud that states no caps is not second-guessed");
 });
