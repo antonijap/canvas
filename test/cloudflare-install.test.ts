@@ -1,0 +1,387 @@
+// The Cloudflare installer against a fake account (test/helpers-cloudflare.ts): token rules, the journal, the packaged
+// bundle, update identity checks, the uninstall order and the Keychain encoding Swift writes.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, beforeEach, test } from "node:test";
+import { encodeKeychainValue } from "../cloud/protocol-share.ts";
+import { ACCOUNT, API_TOKEN, FakeCloudflare, fakeBundle, sha } from "./helpers-cloudflare.ts";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-cf-install-"));
+const secretsFile = path.join(tmp, "secrets.json");
+Object.assign(process.env, { CANVAS_CLOUD_SECRETS_FILE: secretsFile, CANVAS_STATE_DIR: path.join(tmp, "state") });
+const Sec = await import("../src/cloud-secrets.ts");
+const Inst = await import("../src/cloudflare-install.ts");
+const Api = await import("../src/cloudflare-api.ts");
+
+const NONCE = "n".repeat(20);
+const bundleDir = path.join(tmp, "dist");
+const bundle = fakeBundle(bundleDir);
+let cf: FakeCloudflare;
+let confirms: { action: string; params: any }[] = [];
+let answer: { ok: true } | { ok: false; code: "needs_app" | "denied"; message: string } = { ok: true };
+let added: string[] = [];
+let removed: string[] = [];
+
+const deps = (over: Partial<import("../src/cloudflare-install.ts").Deps> = {}): import("../src/cloudflare-install.ts").Deps => ({
+  fetch: cf.fetch as typeof fetch,
+  readToken: Api.readApiToken,
+  confirm: async (action, params) => { confirms.push({ action, params }); return answer; },
+  bundleDir, sleep: async () => {}, now: () => new Date(), readyMs: 5000,
+  addCloud: (u) => { added.push(u); }, removeCloud: (u) => { removed.push(u); },
+  ...over,
+});
+const state = () => path.join(tmp, "state", "cloudflare");
+const records = () => (fs.existsSync(state()) ? fs.readdirSync(state()).filter((f) => f.endsWith(".json")) : []);
+const readState = () => JSON.parse(fs.readFileSync(path.join(state(), records()[0]), "utf8"));
+
+beforeEach(async () => {
+  cf = new FakeCloudflare();
+  confirms = []; added = []; removed = []; answer = { ok: true };
+  fs.rmSync(secretsFile, { force: true });
+  fs.rmSync(path.join(tmp, "state"), { recursive: true, force: true });
+  await Sec.writeSecret(`cf-api:pending:${NONCE}`, JSON.stringify({ token: API_TOKEN }));
+  cf.hasKeychain = () => { try { return Object.keys(JSON.parse(fs.readFileSync(secretsFile, "utf8"))).some((k) => k.startsWith("hosted:")); } catch { return false; } };
+});
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const req = (over: object = {}) => ({ nonce: NONCE, accountId: ACCOUNT, planAck: false, ...over });
+
+test("verify lists the accounts with deploy scope and plan; no billing access reads as unknown", async () => {
+  cf.subscriptions = 403;
+  const v = await Inst.verify(NONCE, deps());
+  assert.deepEqual(v.accounts, [{ id: ACCOUNT, name: "Studio", canDeploy: true, plan: "unknown", turnstile: true, subdomain: "studio" }]);
+  cf.subscriptions = [{ rate_plan: { id: "workers_paid" } }];
+  assert.equal((await Inst.verify(NONCE, deps())).accounts[0].plan, "paid");
+  cf.subscriptions = [{ rate_plan: { id: "free" } }];
+  cf.canDeploy = false;
+  const noScope = (await Inst.verify(NONCE, deps())).accounts[0];
+  assert.equal(noScope.canDeploy, false);
+});
+
+test("a Free install uploads exactly the packaged modules, with the owner token already in the Keychain", async () => {
+  const r = await Inst.install(req(), deps());
+  assert.match(r.hostId, /^[0-9a-f-]{36}$/);
+  assert.match(r.origin, /^https:\/\/canvas-cloud-[a-z2-7]{6}\.studio\.workers\.dev$/);
+  assert.equal(r.url, `canvas-cloud://${r.hostId}`);
+  assert.deepEqual(added, [r.url]);
+  const up = cf.uploads[0];
+  assert.deepEqual(up.modules, bundle.modules.map((m) => m.name), "the manifest's modules, no more, no fewer");
+  assert.equal(up.metadata.main_module, "index.js");
+  assert.deepEqual(up.metadata.migrations, { new_tag: "cf1", new_sqlite_classes: ["Team", "Room", "Share"] });
+  assert.equal(up.metadata.observability.enabled, false);
+  assert.equal(up.metadata.keep_bindings, undefined);
+  assert.equal(cf.keychainAtUpload, true, "the owner token was in the Keychain before the upload");
+  const owner = await Sec.readJoined(r.hostId);
+  assert.equal(owner?.origin, r.origin);
+  const script = cf.scripts.get(new URL(r.origin).host.split(".")[0])!;
+  assert.equal(script.secrets.OWNER_BOOTSTRAP_HASH, sha(owner!.token), "the Worker holds only the hash");
+  assert.ok(script.secrets.PEPPER && script.secrets.COOKIE_KEY);
+  assert.equal(cf.bootstrapped?.hash, sha(owner!.token));
+  assert.equal(JSON.parse(script.bindings.find((b) => b.name === "CAPS").text).plan, "free");
+  assert.equal(up.metadata.limits, undefined, "no cpu limit on Free");
+  const rl = up.metadata.bindings.filter((b: any) => b.type === "ratelimit");
+  assert.equal(rl.length, 4);
+  assert.equal(new Set(rl.map((b: any) => b.namespace_id)).size, 4);
+});
+
+test("the state file holds no secret, is private, and ends with done", async () => {
+  const r = await Inst.install(req(), deps());
+  const file = path.join(state(), `${r.hostId}.json`);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const text = fs.readFileSync(file, "utf8");
+  const owner = await Sec.readJoined(r.hostId);
+  assert.ok(!text.includes(owner!.token) && !text.includes(API_TOKEN));
+  const j = JSON.parse(text);
+  assert.equal(j.journal.at(-1).step, "done");
+  assert.equal(j.plan, "free");
+  assert.ok(j.scriptId && j.scriptTag === "cf1" && j.etag && j.deploymentId);
+});
+
+test("the API token only ever goes to api.cloudflare.com", async () => {
+  await Inst.install(req(), deps());
+  for (const c of cf.calls) if (!c.url.startsWith("https://api.cloudflare.com/")) assert.ok(!c.auth.includes(API_TOKEN), c.url);
+  assert.ok(cf.calls.some((c) => c.url.startsWith("https://api.cloudflare.com/") && c.auth === `Bearer ${API_TOKEN}`));
+});
+
+test("a Paid or unknown plan needs the tick, and nothing is uploaded without it", async () => {
+  cf.subscriptions = [{ rate_plan: { id: "workers_paid" } }];
+  await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "plan_ack");
+  assert.equal(cf.uploads.length, 0);
+  cf.subscriptions = 403;
+  await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "plan_ack");
+  const r = await Inst.install(req({ planAck: true }), deps());
+  assert.ok(r.hostId);
+  assert.equal(readState().plan, "unknown");
+  assert.notEqual(readState().planAckAt, null);
+  assert.equal(JSON.parse(cf.uploads[0].metadata.bindings.find((b: any) => b.name === "CAPS").text).plan, "free", "unknown plan runs on the smaller caps");
+});
+
+test("a Paid install sets the cpu limit and the Paid caps", async () => {
+  cf.subscriptions = [{ rate_plan: { id: "workers_paid" } }];
+  await Inst.install(req({ planAck: true }), deps());
+  assert.deepEqual(cf.uploads[0].metadata.limits, { cpu_ms: 50 });
+  assert.equal(JSON.parse(cf.uploads[0].metadata.bindings.find((b: any) => b.name === "CAPS").text).plan, "paid");
+});
+
+test("Deny and needs_app change nothing in the account", async () => {
+  answer = { ok: false, code: "denied", message: "You chose Deny in the app." };
+  await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "denied");
+  answer = { ok: false, code: "needs_app", message: "This needs the Canvas app" };
+  await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "needs_app");
+  assert.equal(cf.uploads.length, 0);
+  assert.ok(!cf.log.some((l) => /^(PUT|POST|DELETE)/.test(l)), cf.log.join("\n"));
+  assert.equal(confirms[0].action, "install");
+  assert.deepEqual(confirms[0].params, { account: "Studio", plan: "free" });
+});
+
+test("a token without the Workers permission is refused before anything is changed", async () => {
+  cf.canDeploy = false;
+  await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "scope");
+  assert.equal(cf.uploads.length, 0);
+});
+
+test("no token in the Keychain is a clear refusal, not a crash", async () => {
+  await Sec.deleteSecret(`cf-api:pending:${NONCE}`);
+  await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "no_token");
+});
+
+test("an account with no workers.dev name asks for one, then sets it", async () => {
+  cf.subdomain = null;
+  await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "needs_subdomain");
+  const r = await Inst.install(req({ subdomain: "anna-studio" }), deps());
+  assert.match(r.origin, /\.anna-studio\.workers\.dev$/);
+});
+
+test("a name that already exists is never uploaded over", async () => {
+  const first = new Set<string>();
+  const orig = cf.fetch;
+  cf.fetch = async (input: any, init: any = {}) => {
+    const m = /workers\/scripts\/(canvas-cloud-[a-z2-7]{6})$/.exec(String(input));
+    if (m && (init.method ?? "GET") === "GET" && first.size === 0) { first.add(m[1]); return new Response(JSON.stringify({ success: true, result: "x" }), { headers: { "content-type": "application/json" } }); }
+    return orig(input, init);
+  };
+  const r = await Inst.install(req(), deps({ fetch: cf.fetch as typeof fetch }));
+  assert.ok(!r.origin.includes([...first][0]), "picked another name");
+  assert.equal(cf.uploads.length, 1);
+});
+
+test("an install that stopped after the upload resumes: same Worker, no second upload", async () => {
+  cf.workerDown = 40; // the new Worker never answers
+  await assert.rejects(Inst.install(req(), deps({ readyMs: 0 })), (e: any) => e.code === "not_ready");
+  assert.equal(cf.uploads.length, 1);
+  const first = readState();
+  assert.ok(!first.journal.some((j: any) => j.step === "done"));
+  cf.workerDown = 0;
+  const r = await Inst.install(req(), deps());
+  assert.equal(cf.uploads.length, 1, "no second upload");
+  assert.equal(r.hostId, first.installId);
+  assert.equal(r.origin, first.origin);
+  assert.equal(records().length, 1);
+  assert.equal(cf.bootstrapped?.hash, sha((await Sec.readJoined(r.hostId))!.token));
+});
+
+test("a lost bootstrap answer is asked again with the same token", async () => {
+  cf.failNext.push({ match: /POST \/v1\/bootstrap/, times: 0, res: () => new Response("", { status: 503 }) });
+  let drops = 1;
+  const orig = cf.fetch;
+  const f = async (input: any, init: any = {}) => {
+    if (String(input).endsWith("/v1/bootstrap") && drops-- > 0) { await orig(input, init); throw new TypeError("fetch failed"); }
+    return orig(input, init);
+  };
+  const r = await Inst.install(req(), deps({ fetch: f as typeof fetch }));
+  assert.ok(r.hostId);
+  assert.equal(cf.log.filter((l) => l === "WORKER POST /v1/bootstrap").length, 2);
+});
+
+test("an interrupted upload (script exists, not recorded) is adopted when it is ours, not uploaded over", async () => {
+  // First run: Cloudflare took the upload but the answer was lost.
+  const orig = cf.fetch;
+  let lost = true;
+  const f = async (input: any, init: any = {}) => {
+    const res = await orig(input, init);
+    if (lost && (init.method ?? "GET") === "PUT" && /workers\/scripts\/canvas-cloud-[a-z2-7]{6}$/.test(String(input))) { lost = false; throw new TypeError("fetch failed"); }
+    return res;
+  };
+  await assert.rejects(Inst.install(req(), deps({ fetch: f as typeof fetch })));
+  assert.equal(cf.uploads.length, 1);
+  const r = await Inst.install(req(), deps({ fetch: f as typeof fetch }));
+  assert.equal(cf.uploads.length, 1, "the script that is already there is adopted");
+  assert.ok(r.hostId);
+});
+
+test("Turnstile asked for: the widget is made, its secret set, and it is journaled", async () => {
+  const r = await Inst.install(req({ turnstile: true }), deps());
+  const s = readState();
+  assert.equal(s.turnstile.sitekey, [...cf.widgets][0]);
+  const script = [...cf.scripts.values()][0];
+  assert.ok(script.secrets.TURNSTILE_SECRET && script.secrets.TURNSTILE_SITEKEY);
+  assert.ok(r.hostId);
+});
+
+// ---- update ----
+
+async function installed() {
+  const r = await Inst.install(req(), deps());
+  await Sec.writeSecret(`cf-api:${r.hostId}`, JSON.stringify({ token: API_TOKEN }));
+  return r;
+}
+
+test("an update keeps the secrets, sends no migration and records the new identity", async () => {
+  const r = await installed();
+  fakeBundle(bundleDir, "1.1.0");
+  try {
+    assert.equal(Inst.statusOf(r.hostId, { bundleDir }).updateAvailable, true);
+    const before = readState();
+    await Inst.update(r.hostId, undefined, deps());
+    const up = cf.uploads.at(-1)!;
+    assert.deepEqual(up.metadata.keep_bindings, ["secret_text"]);
+    assert.equal(up.metadata.migrations, undefined);
+    assert.ok(!up.metadata.bindings.some((b: any) => b.type === "secret_text"), "secrets are not sent again");
+    const script = [...cf.scripts.values()][0];
+    assert.equal(script.secrets.OWNER_BOOTSTRAP_HASH, sha((await Sec.readJoined(r.hostId))!.token), "the kept secrets survive");
+    const after = readState();
+    assert.equal(after.workerVersion, "1.1.0");
+    assert.notEqual(after.etag, before.etag);
+    assert.equal(Inst.statusOf(r.hostId, { bundleDir }).updateAvailable, false);
+    assert.equal(confirms.at(-1)!.action, "update");
+  } finally { fakeBundle(bundleDir, "1.0.0"); }
+});
+
+test("a Worker changed outside Canvas is never uploaded over: refused before the confirm", async () => {
+  const r = await installed();
+  const script = [...cf.scripts.values()][0];
+  script.etag = "changed-by-someone-else";
+  const uploads = cf.uploads.length, asked = confirms.length;
+  await assert.rejects(Inst.update(r.hostId, undefined, deps()), (e: any) => e.code === "changed_outside" && /changed outside Canvas/.test(e.message));
+  assert.equal(cf.uploads.length, uploads);
+  assert.equal(confirms.length, asked);
+  script.etag = readState().etag;
+  script.tag = "someone-elses-tag";
+  await assert.rejects(Inst.update(r.hostId, undefined, deps()), (e: any) => e.code === "changed_outside");
+  script.tag = readState().scriptTag;
+  const bindings = script.bindings.find((b) => b.name === "INSTALL_ID");
+  bindings.text = "11111111-1111-4111-8111-111111111111";
+  await assert.rejects(Inst.update(r.hostId, undefined, deps()), (e: any) => e.code === "changed_outside");
+  assert.equal(cf.uploads.length, uploads);
+});
+
+test("an update with Deny changes nothing", async () => {
+  const r = await installed();
+  answer = { ok: false, code: "denied", message: "no" };
+  const uploads = cf.uploads.length;
+  await assert.rejects(Inst.update(r.hostId, undefined, deps()), (e: any) => e.code === "denied");
+  assert.equal(cf.uploads.length, uploads);
+});
+
+test("repair owner sets OWNER_RESET at the next generation and the new token becomes the Mac's", async () => {
+  const r = await installed();
+  const old = (await Sec.readJoined(r.hostId))!.token;
+  await Inst.repairOwner(r.hostId, undefined, deps());
+  const script = [...cf.scripts.values()][0];
+  const reset = JSON.parse(script.secrets.OWNER_RESET);
+  const now = (await Sec.readJoined(r.hostId))!.token;
+  assert.equal(reset.gen, 1);
+  assert.notEqual(now, old);
+  assert.equal(reset.hash, sha(now));
+  assert.equal(readState().ownerGen, 1);
+  assert.equal(await Sec.readSecret(`cf-repair:${r.hostId}`), null);
+});
+
+// ---- uninstall ----
+
+test("uninstall locks, deletes the script, then the widget, the Keychain items and the state file, in that order", async () => {
+  const r = await Inst.install(req({ turnstile: true }), deps());
+  await Sec.writeSecret(`cf-api:${r.hostId}`, JSON.stringify({ token: API_TOKEN }));
+  cf.log.length = 0;
+  const out = await Inst.uninstall(r.hostId, undefined, deps());
+  assert.equal(out.ok, true);
+  const order = cf.log.filter((l) => /lock|DELETE/.test(l));
+  assert.match(order[0], /WORKER POST \/v1\/admin\/lock/);
+  assert.match(order[1], /DELETE .*workers\/scripts\/canvas-cloud-/);
+  assert.match(order[2], /DELETE .*challenges\/widgets/);
+  assert.ok(!cf.log.some((l) => l.includes("force")), "an ordinary delete, never force");
+  assert.equal(cf.scripts.size, 0);
+  assert.equal(cf.widgets.size, 0);
+  assert.equal(await Sec.readSecret(`hosted:${r.hostId}`), null);
+  assert.equal(await Sec.readSecret(`cf-api:${r.hostId}`), null);
+  assert.equal(records().length, 0);
+  assert.deepEqual(removed, [r.url]);
+  assert.equal(confirms.at(-1)!.action, "uninstall");
+});
+
+test("a Worker changed outside Canvas is not locked or deleted", async () => {
+  const r = await installed();
+  [...cf.scripts.values()][0].etag = "other";
+  cf.log.length = 0;
+  await assert.rejects(Inst.uninstall(r.hostId, undefined, deps()), (e: any) => e.code === "changed_outside");
+  assert.ok(!cf.log.some((l) => /lock|DELETE/.test(l)));
+  assert.equal(cf.locked, false);
+  assert.equal(cf.scripts.size, 1);
+  assert.equal(records().length, 1);
+});
+
+test("a refused delete shows Cloudflare's reason, keeps the Keychain and the journal, and a retry resumes without locking again", async () => {
+  const r = await installed();
+  await Sec.writeSecret(`cf-api:${r.hostId}`, JSON.stringify({ token: API_TOKEN }));
+  cf.refuseDelete = "This Worker has a Durable Object with data. Delete it first.";
+  await assert.rejects(Inst.uninstall(r.hostId, undefined, deps()), (e: any) => /Durable Object with data/.test(e.message));
+  assert.equal(cf.scripts.size, 1);
+  assert.notEqual(await Sec.readSecret(`hosted:${r.hostId}`), null, "the owner token stays");
+  assert.ok(readState().journal.some((j: any) => j.step === "uninstall:lock"));
+  assert.ok(!readState().journal.some((j: any) => j.step === "uninstall:script"));
+  cf.refuseDelete = null;
+  cf.log.length = 0;
+  await Inst.uninstall(r.hostId, undefined, deps());
+  assert.ok(!cf.log.includes("WORKER POST /v1/admin/lock"), "the lock step was journaled, not repeated");
+  assert.equal(cf.scripts.size, 0);
+  assert.equal(records().length, 0);
+});
+
+test("two updates at once run one after the other", async () => {
+  const r = await installed();
+  let running = 0, peak = 0;
+  const orig = cf.fetch;
+  const f = async (input: any, init: any = {}) => {
+    if ((init.method ?? "GET") === "PUT" && /scripts\/canvas-cloud-[a-z2-7]{6}$/.test(String(input))) { running++; peak = Math.max(peak, running); await new Promise((x) => setTimeout(x, 20)); running--; }
+    return orig(input, init);
+  };
+  await Promise.all([Inst.update(r.hostId, undefined, deps({ fetch: f as typeof fetch })), Inst.update(r.hostId, undefined, deps({ fetch: f as typeof fetch }))]);
+  assert.equal(peak, 1);
+});
+
+// ---- the Keychain encoding Swift writes ----
+
+test("a token written the way Swift writes it (base64 of UTF-8 JSON) is read through the real Keychain reader", async () => {
+  const bin = path.join(tmp, "security-stub.sh");
+  const stored = encodeKeychainValue({ token: API_TOKEN });
+  fs.writeFileSync(bin, `#!/bin/sh\nif [ "$1" = "find-generic-password" ]; then printf '%s\\n' '${stored}'; exit 0; fi\nexit 44\n`, { mode: 0o755 });
+  const saved = { file: process.env.CANVAS_CLOUD_SECRETS_FILE };
+  delete process.env.CANVAS_CLOUD_SECRETS_FILE;
+  process.env.CANVAS_SECURITY_BIN = bin;
+  try {
+    assert.equal(await Api.readApiToken("cf-api:pending:" + NONCE), API_TOKEN);
+    assert.equal(await Api.readApiToken("not an account!"), null);
+  } finally {
+    process.env.CANVAS_CLOUD_SECRETS_FILE = saved.file;
+    delete process.env.CANVAS_SECURITY_BIN;
+  }
+});
+
+test("the bundle is checked: a module that does not match its checksum stops the install", async () => {
+  fs.appendFileSync(path.join(bundleDir, "viewer.client.js"), "// tampered");
+  try {
+    await assert.rejects(Inst.install(req(), deps()), (e: any) => e.code === "bundle_invalid");
+    assert.equal(cf.uploads.length, 0);
+  } finally { fakeBundle(bundleDir); }
+});
+
+const packaged = path.resolve(import.meta.dirname, "..", "cloud", "adapters", "cloudflare", "dist");
+test("the packaged Worker bundle (dist/worker.json) installs against the fake account", { skip: fs.existsSync(path.join(packaged, "worker.json")) ? false : "the Worker bundle is not built here (pnpm --dir cloud/adapters/cloudflare build)" }, async () => {
+  const r = await Inst.install(req(), deps({ bundleDir: packaged }));
+  const names = JSON.parse(fs.readFileSync(path.join(packaged, "worker.json"), "utf8")).modules.map((m: { name: string }) => m.name);
+  assert.deepEqual(cf.uploads[0].modules, names);
+  assert.ok(r.hostId);
+});

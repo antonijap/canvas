@@ -358,15 +358,17 @@ export const APP_CLOUDFLARE_ROUTES = {
 
 export type CfPlan = "free" | "paid" | "unknown";
 
-/** POST /api/cloud/cloudflare/verify. The token is read from Keychain cf-api:pending, never sent in the body. */
+/** POST /api/cloud/cloudflare/verify. `nonce` names the Keychain item cf-api:pending:<nonce>; the token is never in the body. */
+export interface CfVerifyRequest { nonce: string }
+/** The pending token's items are `cf-api:pending:<nonce>`; the token itself is never sent in a body. */
 export interface CfVerifyResult {
   accounts: { id: string; name: string; plan: CfPlan; canDeploy: boolean; turnstile: boolean; subdomain: string | null }[];
 }
 /** POST /api/cloud/cloudflare/install. planAck is required unless the plan is free. */
-export interface CfInstallRequest { accountId: string; subdomain?: string; planAck?: boolean; turnstile?: boolean }
+export interface CfInstallRequest { nonce: string; accountId: string; subdomain?: string; planAck?: boolean; turnstile?: boolean }
 export interface CfInstallResult { url: string; hostId: string; origin: string }
 /** POST /update, /uninstall and /repair-owner. */
-export interface CfHostRequest { hostId: string }
+export interface CfHostRequest { hostId: string; /** A fresh token pasted for this action (cf-api:pending:<nonce>); else cf-api:<hostId>. */ nonce?: string }
 /** GET /api/cloud/cloudflare/status?hostId= (also MCP cloudflare_status). */
 export interface CfStatus { installed: boolean; plan: CfPlan; workerVersion: string | null; updateAvailable: boolean; host: string | null }
 /** GET /people?hostId= answers the people list as a Mac Cloud does. */
