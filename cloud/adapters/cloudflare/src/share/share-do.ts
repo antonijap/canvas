@@ -486,9 +486,12 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
     if (tries > this.caps().unlockPerShareHour) return { ok: false, reason: "limited" };
     if (!text(password, PASSWORD_MAX_CHARS)) return { ok: false, reason: "wrong" };
     if (!await verifyPassword(password, this.env.PEPPER, stored)) return { ok: false, reason: "wrong" };
-    const after = this.live();
-    if (!after || after.mode !== "password") return { ok: false, reason: "not_found" };
-    const cookie = await makeCookie(this.env.COOKIE_KEY, after.id, after.gen, now);
+    // The cookie carries the generation the password was checked against: a change during the check bumped it, and
+    // the old password then gets nothing.
+    const after = this.live(), still = this.password();
+    if (!after || after.mode !== "password" || after.gen !== m.gen || still?.verifier !== stored.verifier || still?.salt !== stored.salt)
+      return { ok: false, reason: "not_found" };
+    const cookie = await makeCookie(this.env.COOKIE_KEY, m.id, m.gen, now);
     return { ok: true, cookie: cookie.value, maxAge: cookie.maxAge };
   }
 

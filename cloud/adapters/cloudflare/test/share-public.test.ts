@@ -218,6 +218,26 @@ describe("password links", () => {
     expect((await publicCall(`/s/${id}/data`, { cookie: set.split(";")[0] })).status).toBe(200);
   });
 
+  it("gives no working cookie for the old password when the password changes during the unlock", async () => {
+    const { id } = await passwordShare("old secret");
+    const stub = shareStub(id);
+    // The unlock's PBKDF2 waits until the password change has landed.
+    const real = crypto.subtle.deriveBits.bind(crypto.subtle);
+    let release = () => {}, waiting = false;
+    const gate = new Promise<void>(r => { release = r; });
+    vi.spyOn(crypto.subtle, "deriveBits").mockImplementation(async (...args: Parameters<SubtleCrypto["deriveBits"]>) => {
+      if (!waiting) { waiting = true; await gate; }
+      return real(...args);
+    });
+    const pending = stub.unlock("old secret");
+    while (!waiting) await new Promise(r => setTimeout(r, 5));
+    await stub.setAccess({ password: "new secret" });
+    release();
+    const r = await pending;
+    const works = r.ok && (await publicCall(`/s/${id}/data`, { cookie: `__Host-s${id}=${r.cookie}` })).status === 200;
+    expect(works).toBe(false);
+  });
+
   it("refuses a wrong password, counts the attempt and sets no cookie", async () => {
     const { id } = await passwordShare();
     const r = await unlock(id, "wrong");
