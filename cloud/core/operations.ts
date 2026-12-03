@@ -1,6 +1,6 @@
 import { applyStandaloneTimer, timerExpired, applyOp, canonicalMentions, checkAnchor, checkEnvelope, isVoteOp, isUuid, LIMITS, mayApply, UPDATE_VOTE_CLIENT } from "../protocol.ts";
 import type { Applied, Author, ErrorCode, Op, OpEnvelope, Rejected, Role, StandaloneTimer, Thread, TimerOp, Vote, VoteDesign, VoteOp } from "../protocol.ts";
-import { cleanGuestBody, cleanGuestName, isGuestNonce, isShareId, uuidFromHash, type GuestReceipt, type GuestThreadInput } from "../protocol-share.ts";
+import { cleanGuestBody, cleanGuestName, isGuestNonce, isShareId, uuidFromHash, type GuestRoomReceipt, type GuestThreadInput } from "../protocol-share.ts";
 import { forgetAnonymousBallots, projectVotes, voteTotals, readVoteTopology, updateRoomVote, voteDesignForTopology, type StoredVote, type VoteTopology } from "./votes.ts";
 import { initializeRoom } from "./room-schema.ts";
 import type { SqlStore } from "./sql.ts";
@@ -12,7 +12,7 @@ import type { SqlStore } from "./sql.ts";
 export interface Identity { email: string; name: string; id?: string; guest?: true }
 
 export type GuestResult =
-  | { ok: true; receipt: GuestReceipt; entries: Applied[] }
+  | { ok: true; receipt: GuestRoomReceipt; entries: Applied[] }
   | { ok: false; code: ErrorCode; message: string };
 
 interface OpRow {

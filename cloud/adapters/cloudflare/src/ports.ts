@@ -5,8 +5,8 @@
 
 import type { Applied, ErrorCode, Iso, Role, Uuid } from "../../../protocol.ts";
 import type {
-  CfPerson, CloudLimits, ExpiresDays, GuestCommentRequest, GuestReceipt, GuestThreadInput, LayerBox, PrivateLayer,
-  ShareAccessPatch, ShareData, ShareInfo, ShareMode, VersionManifest,
+  CfPerson, CloudLimits, ExpiresDays, GuestCommentRequest, GuestReceipt, GuestRoomReceipt, GuestThreadInput, LayerBox, PrivateLayer,
+  ShareAccessPatch, ShareData, ShareInfo, ShareMode, ShareRevocation, VersionManifest,
 } from "../../../protocol-share.ts";
 
 /** A failure an RPC answers instead of throwing, so the router maps it to one HTTP status without leaking detail. */
@@ -32,12 +32,19 @@ export interface Me {
 
 export interface TeamPort {
   // people and devices (port of mac/host.ts:143-330)
-  /** Bootstraps the owner once from OWNER_BOOTSTRAP_HASH, or swaps the owner's devices on a higher OWNER_RESET gen. */
-  ownerBootstrap(tokenHash: string, device: { name: string }): Promise<Port<Me>>;
+  /**
+   * POST /v1/bootstrap. sha256(ownerToken) must equal OWNER_BOOTSTRAP_HASH, or OWNER_RESET's hash at a higher gen
+   * (repair: the old owner devices stop working for good). Consumed once; the same token again after a lost response
+   * answers the same Me, any other token is refused.
+   */
+  bootstrap(ownerToken: string, device: { name: string }, reset: { gen: number; hash: string } | null): Promise<Port<Me & { hostId: string }>>;
   /** A device bearer (ccd_) to its person, or null. Constant time; unknown and removed look the same. */
   identify(token: string): Promise<Me | null>;
-  /** Single use, 48 h. Answers the new device's identity. */
-  enroll(code: string, body: { token: string; device: { name: string } }): Promise<Port<Me & { hostId: string }>>;
+  /**
+   * POST /v1/join with a ccj_ code as bearer, checked before any ccd_ route. Single use, 48 h. The same code and the
+   * same new device token again after a lost response answers the same Me; anything else is refused.
+   */
+  join(code: string, body: { token: string; device: { name: string } }): Promise<Port<Me & { hostId: string }>>;
   invite(label: string, role?: Exclude<Role, "owner">): Promise<Port<{ personId: string; code: string; expiresAt: Iso }>>;
   people(): Promise<CfPerson[]>;
   remove(personId: string): Promise<boolean>;
@@ -54,6 +61,7 @@ export interface TeamPort {
   // shares
   /** Adds a share to the index; refuses past CloudLimits.liveShares. */
   addShare(share: { id: string; file: Uuid; by: string }): Promise<Port<{ id: string }>>;
+  /** Stop sharing, step 3. Idempotent; retried by the Share DO's alarm. */
   removeShare(id: string): Promise<void>;
   sharesFor(file: Uuid): Promise<string[]>;
   /** Byte reservation across every share (CloudLimits.allSharesBytes); 0 bytes releases. */
@@ -76,14 +84,20 @@ export interface ShareMirror { id: string; gen: number; active: boolean; comment
 export interface RoomPort {
   /** Upserts the mirror; called by the owner route after create, access change and commit. */
   setShare(mirror: ShareMirror): Promise<void>;
-  /** Stop sharing: the mirror goes, so a late guest comment is refused. */
-  dropShare(id: string): Promise<void>;
+  /**
+   * Stop sharing, step 2: persists the share as disabled at `gen` (kept, not deleted, so a late guest comment fails the
+   * generation check). Idempotent; the Share DO retries it by alarm until it answers.
+   */
+  disableShare(id: string, gen: number): Promise<void>;
   /**
    * From the Share DO only. Re-checks the mirror (active, comments on, same gen), then Operations.submitGuest, then
    * broadcasts `applied` to member sockets. A duplicate nonce answers the first receipt and broadcasts nothing.
    */
-  guestComment(gen: number, input: GuestThreadInput): Promise<Port<{ receipt: GuestReceipt; entries: Applied[] }>>;
-  /** Drops sockets of a removed device or a lowered role (Team pushes it). */
+  guestComment(gen: number, input: GuestThreadInput): Promise<Port<{ receipt: GuestRoomReceipt; entries: Applied[] }>>;
+  /**
+   * Drops sockets of a removed device or a lowered role. The Team persists the push and retries it by alarm until a
+   * Room answers; idempotent for the same (personId, gen).
+   */
   revoke(personId: string, gen: number): Promise<void>;
   /** Drops every socket (uninstall lock). */
   closeAll(): Promise<void>;
@@ -109,8 +123,13 @@ export interface SharePort {
   putLayers(v: number, boards: { n: number; boxes: LayerBox[] }[], map: PrivateLayer[]): Promise<Port<{ v: number }>>;
   /** Compare-and-swap on the live version; the old version is deleted in the same transaction. */
   commit(v: number, expect: number | null): Promise<Port<ShareInfo>>;
-  /** Stop sharing: deleteAll(); the next request is a 404. */
-  destroy(): Promise<void>;
+  /**
+   * Stop sharing, step 1: persists `revoked` (every public read is a 404 from here), then tries room.disableShare and
+   * team.removeShare in that order. A step that fails or loses its answer is retried by alarm; the DO keeps the
+   * revocation row until all steps are done, then runs deleteAll(). Calling it again answers the current state.
+   */
+  revoke(): Promise<ShareRevocation>;
+  revocation(): Promise<ShareRevocation>;
 
   // public side (routePublic)
   /** Checks mode, expiry, revocation and the cookie's gen. `cookie` is the raw __Host-s<id> value or null. */
@@ -119,7 +138,11 @@ export interface SharePort {
   png(cookie: string | null, v: number, n: number): Promise<ReadableStream<Uint8Array> | null>;
   /** Counts the attempt before PBKDF2 runs. Answers the cookie value on success. */
   unlock(password: string): Promise<{ ok: true; cookie: string; maxAge: number } | { ok: false; reason: "wrong" | "limited" | "not_found" }>;
-  /** Access, comments on, nonce dedup, daily caps, Turnstile, opaque layer to private anchor, then room.guestComment. */
+  /**
+   * Exact Origin and CSRF (HMAC(COOKIE_KEY, shareId|gen|day)) are checked by the route first. Then access, comments
+   * on, nonce dedup, daily caps, Turnstile, the private map by guestLookupKey(share, live version, n, layer), then
+   * room.guestComment. Answers only publicReceipt fields.
+   */
   guestComment(cookie: string | null, req: GuestCommentRequest, ip: string | null): Promise<Port<GuestReceipt>>;
 }
 

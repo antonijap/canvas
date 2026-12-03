@@ -242,8 +242,37 @@ export interface GuestCommentRequest {
   turnstile?: string;
 }
 
-/** The answer to a guest comment. The same nonce again gets the same receipt. */
-export interface GuestReceipt { thread: Uuid; comment: Uuid; seq: number }
+/** What the Room records for a guest comment (Operations.submitGuest). Internal: never sent to the browser. */
+export interface GuestRoomReceipt { thread: Uuid; comment: Uuid; seq: number }
+
+/**
+ * The browser's receipt for a guest comment: only the guest's own pin, so the viewer can show what this tab posted.
+ * No thread id, no seq, nothing about other comments. The same nonce again gets the same receipt.
+ */
+export interface GuestReceipt { id: Uuid; nonce: string; version: number; n: number; layer: string; fx: number; fy: number; at: Iso }
+
+export function publicReceipt(room: GuestRoomReceipt, req: Pick<GuestCommentRequest, "nonce" | "version" | "n" | "layer" | "fx" | "fy">, at: Iso): GuestReceipt {
+  return { id: room.comment, nonce: req.nonce, version: req.version, n: req.n, layer: req.layer, fx: req.fx, fy: req.fy, at };
+}
+
+/** The Share DO's private-map lookup for a guest comment: bound to the share's live version, board and opaque layer. */
+export interface GuestLookup { share: string; version: number; n: number; layer: string }
+
+/** "share|version|n|layer", or null when a part is malformed. */
+export function guestLookupKey(k: GuestLookup): string | null {
+  if (!isShareId(k.share) || !Number.isSafeInteger(k.version) || k.version < 1 || !Number.isSafeInteger(k.n) || k.n < 0 || !LAYER_ID.test(k.layer)) return null;
+  return `${k.share}|${k.version}|${k.n}|${k.layer}`;
+}
+
+/**
+ * Stop sharing, in order (v5.1 #2): the Share DO persists `revoked` first (public reads die), then the Room persists the
+ * disabled generation, then the Team drops the index. Each later step is retried by alarm until done; the state stays
+ * `revoking` until all three are true.
+ */
+export type ShareRevocation =
+  | { state: "live" }
+  | { state: "revoking"; since: Iso; gen: number; steps: { share: boolean; room: boolean; team: boolean }; attempts: number; nextAt: Iso }
+  | { state: "revoked"; at: Iso; gen: number };
 
 /** What the Share DO hands the Room (room.guestComment), after mapping the opaque layer to the private anchor. */
 export interface GuestThreadInput { shareId: string; nonce: string; name: string; body: string; anchor: Anchor }
@@ -356,13 +385,224 @@ export interface InstallRecord {
   accountId: string;
   accountName: string;
   scriptName: string;
+  /** Recorded at install and after each update; read back and compared before any update or uninstall (v5.1 #4). */
+  scriptId: string;
   scriptTag: string;
+  deploymentId: string;
+  versionId: string;
+  /** The script content etag. */
+  etag: string;
   subdomain: string;
+  /** Pinned at install (or at first contact on join); never changes for this installId. */
   origin: string;
+  /** OWNER_RESET generation; repair bumps it and the old owner devices stop working for good. */
+  ownerGen: number;
   plan: CfPlan;
   planAckAt: Iso | null;
   workerVersion: string;
   rateLimitIds: Record<"RL_AUTH" | "RL_VIEW" | "RL_COMMENT" | "RL_UNLOCK", number>;
   turnstile?: { widgetId: string; sitekey: string };
   journal: { step: string; id?: string; at: Iso }[];
+}
+
+// ---------- route auth (v5.1 #1, #3) ----------
+
+/** How a Worker route authenticates. `app` marks the Node server's own routes. */
+export type RouteAuthKind = "none" | "ccj" | "owner-bootstrap" | "ccd-member" | "ccd-owner" | "app";
+/** Gates on an app route: the x-canvas: 1 header, and a single-use native approval from the shell. */
+export type AppGate = "x-canvas" | "native-approval";
+
+export interface RouteAuth {
+  method: RouteSpec["method"];
+  /** ":x" matches one segment; a trailing "*" matches the rest. */
+  path: string;
+  auth: RouteAuthKind;
+  /** ccd-member routes that further need the file's owner or creator, or the Cloud's owner. */
+  check?: "file-owner";
+  gate?: AppGate[];
+}
+
+const W = (method: RouteSpec["method"], path: string, auth: RouteAuthKind, check?: "file-owner"): RouteAuth =>
+  check ? { method, path, auth, check } : { method, path, auth };
+const A = (spec: RouteSpec, approval: boolean): RouteAuth =>
+  ({ ...spec, auth: "app", gate: spec.method === "GET" ? [] : approval ? ["x-canvas", "native-approval"] : ["x-canvas"] });
+
+/**
+ * Every route and who may call it. The Worker checks in this order: public, then /v1/info, /v1/bootstrap and
+ * /v1/join (before any ccd_ check, as mac/host.ts does), then the ccd_ bearer. A route not listed is a 404.
+ */
+export const ROUTE_AUTH: readonly RouteAuth[] = [
+  ...Object.values(SHARE_ROUTES.public).map(r => W(r.method, r.path, "none")),
+  W("GET", "/v1/info", "none"),
+  W("POST", "/v1/bootstrap", "owner-bootstrap"),
+  W("POST", "/v1/join", "ccj"),
+  W("POST", "/v1/admin/lock", "ccd-owner"),
+  W("GET", "/v1/admin/people", "ccd-owner"),
+  W("POST", "/v1/admin/invites", "ccd-owner"),
+  W("DELETE", "/v1/admin/people/:p", "ccd-owner"),
+  ...Object.values(SHARE_ROUTES.owner).map(r => W(r.method, r.path, "ccd-member", "file-owner")),
+  W("GET", "/v1/me", "ccd-member"),
+  W("GET", "/v1/members", "ccd-member"),
+  W("GET", "/v1/usage", "ccd-member"),
+  W("POST", "/v1/docs", "ccd-member"),
+  W("PUT", "/v1/docs/:doc/vote-design", "ccd-member"),
+  ...(["GET", "POST"] as const).flatMap(m => ["threads", "ops"].map(x => W(m, `/v1/docs/:doc/${x}`, "ccd-member"))),
+  W("GET", "/v1/docs/:doc/socket", "ccd-member"),
+  ...(["GET", "POST"] as const).map(m => W(m, "/v1/files", "ccd-member")),
+  ...(["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map(m => W(m, "/v1/files/:f/*", "ccd-member")),
+  A(APP_SHARE_ROUTES.get, false),
+  A(APP_SHARE_ROUTES.publish, true),
+  A(APP_SHARE_ROUTES.update, true),
+  // Access narrows or widens; the server asks for approval when it widens or sets a password.
+  A(APP_SHARE_ROUTES.access, true),
+  A(APP_SHARE_ROUTES.stop, false),
+  A(APP_SHARE_ROUTES.stopAll, true),
+  A(APP_CLOUDFLARE_ROUTES.verify, false),
+  A(APP_CLOUDFLARE_ROUTES.install, true),
+  A(APP_CLOUDFLARE_ROUTES.update, true),
+  A(APP_CLOUDFLARE_ROUTES.uninstall, true),
+  A(APP_CLOUDFLARE_ROUTES.repairOwner, true),
+  A(APP_CLOUDFLARE_ROUTES.status, false),
+  A(APP_CLOUDFLARE_ROUTES.people, false),
+  A(APP_CLOUDFLARE_ROUTES.invite, true),
+  A(APP_CLOUDFLARE_ROUTES.remove, true),
+];
+
+const SEGMENT: Record<string, RegExp> = { ":id": SHARE_ID, ":s": SHARE_ID, ":f": INSTALL_ID, ":doc": INSTALL_ID };
+const matches = (pattern: string, path: string) => {
+  const want = pattern.split("/"), got = path.split("/");
+  const rest = want.at(-1) === "*";
+  if (rest ? got.length < want.length : got.length !== want.length) return false;
+  return want.every((w, i) => {
+    if (w === "*" && i === want.length - 1) return got.slice(i).every(Boolean);
+    const g = got[i];
+    if (w === ":n.png") return /^\d{1,3}\.png$/.test(g);
+    if (w.startsWith(":")) return (SEGMENT[w] ?? /^[A-Za-z0-9_-]{1,64}$/).test(g);
+    return w === g;
+  });
+};
+
+/** The auth rule for a request, or null (refuse) when no route matches. */
+export function routeAuth(method: string, path: string): RouteAuth | null {
+  return ROUTE_AUTH.find(r => r.method === method && matches(r.path, path)) ?? null;
+}
+
+// ---------- native approval (v5.1 #1) ----------
+
+export type ApprovalAction =
+  | "install" | "update" | "uninstall" | "repair" | "publish" | "update-link" | "access-widen" | "set-password"
+  | "invite" | "remove-member" | "stop-all";
+
+/** What the dialog shows, and so what the answer is bound to. Only the fields an action has. */
+export interface ApprovalParams {
+  account?: string;
+  host?: string;
+  file?: Uuid;
+  title?: string;
+  mode?: ShareMode;
+  boards?: string[];
+  expiresDays?: ExpiresDays;
+  comments?: boolean;
+  label?: string;
+  role?: string;
+  personId?: string;
+  plan?: CfPlan;
+}
+
+/** Node to shell (bridge op share.confirm). `id` is random and single use. */
+export interface ApprovalRequest { id: string; action: ApprovalAction; params: ApprovalParams; paramsHash: string }
+
+/** Shell to Node. shellSecret is the per-launch secret; Node accepts an answer once, for the same id and paramsHash. */
+export interface ApprovalAnswer { id: string; action: ApprovalAction; paramsHash: string; allow: boolean; shellSecret: string }
+
+/** JSON with object keys sorted at every depth and undefined dropped, so equal params give equal text. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(v => v === undefined ? "null" : canonicalJson(v)).join(",")}]`;
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** SHA-256 hex of action + "\n" + canonicalJson(params). */
+export async function approvalHash(action: ApprovalAction, params: ApprovalParams): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${action}\n${canonicalJson(params)}`)));
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ---------- Keychain (v5.1 #6) ----------
+
+/**
+ * Items in service cc.getcanvas.canvas.cloud. Every value is base64(UTF-8 JSON), as src/cloud-secrets.ts writes it
+ * (Buffer.from(json, "utf8").toString("base64") through `security -i`). Swift writes cf-api:pending:* and share-pw:*
+ * the same way.
+ */
+export const KEYCHAIN_ITEMS = {
+  /** Device token and pinned origin: { token, origin } (or a Mac Cloud's { token, addr, key, ... }). Written by Node. */
+  hosted: { prefix: "hosted:", id: INSTALL_ID, writer: "node" },
+  /** The Cloudflare API token while installing: { token }. Written by the shell only. */
+  cfApiPending: { prefix: "cf-api:pending:", id: GUEST_NONCE, writer: "shell" },
+  /** The API token after install: { token }. The shell promotes pending to this. */
+  cfApi: { prefix: "cf-api:", id: INSTALL_ID, writer: "shell" },
+  /** A link password: { password }. Written by the shell; Node reads it only when it sets access. */
+  sharePw: { prefix: "share-pw:", id: SHARE_ID, writer: "shell" },
+  /** A link password chosen before the share exists: { password }. */
+  sharePwPending: { prefix: "share-pw:pending:", id: INSTALL_ID, writer: "shell" },
+} as const;
+export type KeychainItem = keyof typeof KEYCHAIN_ITEMS;
+
+/** The same account rule as src/cloud-secrets.ts. */
+const KEYCHAIN_ACCOUNT = /^[A-Za-z0-9._@:-]{1,80}$/;
+
+export function keychainAccount(item: KeychainItem, id: string): string | null {
+  const spec = KEYCHAIN_ITEMS[item];
+  const account = spec.prefix + id;
+  return spec.id.test(id) && KEYCHAIN_ACCOUNT.test(account) ? account : null;
+}
+
+export function encodeKeychainValue(value: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+/** The JSON value, or null when the text is not base64 of UTF-8 JSON. Surrounding whitespace is ignored, as Node trims. */
+export function decodeKeychainValue(text: string): unknown {
+  const t = text.trim();
+  if (!t || !/^[A-Za-z0-9+/]*={0,2}$/.test(t) || t.length % 4) return null;
+  try {
+    const bin = atob(t);
+    const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+    return JSON.parse(json);
+  } catch { return null; }
+}
+
+// ---------- Worker bundle (v5.1 #12) ----------
+
+/** dist/worker.json: the installer uploads exactly these modules and checks each sha256. */
+export interface WorkerBundleManifest {
+  version: string;
+  compatibility_date: string;
+  main_module: string;
+  modules: { name: string; type: "esm" | "text" | "data" | "wasm"; sha256: string }[];
+}
+
+export function checkBundleManifest(m: unknown): string | null {
+  if (!m || typeof m !== "object") return "not an object";
+  const x = m as Partial<WorkerBundleManifest>;
+  if (typeof x.version !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(x.version)) return "version is not semver";
+  if (typeof x.compatibility_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(x.compatibility_date)) return "compatibility_date is not a date";
+  if (!Array.isArray(x.modules) || !x.modules.length || x.modules.length > 64) return "modules missing";
+  const seen = new Set<string>();
+  for (const mod of x.modules) {
+    if (!mod || typeof mod.name !== "string" || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/.test(mod.name) || mod.name.includes("..")) return "module name is not plain";
+    if (seen.has(mod.name)) return "module listed twice";
+    seen.add(mod.name);
+    if (!["esm", "text", "data", "wasm"].includes(mod.type)) return "module type unknown";
+    if (typeof mod.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(mod.sha256)) return "module sha256 is not hex";
+  }
+  const main = x.modules.find(mod => mod.name === x.main_module);
+  return main?.type === "esm" ? null : "main_module is not an esm module in the list";
 }
