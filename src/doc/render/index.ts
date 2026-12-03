@@ -79,13 +79,14 @@ export function renderCard(url: string, kind: "shaderFrame" | "videoFrame", args
   return call({ op: "card", url, kind, args, page }, 60_000);
 }
 
-export type RenderInput = { doc: CanvasDoc; file: string; theme?: Theme; warnings?: string[] };
+export type RenderInput = { doc: CanvasDoc; file: string; theme?: Theme; warnings?: string[]; offline?: boolean };
 
 const options = (i: RenderInput, extra: Partial<HtmlOptions> = {}): HtmlOptions => ({
   doc: i.doc,
   baseDir: path.dirname(i.file),
   theme: i.theme ?? defaultTheme(i.doc),
   warnings: i.warnings ?? [],
+  ...(i.offline ? { offline: true } : {}),
   ...extra,
 });
 
@@ -110,9 +111,49 @@ export function screenshots(roots: { root: DocNode; targetId: string }[], i: Ren
 }
 
 /** `scale`: a number, or one picked from the node's laid-out box (a store preset). */
-export type ExportTarget = { id: string; format: "png" | "svg" | "jpeg" | "webp"; scale?: number | ((r: Rect) => number); root?: string };
-/** `png` holds the image bytes for every raster format (jpeg and webp too). `root`: the box of the target's root, when asked. */
-export type ExportShot = { rect: Rect; png?: Buffer; svg?: string; warnings?: string[]; root?: Rect };
+export type ExportTarget = { id: string; format: "png" | "svg" | "jpeg" | "webp"; scale?: number | ((r: Rect) => number); root?: string; layers?: boolean };
+/** A drawn layer's box in a target's own pixels (0,0 is the target's top-left), clipped to the target. */
+export type LayerRect = { id: string; x: number; y: number; width: number; height: number };
+/** `png` holds the image bytes for every raster format (jpeg and webp too). `root`: the box of the target's root, when asked. `layers`: when asked, the target's drawn descendants in paint order. */
+export type ExportShot = { rect: Rect; png?: Buffer; svg?: string; warnings?: string[]; root?: Rect; layers?: LayerRect[] };
+
+/** The ids of every node under `root` in the tree (not `root` itself). */
+export function descendantIds(root: DocNode): string[] {
+  const out: string[] = [];
+  const walk = (n: DocNode) => { for (const c of (n.children as DocNode[] | undefined) ?? []) { out.push(String(c.id)); walk(c); } };
+  walk(root);
+  return out;
+}
+
+/** The node with this id in the trees, or undefined. */
+function findIn(roots: DocNode[], id: string): DocNode | undefined {
+  for (const r of roots) {
+    if (String(r.id) === id) return r;
+    const hit = findIn((r.children as DocNode[] | undefined) ?? [], id);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/**
+ * The drawn layers among `within` (the target's descendants) in `rects`, in paint order (the layout reads boxes in
+ * document order, which is the order the browser paints), relative to the target and clipped to it. Layers with no area
+ * (hidden ones have none), pseudo layers (ids with a "/:" part, like a sticker's count badge) and layers wholly outside
+ * the target are left out.
+ */
+export function layerRects(rects: Record<string, Rect>, targetId: string, within: Iterable<string>): LayerRect[] {
+  const t = rects[targetId];
+  if (!t) return [];
+  const inside = new Set(within);
+  const out: LayerRect[] = [];
+  for (const [id, r] of Object.entries(rects)) {
+    if (!inside.has(id) || id.includes("/:") || !(r.width > 0 && r.height > 0)) continue;
+    const x0 = Math.max(0, r.pageX - t.pageX), y0 = Math.max(0, r.pageY - t.pageY);
+    const x1 = Math.min(t.width, r.pageX - t.pageX + r.width), y1 = Math.min(t.height, r.pageY - t.pageY + r.height);
+    if (x1 - x0 > 0 && y1 - y0 > 0) out.push({ id, x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+  }
+  return out;
+}
 
 /**
  * Lay the roots out once, then draw each target: a PNG screenshot of its box at its scale, or an SVG of it (svg.ts:
@@ -125,13 +166,14 @@ export function exportTargets(roots: DocNode[], i: RenderInput, targets: ExportT
     const r = rects[t.id];
     if (!r || r.width <= 0 || r.height <= 0) throw new Error(`nothing drawn for "${t.id}" (it may be hidden or empty)`);
     const root = t.root ? rects[t.root] : undefined;
+    const layers = t.layers ? layerRects(rects, t.id, descendantIds(findIn(roots, t.id) ?? ({ children: [] } as unknown as DocNode))) : undefined;
     if (t.format === "svg") {
       const v = call({ op: "eval", expression: `window.__svg(${JSON.stringify(t.id)})` }).value as { svg: string; warnings: string[] };
-      return { rect: r, svg: v.svg, warnings: v.warnings, root };
+      return { rect: r, svg: v.svg, warnings: v.warnings, root, ...(layers ? { layers } : {}) };
     }
     // JPEG has no alpha: Chrome draws it over white, the way a JPG export usually looks.
     const [b] = call({ op: "shot", target: t.id, clips: [{ x: r.pageX, y: r.pageY, width: r.width, height: r.height, scale: typeof t.scale === "function" ? t.scale(r) : (t.scale ?? 1) }], format: t.format, ...(t.format === "jpeg" ? { quality: 92, background: "white" } : t.format === "webp" ? { quality: 92 } : {}) }).images;
-    return { rect: r, png: Buffer.from(b, "base64"), root };
+    return { rect: r, png: Buffer.from(b, "base64"), root, ...(layers ? { layers } : {}) };
   });
 }
 

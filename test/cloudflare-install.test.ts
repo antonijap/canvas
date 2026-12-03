@@ -385,3 +385,14 @@ test("the packaged Worker bundle (dist/worker.json) installs against the fake ac
   assert.deepEqual(cf.uploads[0].modules, names);
   assert.ok(r.hostId);
 });
+
+test("install progress by nonce shows the journal while and after the install runs", async () => {
+  assert.deepEqual(Inst.installProgress(NONCE), { journal: [], done: false });
+  cf.workerDown = 40;
+  await assert.rejects(Inst.install(req(), deps({ readyMs: 0 })));
+  const mid = Inst.installProgress(NONCE);
+  assert.ok(mid.journal.some((j) => j.step === "upload") && !mid.done);
+  cf.workerDown = 0;
+  await Inst.install(req(), deps());
+  assert.equal(Inst.installProgress(NONCE).done, true);
+});

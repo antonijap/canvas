@@ -286,8 +286,15 @@ export type ExportItem = { id: string; format: ExportFormat; scale?: number; pre
  */
 export type ExportRequest = { file: string; ids: string[]; format: ExportFormat; scale?: number; preset?: PresetId; path?: string; dir?: string; items: ExportItem[]; inline?: boolean;
   /** A file card's default picture (src/thumbnail-overview.ts): these boards fitted in one frame, `width` px wide. Server-made only. */
-  overview?: { boards: string[]; background: string; width: number } };
-export type ExportedFile = { id: string; name: string; path: string; width: number; height: number; bytes: number; data?: string; x?: number; y?: number };
+  overview?: { boards: string[]; background: string; width: number };
+  /**
+   * A share link's pictures (src/share-render.ts): each board as an inline PNG at most `maxSide` px a side and `scaleMax`
+   * times its size (`shrink` lowers one board's scale, to fit the byte cap), drawn offline, with its layers' boxes. Server-made only.
+   */
+  share?: { boards: string[]; maxSide: number; scaleMax: number; shrink?: Record<string, number> } };
+export type ExportedFile = { id: string; name: string; path: string; width: number; height: number; bytes: number; data?: string; x?: number; y?: number;
+  /** The board's size on the canvas (a share's pictures), and its drawn layers in paint order, in canvas units. */
+  logical?: { width: number; height: number }; layers?: { id: string; x: number; y: number; width: number; height: number }[] };
 
 /** Check one export setting (an item of `items`, or a layer's saved setting). Throws with what is wrong. */
 export function checkItem(it: Record<string, unknown>, bad: (m: string) => Error): ExportItem {

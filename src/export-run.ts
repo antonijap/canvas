@@ -54,6 +54,11 @@ async function main(): Promise<{ files: ExportedFile[]; warnings: string[]; code
   const nodes: DocNode[] = [];
   const parents: (DocNode | null)[] = [];
   const names: string[] = [];
+  if (req.share) {
+    req.ids = req.share.boards;
+    req.inline = true;
+    req.items = req.share.boards.map((id) => ({ id, format: "png" as const }));
+  }
   const items = req.items ?? req.ids.map((id) => ({ id, format: req.format, scale: req.scale, preset: req.preset }));
   for (const { id } of items) {
     let top: DocNode;
@@ -71,7 +76,7 @@ async function main(): Promise<{ files: ExportedFile[]; warnings: string[]; code
     parents.push(hit.parent);
     names.push(typeof hit.node.name === "string" && hit.node.name ? hit.node.name : String(hit.node.type ?? id));
   }
-  const input = { doc, file: loaded.path, theme: defaultTheme(doc), warnings };
+  const input = { doc, file: loaded.path, theme: defaultTheme(doc), warnings, ...(req.share ? { offline: true } : {}) };
   // Copy as code: the layers' own styles, from the file and their laid-out boxes (src/codegen.ts).
   if (req.code) {
     const rects = layoutBoxes([...roots.values()], input);
@@ -88,8 +93,13 @@ async function main(): Promise<{ files: ExportedFile[]; warnings: string[]; code
     id: it.id,
     format: shotFormat(it.format),
     root: String(tops[i].id),
+    ...(req.share ? { layers: true } : {}),
     scale: (r) => {
-      const plan = exportPlan({ width: r.width, height: r.height }, isVector(it.format) ? {} : it);
+      // A share's picture: as sharp as 2x allows, never more than maxSide px a side.
+      const sh = req.share;
+      const eff = sh ? { scale: Math.min(sh.scaleMax, sh.maxSide / Math.max(r.width, r.height, 1)) * (sh.shrink?.[it.id] ?? 1) } : isVector(it.format) ? {} : it;
+      const plan = exportPlan({ width: r.width, height: r.height }, eff);
+      if (sh && Math.max(plan.width, plan.height) > sh.maxSide) throw new ExportError(422, "too_large", `"${names[i]}" is too large to share as a picture; the most is ${sh.maxSide} px a side.`);
       if (Math.max(plan.drawn.width, plan.drawn.height) > MAX_SIDE) throw new ExportError(422, "too_large", `"${names[i]}" would be ${plan.drawn.width}x${plan.drawn.height} px; the most is ${MAX_SIDE} px a side. Export it at a smaller scale.`);
       plans[i] = plan;
       return plan.scale;
@@ -121,7 +131,7 @@ async function main(): Promise<{ files: ExportedFile[]; warnings: string[]; code
     // Where the layer sits on the canvas: its root's position plus its offset in the laid-out root.
     const x = (typeof tops[i].x === "number" ? (tops[i].x as number) : 0) + (s.root ? s.rect.pageX - s.root.pageX : 0);
     const y = (typeof tops[i].y === "number" ? (tops[i].y as number) : 0) + (s.root ? s.rect.pageY - s.root.pageY : 0);
-    if (req.inline) files.push({ id: it.id, name: names[i], path: "", width, height, bytes: bytes.length, data: bytes.toString("base64"), x, y });
+    if (req.inline) files.push({ id: it.id, name: names[i], path: "", width, height, bytes: bytes.length, data: bytes.toString("base64"), x, y, ...(req.share ? { logical: { width: s.rect.width, height: s.rect.height }, layers: s.layers ?? [] } : {}) });
     else {
       fs.writeFileSync(paths[i], bytes);
       files.push({ id: it.id, name: names[i], path: paths[i], width, height, bytes: bytes.length });

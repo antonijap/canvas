@@ -237,6 +237,14 @@ async function bootstrapOwner(origin: string, ownerToken: string, deviceName: st
   throw new InstallError(502, "down", `The new Worker did not answer when Canvas became its owner (${(last as Error)?.message ?? "no answer"}). Try Install again: it picks up where it stopped.`);
 }
 
+/** The install a pasted token (its nonce) started, so the shell can show its journal while it runs. */
+const progress = new Map<string, string>();
+export function installProgress(nonce: string): { journal: { step: string; at: string }[]; done: boolean } {
+  const id = progress.get(nonce);
+  const rec = id ? readRecord(id) : null;
+  return { journal: (rec?.journal ?? []).map((j) => ({ step: j.step, at: j.at })), done: !!rec && has(rec, "done") };
+}
+
 /** Installs the Worker in the account, or picks an interrupted install of that account up where it stopped. */
 export async function install(req: CfInstallRequest, d: Deps, deviceName = "This Mac"): Promise<CfInstallResult> {
   if (!GUEST_NONCE.test(req.nonce ?? "")) throw new InstallError(400, "invalid", "nonce is not valid");
@@ -262,6 +270,7 @@ export async function install(req: CfInstallRequest, d: Deps, deviceName = "This
     const ok = await d.confirm("install", { account: account.name, plan });
     if (!ok.ok) throw new InstallError(ok.code === "needs_app" ? 409 : 403, ok.code, ok.message);
     saveRecord(rec);
+    progress.set(req.nonce, rec.installId);
     return await serialized(rec.installId, () => runInstall(rec, req, api, bundle, d, deviceName));
   } catch (e) { return refusal(e); }
 }

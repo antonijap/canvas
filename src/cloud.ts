@@ -1027,6 +1027,8 @@ const hostIdOf = (v: unknown): string | null => (typeof v === "string" && /^[0-9
 const nonceOf = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 
 async function cloudflareGet(p: string, url: URL): Promise<[number, unknown]> {
+  const nonce = url.searchParams.get("nonce");
+  if (p === "/api/cloud/cloudflare/status" && nonce) return /^[A-Za-z0-9_-]{16,64}$/.test(nonce) ? [200, Cfi.installProgress(nonce)] : [400, { error: "nonce is not valid" }];
   const hostId = hostIdOf(url.searchParams.get("hostId"));
   if (!hostId) return [400, { error: "hostId is required" }];
   if (p === "/api/cloud/cloudflare/status") return [200, Cfi.statusOf(hostId, { bundleDir: Cfi.defaultBundleDir() })];

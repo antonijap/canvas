@@ -3,7 +3,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolveInPackage } from "../../../cloud/core/files/confine.ts";
 import type { CanvasDoc } from "../docfile.ts";
 import { resolveProps, type Theme } from "../resolve.ts";
 import type { Json, DocNode } from "../schema.ts";
@@ -20,7 +21,7 @@ type Style = Record<string, string>;
 const css = (s: Style) => Object.entries(s).map(([k, v]) => `${k}:${v}`).join(";");
 
 type ParentCtx = { layout: "horizontal" | "vertical" | "none"; root?: boolean };
-export type HtmlOptions = { doc: CanvasDoc; baseDir: string; theme: Theme; warnings: string[]; assetUrl?: (abs: string) => string; layerNames?: boolean; layerIds?: boolean; whiteboard?: { seals: Map<string, Sticker[][]>; attached: Set<string> }; canvasView?: boolean };
+export type HtmlOptions = { doc: CanvasDoc; baseDir: string; theme: Theme; warnings: string[]; assetUrl?: (abs: string) => string; layerNames?: boolean; layerIds?: boolean; offline?: boolean; whiteboard?: { seals: Map<string, Sticker[][]>; attached: Set<string> }; canvasView?: boolean };
 
 const sizing = (v: unknown): { mode: "fixed" | "fit" | "fill"; value?: number } => {
   if (typeof v === "number") return { mode: "fixed", value: v };
@@ -82,7 +83,37 @@ const enabled = (f: any) => !(f && typeof f === "object" && f.enabled === false)
 
 const BLEND: Record<string, string> = { multiply: "multiply", screen: "screen", overlay: "overlay", darken: "darken", light: "lighten", colorDodge: "color-dodge", colorBurn: "color-burn", hardLight: "hard-light", softLight: "soft-light", difference: "difference", exclusion: "exclusion", hue: "hue", saturation: "saturation", color: "color", luminosity: "luminosity" };
 
+const BLANK_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+/**
+ * Offline (a share link's picture, src/share-render.ts): nothing is fetched from the web, and a file is read only from
+ * inside the package, never through a link. Anything else becomes a transparent pixel and a warning.
+ */
+function offlineSrc(url: string, o: HtmlOptions): string {
+  if (/^data:/i.test(url)) return url;
+  if (/^https?:/i.test(url)) {
+    let host = "";
+    try { host = new URL(url).host; } catch { /* not a URL */ }
+    o.warnings.push(`a web image was left out of the shared picture${host ? ` (${host})` : ""}`);
+    return BLANK_PIXEL;
+  }
+  let abs: string;
+  try { abs = url.startsWith("file://") ? fileURLToPath(url) : path.resolve(o.baseDir, url); } catch { abs = ""; }
+  const rel = abs ? path.relative(o.baseDir, abs) : "";
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    o.warnings.push("an image outside the file was left out of the shared picture");
+    return BLANK_PIXEL;
+  }
+  const r = resolveInPackage(o.baseDir, rel.split(path.sep).join("/"), (p) => { try { return fs.lstatSync(p); } catch { return null; } });
+  if ("refused" in r) {
+    o.warnings.push(`an image was left out of the shared picture (${r.refused})`);
+    return BLANK_PIXEL;
+  }
+  return o.assetUrl ? o.assetUrl(r.path) : pathToFileURL(r.path).href;
+}
+
 function imageSrc(url: string, o: HtmlOptions): string {
+  if (o.offline) return offlineSrc(url, o);
   if (/^(https?:|data:)/.test(url)) return url;
   const abs = path.resolve(o.baseDir, url.startsWith("file://") ? new URL(url).pathname : url);
   return o.assetUrl ? o.assetUrl(abs) : pathToFileURL(abs).href;
@@ -630,7 +661,7 @@ export function fontAssets(o: HtmlOptions, families: Set<string>): { faces: stri
     .join("");
   const custom = new Set((Array.isArray(o.doc.fonts) ? (o.doc.fonts as Record<string, Json>[]) : []).map((f) => String(f.name)));
   const links = [...families]
-    .filter((f) => !custom.has(f) && !SYSTEM_FONT.test(f))
+    .filter((f) => !o.offline && !custom.has(f) && !SYSTEM_FONT.test(f))
     .flatMap((f) => {
       const q = encodeURIComponent(f).replace(/%20/g, "+");
       return [`https://fonts.googleapis.com/css2?family=${q}:ital,wght@0,100..900;1,100..900&display=block`, `https://fonts.googleapis.com/css2?family=${q}:wght@400;500;600;700&display=block`];
