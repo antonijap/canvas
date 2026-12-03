@@ -531,14 +531,19 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
       "SELECT page, board, node FROM private_map WHERE v = ? AND n = ? AND l = ?", a.version, req.n, req.layer).toArray()[0];
     if (!spot) return fail("invalid", 400, "No such layer on this board");
     // Reserve the nonce and the caps before the Room call, so a parallel duplicate or a flood cannot pass them.
-    const reserved = this.ctx.storage.transactionSync(() => {
-      if (this.sql.exec("SELECT 1 FROM nonces WHERE nonce = ?", req.nonce).toArray().length) return false;
+    // The caps are checked again here: other comments may have taken the last slots while Turnstile answered.
+    const reserved = this.ctx.storage.transactionSync((): Port<true> => {
+      if (this.sql.exec("SELECT 1 FROM nonces WHERE nonce = ?", req.nonce).toArray().length) return fail("conflict", 409, "This comment is still being sent");
+      const now = this.live();
+      if (!now || now.gen !== a.gen || now.live_version !== a.version || !now.comments_on) return gone();
+      if (now.guest_threads >= caps.guestThreadsPerShare) return fail("quota", 429, "This link takes no more comments");
+      if (this.count(day, "threads") >= caps.guestThreadsPerShareDay) return fail("busy", 429, "This link is busy until 00:00 UTC");
       this.sql.exec("INSERT INTO nonces (nonce, receipt, at) VALUES (?, NULL, ?)", req.nonce, Date.now());
       this.bump(day, "threads", 1);
       this.sql.exec("UPDATE meta SET guest_threads = guest_threads + 1");
       return true;
     });
-    if (!reserved) return fail("conflict", 409, "This comment is still being sent");
+    if (reserved !== true) return reserved;
     const undo = () => this.ctx.storage.transactionSync(() => {
       this.sql.exec("DELETE FROM nonces WHERE nonce = ? AND receipt IS NULL", req.nonce);
       this.bump(day, "threads", -1);

@@ -86,6 +86,22 @@ describe("dedup and caps", () => {
     expect((await comment(id, req(csrf))).status).not.toBe(429);
   });
 
+  it("lets only one of two comments racing through Turnstile take the day's last slot", async () => {
+    const { id, file, csrf } = await live();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      await new Promise(r => setTimeout(r, 20));
+      return Response.json({ success: true });
+    });
+    const withSecret = { ...E, TURNSTILE_SECRET: "secret-test" };
+    const results = await runInDurableObject(shareStub(id), (_i, state) => {
+      state.storage.sql.exec("INSERT INTO counters (day, kind, n) VALUES (?, 'threads', 99)", new Date().toISOString().slice(0, 10));
+      const share = new Share(state, withSecret);
+      return Promise.all([1, 2].map(() => share.guestComment(null, req(csrf, { turnstile: "good-token" }) as never, "203.0.113.7")));
+    });
+    expect(results.filter(r => !("error" in r))).toHaveLength(1);
+    expect(await room(file).count("guestComment")).toBe(1);
+  });
+
   it("checks the comment rate limit before the Share counts anything", async () => {
     const { id, file, csrf } = await live();
     const rl = limiter(false);
