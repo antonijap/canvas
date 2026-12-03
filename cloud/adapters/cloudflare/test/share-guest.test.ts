@@ -1,0 +1,187 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runInDurableObject } from "cloudflare:test";
+import type { GuestReceipt } from "../../../protocol-share.ts";
+import { Share } from "../src/share/index.ts";
+import { board, box, createShare, E, limiter, mapped, newFile, ok, ORIGIN, ownerCall, publicCall, publish, room, shareStub } from "./share-helpers.ts";
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+const csrfOf = (html: string) => /data-csrf="([^"]+)"/.exec(html)?.[1] ?? "";
+let nonces = 0;
+const nonce = () => `nonce-${Date.now().toString(36)}-${++nonces}-abcdef`;
+
+/** A link share with board 0 (layers l1 under l2) and board 1 (l3 under l4). */
+async function live(opts: { comments?: boolean } = {}) {
+  const file = await newFile();
+  const { id } = await createShare(file, { comments: opts.comments ?? true });
+  await publish(id, [await board(0), await board(1, "Page 2")], null, {
+    boards: [{ n: 0, boxes: [box("l1", 1, 0, 0, 1, 1), box("l2", 5, 0.5, 0.5, 0.25, 0.25)] }, { n: 1, boxes: [box("l3", 1, 0, 0, 1, 1), box("l4", 2, 0, 0, 0.5, 0.5)] }],
+    map: [mapped("l1", 0), mapped("l2", 0), mapped("l3", 1), mapped("l4", 1)],
+  });
+  const csrf = csrfOf(await (await publicCall(`/s/${id}`)).text());
+  return { id, file, csrf };
+}
+
+function comment(id: string, body: Record<string, unknown>, init: { origin?: string | null } = {}, over = {}) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (init.origin !== null) headers.origin = init.origin ?? ORIGIN;
+  return publicCall(`/s/${id}/comments`, { method: "POST", headers, body: JSON.stringify(body) }, { RL_COMMENT: limiter(true), ...over });
+}
+const req = (csrf: string, extra: Record<string, unknown> = {}) =>
+  ({ csrf, nonce: nonce(), name: "Ben", body: "Make the button bigger", n: 0, layer: "l2", fx: 0.5, fy: 0.25, version: 1, ...extra });
+
+describe("an accepted guest comment", () => {
+  it("reaches the Room as a guest thread on the private layer the opaque id maps to", async () => {
+    const { id, file, csrf } = await live();
+    const sent = req(csrf);
+    const receipt = await ok<GuestReceipt>(await comment(id, sent));
+    const threads = await room(file).threads();
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      shareId: id, nonce: sent.nonce, name: "Ben", body: "Make the button bigger",
+      anchor: { page: "page-1", board: "board-0", nodeId: "node-l2", x: 0.5, y: 0.25 }, by: { guest: true },
+    });
+    expect(Object.keys(receipt).sort()).toEqual(["at", "fx", "fy", "id", "layer", "n", "nonce", "version"]);
+    expect(receipt).toMatchObject({ nonce: sent.nonce, version: 1, n: 0, layer: "l2", fx: 0.5, fy: 0.25 });
+    expect(JSON.stringify(receipt)).not.toMatch(/node-l2|board-0|page-1|seq|thread/);
+  });
+
+  it("cleans the name and body before the Room sees them", async () => {
+    const { id, file, csrf } = await live();
+    await ok(await comment(id, req(csrf, { name: "  Ben‮  ", body: "Line one\r\nLine two\u0007 " })));
+    expect((await room(file).threads())[0]).toMatchObject({ name: "Ben", body: "Line one\nLine two" });
+  });
+});
+
+describe("dedup and caps", () => {
+  it("answers the same receipt for the same nonce and makes one thread", async () => {
+    const { id, file, csrf } = await live();
+    const sent = req(csrf);
+    const first = await ok<GuestReceipt>(await comment(id, sent));
+    const again = await ok<GuestReceipt>(await comment(id, sent));
+    expect(again).toEqual(first);
+    expect(await room(file).threads()).toHaveLength(1);
+    expect(await shareStub(id).guestCounts()).toEqual({ today: 1, total: 1 });
+  });
+
+  it("counts a comment once when the Room's answer was lost and the guest retries", async () => {
+    const { id, file, csrf } = await live();
+    const sent = req(csrf);
+    await room(file).failNext("guestComment", "lost");
+    expect((await comment(id, sent)).status).toBe(503);
+    expect(await shareStub(id).guestCounts()).toEqual({ today: 0, total: 0 });
+    await ok(await comment(id, sent));
+    expect(await room(file).threads()).toHaveLength(1);
+    expect(await shareStub(id).guestCounts()).toEqual({ today: 1, total: 1 });
+  });
+
+  it("stops at 100 guest threads a day with a busy answer, and the Room sees no more", async () => {
+    const { id, file, csrf } = await live();
+    for (let i = 0; i < 100; i++) expect((await comment(id, req(csrf))).status).toBe(200);
+    const r = await comment(id, req(csrf));
+    expect(r.status).toBe(429);
+    expect((await r.json<{ message: string }>()).message).toBe("This link is busy until 00:00 UTC");
+    expect(await room(file).count("guestComment")).toBe(100);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400_000);
+    expect((await comment(id, req(csrf))).status).not.toBe(429);
+  });
+
+  it("checks the comment rate limit before the Share counts anything", async () => {
+    const { id, file, csrf } = await live();
+    const rl = limiter(false);
+    expect((await comment(id, req(csrf), {}, { RL_COMMENT: rl })).status).toBe(429);
+    expect(rl.calls).toBe(1);
+    expect(await shareStub(id).guestCounts()).toEqual({ today: 0, total: 0 });
+    expect(await room(file).count("guestComment")).toBe(0);
+  });
+});
+
+describe("refusals", () => {
+  it("refuses comments when the owner turned them off, without calling the Room", async () => {
+    const { id, file, csrf } = await live({ comments: false });
+    const r = await comment(id, req(csrf));
+    expect(r.status).toBe(403);
+    expect(await room(file).count("guestComment")).toBe(0);
+  });
+
+  it("binds the layer lookup to the board: an id from another board is refused", async () => {
+    const { id, file, csrf } = await live();
+    expect((await comment(id, req(csrf, { n: 1, layer: "l2" }))).status).toBe(400);
+    expect((await comment(id, req(csrf, { n: 0, layer: "l9" }))).status).toBe(400);
+    expect((await comment(id, req(csrf, { n: 0, layer: "node-l2" }))).status).toBe(400);
+    expect(await room(file).count("guestComment")).toBe(0);
+  });
+
+  it("binds the lookup to the live version: a comment on the old version is stale", async () => {
+    const { id, file, csrf } = await live();
+    await publish(id, undefined, 1);
+    const r = await comment(id, req(csrf, { version: 1 }));
+    expect(r.status).toBe(409);
+    expect((await r.json<{ code: string }>()).code).toBe("stale");
+    expect(await room(file).count("guestComment")).toBe(0);
+  });
+
+  it("refuses without the exact Origin or with a bad CSRF token", async () => {
+    const { id, file, csrf } = await live();
+    expect((await comment(id, req(csrf), { origin: null })).status).toBe(403);
+    expect((await comment(id, req(csrf), { origin: "https://canvas-cloud-abc123.studio.workers.dev.example.com" })).status).toBe(403);
+    expect((await comment(id, req("A".repeat(43)))).status).toBe(403);
+    expect((await comment(id, req(csrf.slice(1) + "A"))).status).toBe(403);
+    expect(await room(file).count("guestComment")).toBe(0);
+  });
+
+  it("refuses a body over 2,000 characters, an empty name and a place off the layer", async () => {
+    const { id, csrf } = await live();
+    expect((await comment(id, req(csrf, { body: "x".repeat(2001) }))).status).toBe(400);
+    expect((await comment(id, req(csrf, { name: "   " }))).status).toBe(400);
+    expect((await comment(id, req(csrf, { fx: 1.5 }))).status).toBe(400);
+    expect((await comment(id, req(csrf, { nonce: "short" }))).status).toBe(400);
+  });
+
+  it("refuses a comment after sharing stops, and the Room refuses one already in flight", async () => {
+    const { id, file, csrf } = await live();
+    await ownerCall("DELETE", `/v1/shares/${id}`);
+    expect((await comment(id, req(csrf))).status).toBe(404);
+    expect(await room(file).count("guestComment")).toBe(0);
+    expect(await room(file).guestComment(1, { shareId: id, nonce: nonce(), name: "Ben", body: "late", anchor: { x: 0, y: 0 } }))
+      .toMatchObject({ status: 404 });
+  });
+
+  it("answers the Room's generation refusal as the same 404", async () => {
+    const { id, file, csrf } = await live();
+    await room(file).setShare({ id, gen: 9, active: true, comments: true });
+    const r = await comment(id, req(csrf));
+    expect(r.status).toBe(404);
+    expect(await shareStub(id).guestCounts()).toEqual({ today: 0, total: 0 });
+  });
+});
+
+describe("Turnstile", () => {
+  it("checks the token with siteverify when a secret is configured, passing the guest's IP", async () => {
+    const { id, file, csrf } = await live();
+    const calls: { url: string; body: FormData }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      calls.push({ url: String(input), body: init!.body as FormData });
+      return Response.json({ success: (init!.body as FormData).get("response") === "good-token" });
+    });
+    const withSecret = { ...E, TURNSTILE_SECRET: "secret-test" };
+    const call = (extra: Record<string, unknown>) => runInDurableObject(shareStub(id), (_i, state) =>
+      new Share(state, withSecret).guestComment(null, req(csrf, extra) as never, "203.0.113.7"));
+    expect(await call({})).toMatchObject({ status: 403 });
+    expect(await call({ turnstile: "bad-token" })).toMatchObject({ status: 403 });
+    expect(await call({ turnstile: "good-token" })).toMatchObject({ version: 1, layer: "l2" });
+    expect(calls.map(c => c.url)).toEqual(Array(2).fill("https://challenges.cloudflare.com/turnstile/v0/siteverify"));
+    expect(calls[1].body.get("remoteip")).toBe("203.0.113.7");
+    expect(calls[1].body.get("secret")).toBe("secret-test");
+    expect(await room(file).threads()).toHaveLength(1);
+  });
+
+  it("names the site key in the data only when comments are on", async () => {
+    const on = await live();
+    const off = await live({ comments: false });
+    const over = { TURNSTILE_SITEKEY: "0x4AAAAAAA-test" };
+    const data = (id: string) => runInDurableObject(shareStub(id), (_i, state) => new Share(state, { ...E, ...over }).data(null));
+    expect((await data(on.id))!.turnstile).toBe("0x4AAAAAAA-test");
+    expect((await data(off.id))!.turnstile).toBeUndefined();
+  });
+});
