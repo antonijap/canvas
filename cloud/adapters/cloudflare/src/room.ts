@@ -192,8 +192,11 @@ export class Room extends DurableObject<Env> implements RoomPort {
    */
   async accessOf(devices: string[], force = false): Promise<Map<string, DeviceAccess | null | undefined>> {
     const now = this.now();
-    const stale = [...new Set(devices)].filter(d => force || !this.access.has(d) || now - this.access.get(d)!.at >= ROLE_FRESH_MS);
+    const old = (d: string) => !this.access.has(d) || now - this.access.get(d)!.at >= ROLE_FRESH_MS;
+    const stale = [...new Set(devices)].filter(d => force || old(d));
     if (stale.length) {
+      // One Team call refreshes every socket's stale answer too, so a room asks at most once per ROLE_FRESH_MS.
+      for (const ws of this.ctx.getWebSockets()) { try { const d = attachment(ws).device; if (old(d) && !stale.includes(d)) stale.push(d); } catch { /* no state */ } }
       try {
         const fresh = await this.team().devices(stale);
         for (const d of stale) this.access.set(d, { a: fresh[d] ?? null, at: this.now() });

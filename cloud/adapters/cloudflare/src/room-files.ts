@@ -72,6 +72,7 @@ function checkCaps(room: Room, type: unknown, bytes: unknown): void {
   const cap = assetCap(room.caps, type as string);
   if (cap === null) fail(400, "invalid", `${type} is not a type Canvas stores`);
   const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+  room.fileRoom();
   if ((bytes as number) > cap!) fail(413, "quota_asset", `This Cloud takes assets of at most ${mb(cap!)} (${type})`, { limit: cap });
   if (fileStorageBytes(room.db) + (bytes as number) > room.caps.fileBytes) fail(413, "quota_file", `A file on this Cloud holds at most ${mb(room.caps.fileBytes)}`, { limit: room.caps.fileBytes });
 }
