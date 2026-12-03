@@ -124,6 +124,7 @@ function start(host) {
 .cm-thread-author :is(.cm-av,.cm-agent){width:16px;height:16px}
 .cm-thread-author .cm-av{font-size:9px}
 .cm-thread-author .cm-agent{border-radius:50%;background:var(--c-hover);color:var(--c-muted-fg)}
+.cm-guest{flex:none;font-size:var(--c-size-2xs);font-weight:500;line-height:1;padding:2px 6px;border-radius:999px;background:var(--c-hover);color:var(--c-muted-fg)}
 .cm-thread-author time,.cm-thread-meta{font-size:var(--c-size-2xs);color:var(--c-muted-fg)}
 .cm-thread-author time{margin-inline-start:auto;flex:none}
 .cm-unread-dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--c-sel)}
@@ -351,7 +352,7 @@ function start(host) {
       const av = avatar(first.author);
       av.setAttribute("aria-hidden", "true");
       const name = first.author?.name || "Someone";
-      who.append(av, h("strong", "", name), h("time", "", L.ago(first.createdAt)));
+      who.append(av, h("strong", "", name), ...guestChip(first.author), h("time", "", L.ago(first.createdAt)));
       if (unread) {
         const dot = h("span", "cm-unread-dot");
         dot.setAttribute("aria-hidden", "true");
@@ -470,6 +471,8 @@ function start(host) {
   }
 
   // ---------- pins ----------
+  /** A visitor from a share link has no account: say so next to the name. */
+  function guestChip(author) { return author && author.guest ? [h("span", "cm-guest", "Guest")] : []; }
   function avatar(author, cls = "") {
     if (L.isAgent(author)) { const a = h("span", "cm-agent " + cls); a.innerHTML = ICON.sparkles; return a; }
     const a = h("span", "cm-av " + cls);
@@ -526,7 +529,7 @@ function start(host) {
       p.el.classList.toggle("open", st.open === t.id);
       const unread = st.unread.has(t.id);
       p.el.classList.toggle("unread", unread);
-      p.el.setAttribute("aria-label", `${unread ? "Unread comment" : "Comment"} from ${first && first.author ? first.author.name : "someone"}${first ? ": " + first.body.slice(0, 80) : ""}`);
+      p.el.setAttribute("aria-label", `${unread ? "Unread comment" : "Comment"} from ${first && first.author ? first.author.name + (first.author.guest ? " (guest)" : "") : "someone"}${first ? ": " + first.body.slice(0, 80) : ""}`);
     }
     if (st.draft) {
       // The add pin stays where the click left it while the comment is written: the cursor's own shape, set down.
@@ -926,7 +929,7 @@ function start(host) {
       const waiting = opsFor(st.sync && st.sync.pending, c.id).length > 0;
       const tm = h("time", "", L.ago(c.createdAt));
       tm.title = c.createdAt;
-      who.append(h("b", "", c.author && c.author.name ? c.author.name : "Someone"), waiting ? pendingState() : tm);
+      who.append(h("b", "", c.author && c.author.name ? c.author.name : "Someone"), ...guestChip(c.author), waiting ? pendingState() : tm);
       if (i === 0) { who.classList.add("first"); who.append(resolveBtn()); }
       if (i > 0) {
         const x = btnEl("cm-btn", ICON.trash, "Delete comment");
