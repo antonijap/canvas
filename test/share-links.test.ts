@@ -207,3 +207,19 @@ test("an update whose password cannot be set never commits its boards", async ()
   await assert.rejects(publish({ file: FILE, mode: "password" }, f.deps), (e: any) => e.code === "down");
   assert.ok(!f.calls.some((c) => c.path.endsWith("/commit")), "no commit");
 });
+
+test("stop-all stops every share in the Team's index, files in Trash included, and reports what it could not stop", async () => {
+  const other = "BBBBBBBBBBBBBBBBBBBBBB";
+  const f = fake();
+  f.deps.clouds = () => ["canvas-cloud://one"];
+  f.deps.call = async (_c, method, path) => {
+    f.calls.push({ method, path, body: undefined });
+    if (method === "GET" && path === "/v1/shares") return { shares: [{ id: SID, file: FILE }, { id: other, file: FILE }] };
+    if (method === "DELETE" && path.endsWith(other)) throw Object.assign(new Error("down"), { status: 503 });
+    if (method === "DELETE") return { state: "revoked" };
+    throw new Error(`unexpected ${method} ${path}`);
+  };
+  const r = await stopAll(f.deps);
+  assert.deepEqual(f.calls.filter((c) => c.method === "DELETE").map((c) => c.path), [`/v1/shares/${SID}`, `/v1/shares/${other}`]);
+  assert.deepEqual(r, { ok: false, stopped: 1, outstanding: [other] });
+});

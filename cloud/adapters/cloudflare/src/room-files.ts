@@ -250,6 +250,7 @@ export async function fileRequest(room: Room, req: Request, url: URL, me: Me): P
       for (const ws of room.state.getWebSockets()) ws.close(1008, "File is in Trash");
     });
     await room.syncRow();
+    await room.revokeShares();
     return json(200, { ok: true });
   }
   if (sub === "import" && method === "DELETE") {

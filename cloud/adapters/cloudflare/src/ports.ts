@@ -64,6 +64,8 @@ export interface TeamPort {
   /** Stop sharing, step 3. Idempotent; retried by the Share DO's alarm. */
   removeShare(id: string): Promise<void>;
   sharesFor(file: Uuid): Promise<string[]>;
+  /** Every share in the index, whatever state its file is in. */
+  allShares(): Promise<{ id: string; file: Uuid }[]>;
   /** Byte reservation across every share (CloudLimits.allSharesBytes); 0 bytes releases. */
   reserveShareBytes(id: string, version: number, bytes: number): Promise<Port<{ reserved: number }>>;
   /** Leases a block of the day's public request budget to one Share DO. 0 means the day is spent. */

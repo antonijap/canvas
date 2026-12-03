@@ -338,6 +338,21 @@ export class Room extends DurableObject<Env> implements RoomPort {
       }
     }
   }
+  /**
+   * A file that left the Cloud (Trash, or moved to this Mac) stops its links: the mirrors here at once, so no guest
+   * comment lands, then every Share in the Team's index for the file is revoked. What fails is retried by alarm.
+   */
+  async revokeShares(): Promise<void> {
+    const file = this.fileId();
+    if (!file) return;
+    this.db.sql.exec("UPDATE share_links SET active = 0, comments = 0");
+    try {
+      for (const id of await this.team().sharesFor(file)) await this.bindings.SHARE.getByName(id).revoke();
+      await this.alarms.cancel("share-revoke");
+    } catch {
+      await this.alarms.schedule("share-revoke", this.now() + 30_000);
+    }
+  }
   async closeAll(): Promise<void> {
     for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, "This Cloud is closing"); } catch { /* closed */ } }
   }
@@ -358,6 +373,7 @@ export class Room extends DurableObject<Env> implements RoomPort {
         if (left) await this.alarms.schedule("grant-settle", this.now());
       },
       "file-sync": async () => { await this.team().fileUpsert(this.row()!); },
+      "share-revoke": async () => { if (this.row()?.state === "trash") await this.revokeShares(); },
     });
   }
   async scheduleVotes(): Promise<void> {

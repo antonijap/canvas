@@ -42,6 +42,13 @@ export const routeShareOwner: RouteShareOwner = async (req, env, me) => {
 async function route(req: Request, env: WorkerEnv, me: Me): Promise<Response | null> {
   const url = new URL(req.url), path = url.pathname, method = req.method;
   const files = /^\/v1\/files\/([^/]+)\/shares$/.exec(path);
+  if (path === "/v1/shares") {
+    if (method !== "GET") return error(405, "invalid", "Method not allowed");
+    // Straight from the Team's index: a file moved out or in Trash keeps its entry until its links are revoked.
+    const list: { id: string; file: string }[] = [];
+    for (const s of await env.TEAM.getByName("team").allShares()) if (me.role === "owner" || await mayManage(env, me, s.file)) list.push(s);
+    return json({ shares: list });
+  }
   const share = /^\/v1\/shares\/([^/]+)(?:\/versions(?:\/(\d{1,9})\/(?:boards\/(\d{1,3})|(layers|commit)))?)?$/.exec(path);
   if (!files && !share) return null;
   const caps = capsFor(env);

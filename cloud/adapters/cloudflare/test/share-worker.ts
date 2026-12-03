@@ -40,6 +40,9 @@ export class FakeTeam extends Faulty {
     this.lost(mode, "removeShare");
   }
   async hasShare(id: string) { return !!await this.ctx.storage.get(`share:${id}`); }
+  async allShares() {
+    return [...(await this.ctx.storage.list<{ id: string; file: string }>({ prefix: "share:" })).values()].map(s => ({ id: s.id, file: s.file }));
+  }
   async sharesFor(file: string) {
     return [...(await this.ctx.storage.list<{ id: string; file: string }>({ prefix: "share:" })).values()].filter(s => s.file === file).map(s => s.id);
   }

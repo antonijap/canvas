@@ -9,7 +9,7 @@ const BACKOFF_MS = 30_000;
 
 export type AlarmKind =
   // Room
-  | "snapshot" | "gc" | "vote" | "upload-expiry" | "grant-settle" | "file-sync"
+  | "snapshot" | "gc" | "vote" | "upload-expiry" | "grant-settle" | "file-sync" | "share-revoke"
   // Share
   | "share-expiry" | "stage-cleanup" | "budget-flush" | "revoke-retry"
   // Team

@@ -298,6 +298,8 @@ const route = (method: RouteSpec["method"], path: string): RouteSpec => ({ metho
 export const SHARE_ROUTES = {
   owner: {
     list: route("GET", "/v1/files/:f/shares"),
+    /** Every share in the Team's index the caller may manage, files in Trash or moved out included (stop all). */
+    all: route("GET", "/v1/shares"),
     create: route("POST", "/v1/files/:f/shares"),
     access: route("PATCH", "/v1/shares/:s"),
     stage: route("POST", "/v1/shares/:s/versions"),

@@ -14,6 +14,20 @@ async function ok<T>(r: Response, status = 200): Promise<T> {
   return JSON.parse(text) as T;
 }
 
+/** A Cloud file with a live link share of one board. */
+async function sharedFile() {
+  await owner();
+  const fileId = (await ok<{ id: string }>(await call("/v1/files", { body: { id: crypto.randomUUID(), name: "Studio review" } }), 201)).id;
+  const share = await ok<ShareInfo>(await call(`/v1/files/${fileId}/shares`, { body: { title: "Studio review", mode: "link", comments: true } }));
+  const b = await board(0);
+  const { v } = await ok<{ v: number }>(await call(`/v1/shares/${share.id}/versions`, { body: { boards: [b.manifest] } }));
+  await ok(await call(`/v1/shares/${share.id}/versions/${v}/boards/0`, { method: "PUT", raw: b.bytes, headers: { "content-type": "image/png" } }));
+  await ok(await call(`/v1/shares/${share.id}/versions/${v}/layers`, { method: "PUT", body: { boards: [{ n: 0, boxes: [box("l1")] }], map: [mapped("l1")] } }));
+  await ok(await call(`/v1/shares/${share.id}/versions/${v}/commit`, { body: { expect: null } }));
+  expect((await call(`/s/${share.id}/data`, { token: null })).status).toBe(200);
+  return { fileId, share, v };
+}
+
 it("delivers an accepted guest comment to the Room as a guest thread on the mapped layer", async () => {
   await owner();
   const fileId = (await ok<{ id: string }>(await call("/v1/files", { body: { id: crypto.randomUUID(), name: "Studio review" } }), 201)).id;
@@ -76,4 +90,18 @@ it("refuses a guest comment when sharing stops while the Room prepares it", asyn
   });
   expect(out).toMatchObject({ status: 404 });
   expect((await ok<{ threads: Thread[] }>(await call(`/v1/files/${fileId}/comments?since=0`))).threads).toHaveLength(0);
+});
+
+it("stops a file's links when the file goes to Trash", async () => {
+  const { fileId, share } = await sharedFile();
+  expect((await call(`/v1/files/${fileId}`, { method: "DELETE", body: {} })).status).toBe(200);
+  expect((await call(`/s/${share.id}/data`, { token: null })).status).toBe(404);
+});
+
+it("lists every share of the Cloud for its owner, including those of files in Trash", async () => {
+  const { fileId, share } = await sharedFile();
+  await runInDurableObject(bindings.ROOM.getByName(fileId), (r: Room) => r.db.sql.exec("UPDATE room_file SET state = 'trash' WHERE id = 1"));
+  await runInDurableObject(bindings.TEAM.getByName("team"), (_t, state) => state.storage.sql.exec("UPDATE files SET state = 'trash' WHERE id = ?", fileId));
+  const list = await ok<{ shares: { id: string; file: string }[] }>(await call("/v1/shares"));
+  expect(list.shares).toContainEqual(expect.objectContaining({ id: share.id, file: fileId }));
 });

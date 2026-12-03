@@ -341,6 +341,9 @@ export class Team extends DurableObject<Env> implements TeamPort {
       this.db.sql.exec("DELETE FROM share_bytes WHERE id = ?", id);
     });
   }
+  async allShares(): Promise<{ id: string; file: string }[]> {
+    return this.db.sql.exec<{ id: string; file: string }>("SELECT id, file FROM shares ORDER BY created_at").toArray();
+  }
   async sharesFor(file: string): Promise<string[]> {
     return this.db.sql.exec<{ id: string }>("SELECT id FROM shares WHERE file = ? ORDER BY created_at", file).toArray().map(r => r.id);
   }

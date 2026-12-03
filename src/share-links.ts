@@ -18,7 +18,7 @@ import {
 } from "../cloud/protocol-share.ts";
 import { readBodyText } from "./body.ts";
 import { cloudConfigs, hostedId } from "./cloud-config.ts";
-import { cloudFiles, cloudPackagePath, cloudRequest, fileInfo } from "./cloud-files.ts";
+import { cloudPackagePath, cloudRequest, fileInfo } from "./cloud-files.ts";
 import { deleteSecret, readJoined, readSecret } from "./cloud-secrets.ts";
 import { confirmInApp, type Confirm } from "./native-confirm.ts";
 import { renderShare } from "./share-render.ts";
@@ -42,6 +42,8 @@ export interface ShareDeps {
   dropPassword(account: string): Promise<void>;
   port(): number;
   render: typeof renderShare;
+  /** The Clouds this Mac is in (stop all walks each one's share index). */
+  clouds?(): string[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,6 +74,7 @@ export function defaultDeps(boards: ShareDeps["boards"], port: () => number): Sh
     dropPassword: (account) => deleteSecret(account),
     port,
     render: renderShare,
+    clouds: () => cloudConfigs().map((c) => c.url),
   };
 }
 
@@ -219,23 +222,26 @@ export async function stop(body: Record<string, any>, d: ShareDeps) {
   return { ok: true };
 }
 
-/** Stops every share in every Cloudflare Cloud this Mac is in. */
+/**
+ * Stops every share in every Cloudflare Cloud this Mac is in, from each Team's share index (so files moved out or in
+ * Trash are included). Answers what it stopped and what is still outstanding: a Cloud whose index could not be read
+ * (named by its URL) or a share whose stop failed (its id). ok only when nothing is outstanding.
+ */
 export async function stopAll(d: ShareDeps) {
   await approve("stop-all", {}, d);
   let stopped = 0;
-  for (const c of cloudConfigs()) {
-    const origin = await d.origin(c.url);
+  const outstanding: string[] = [];
+  for (const cloud of (d.clouds ?? (() => cloudConfigs().map((c) => c.url)))()) {
+    const origin = await d.origin(cloud);
     if (!origin) continue;
-    let files: any;
-    try { files = await cloudFiles(c.url); } catch { continue; }
-    for (const f of (Array.isArray(files?.files) ? files.files : []).slice(0, 500)) {
-      try {
-        const list = await d.call(c.url, "GET", `/v1/files/${f.id}/shares`);
-        for (const s of (Array.isArray(list) ? list : list?.shares ?? []) as ShareInfo[]) { await d.call(c.url, "DELETE", `/v1/shares/${s.id}`); stopped++; }
-      } catch { /* a file the Worker refuses is not ours to stop */ }
+    let list: any;
+    try { list = await d.call(cloud, "GET", "/v1/shares"); } catch { outstanding.push(cloud); continue; }
+    for (const s of (Array.isArray(list?.shares) ? list.shares : []) as { id: string }[]) {
+      if (!isShareId(s?.id)) continue;
+      try { await d.call(cloud, "DELETE", `/v1/shares/${s.id}`); stopped++; } catch { outstanding.push(s.id); }
     }
   }
-  return { ok: true, stopped };
+  return { ok: outstanding.length === 0, stopped, outstanding };
 }
 
 // ---------- HTTP ----------
