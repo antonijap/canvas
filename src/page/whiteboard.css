@@ -108,7 +108,7 @@
 .vote-layer button.timer-icon-button svg{width:14px;height:14px}
 
 .vote-marks{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-.vote-layer .vote-count{--pill-height:24;--pill-base:8;--pill-py:4;--pill-start-icon:12;position:absolute;inset:0 auto auto 0;display:flex;align-items:center;column-gap:4px;height:24px;box-sizing:border-box;border:0;border-radius:12px;background:var(--c-popover);color:var(--c-fg);
+.vote-layer .vote-count{--pill-height:24;--pill-base:8;--pill-py:4;--pill-start-icon:12;position:absolute;inset:0 auto auto 0;display:flex;align-items:center;column-gap:4px;width:max-content;height:24px;box-sizing:border-box;padding:0 8px 0 6px;border:0;border-radius:12px;white-space:nowrap;background:var(--c-popover);color:var(--c-fg);
   box-shadow:0 0 0 .5px rgb(0 0 0 / 6%),0 3px 8px -2px rgb(0 0 0 / 20%);font-size:var(--c-size-xs);font-weight:600;font-variant-numeric:tabular-nums;line-height:1;transform-origin:top right;translate:-100% 0}
 .vote-count svg{width:12px;height:12px;flex:none}
 .vote-for-icon path{fill:currentColor}

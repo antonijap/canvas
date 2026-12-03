@@ -305,6 +305,16 @@ sc("vote", "Layers still move by dragging while a vote is running, before and af
   await t.flush();
   t.ok(t.node("r_free")!.x !== x1, "with every vote used, a drag still moves the layer");
   t.eq(await t.ev('document.querySelector("[data-vote-mark]")?.dataset.voteMine'), "3", "the drag leaves the votes as they were");
+  const chip = await t.ev<{ width: number; height: number; pad: string; inside: boolean }>(`(() => {
+    const chip = document.querySelector("[data-vote-mark]"), r = chip.getBoundingClientRect(), css = getComputedStyle(chip);
+    const inside = [...chip.querySelectorAll("svg, span")].every(part => {
+      const p = part.getBoundingClientRect();
+      return p.left >= r.left + 4 && p.right <= r.right - 4 && p.top >= r.top && p.bottom <= r.bottom;
+    });
+    return { width: r.width, height: r.height, pad: css.paddingInlineStart, inside };
+  })()`);
+  t.ok(chip.height === 24 && chip.width > chip.height + 8, `your votes sit in a chip that hugs its content, not a circle (${JSON.stringify(chip)})`);
+  t.eq([chip.pad, chip.inside], ["6px", true], "the chip pads the thumb and the count inside its edges");
 });
 
 sc("sticky", "Sticky click, live edit, Tab and undo", { covers: ["sticky:create", "sticky:edit", "sticky:next", "sticky:undo"], skip: { visual: "Checks the drawn text and note bounds with the engine." } }, async (t: T) => {
