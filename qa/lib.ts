@@ -26,8 +26,11 @@ export function freePort(): Promise<number> {
 
 export type Scratch = { widgetsDir: string; port: number; base: string; proc: ChildProcess; log: string[]; stop: () => Promise<void> };
 
-/** `node src/server.ts` on a free port, reading and writing only under `dir`. */
-export async function startServer(dir: string, extraEnv: Record<string, string> = {}): Promise<Scratch> {
+/**
+ * `node src/server.ts` on a free port, reading and writing only under `dir`. `stdin`: a first line written to the
+ * server's stdin, as the app writes its per-launch approval secret (CANVAS_SHELL_SECRET_STDIN=1).
+ */
+export async function startServer(dir: string, extraEnv: Record<string, string> = {}, opts: { stdin?: string } = {}): Promise<Scratch> {
   const port = extraEnv.CANVAS_PORT === undefined ? await freePort() : Number(extraEnv.CANVAS_PORT);
   const log: string[] = [];
   const widgetsDir = path.join(dir, ".local-widgets");
@@ -54,8 +57,9 @@ export async function startServer(dir: string, extraEnv: Record<string, string> 
       CANVAS_CONNECT_TEMPORARY: "1",
       ...extraEnv,
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [opts.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
+  if (opts.stdin !== undefined) proc.stdin!.write(opts.stdin + "\n");
   proc.stdout!.on("data", (d) => log.push(String(d)));
   proc.stderr!.on("data", (d) => log.push("stderr: " + String(d)));
   const base = `http://127.0.0.1:${port}`;
