@@ -108,7 +108,8 @@ export interface RoomPort {
 /** The access answer for one public request. Every refusal is the same 404 to the browser. */
 export type ShareAccess =
   | { ok: true; file: Uuid; gen: number; version: number; comments: boolean }
-  | { ok: false; reason: "not_found" | "password" | "busy" };
+  | { ok: false; reason: "password"; gen: number }
+  | { ok: false; reason: "not_found" | "busy" };
 
 export interface SharePort {
   // owner side (routeShareOwner)
@@ -136,6 +137,8 @@ export interface SharePort {
   access(cookie: string | null): Promise<ShareAccess>;
   data(cookie: string | null): Promise<ShareData | null>;
   png(cookie: string | null, v: number, n: number): Promise<ReadableStream<Uint8Array> | null>;
+  /** One board's hit-test boxes of the live version, loaded by the viewer per board (v5.1 #10). */
+  layers(cookie: string | null, v: number, n: number): Promise<LayerBox[] | null>;
   /** Counts the attempt before PBKDF2 runs. Answers the cookie value on success. */
   unlock(password: string): Promise<{ ok: true; cookie: string; maxAge: number } | { ok: false; reason: "wrong" | "limited" | "not_found" }>;
   /**

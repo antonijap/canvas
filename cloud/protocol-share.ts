@@ -284,7 +284,8 @@ export interface ShareData {
   comments: boolean;
   turnstile?: string;
   csrf: string;
-  boards: (Omit<BoardManifest, "bytes" | "sha256"> & { boxes: LayerBox[] })[];
+  /** Boxes are absent when the viewer loads them per board (SHARE_ROUTES.public.layers). */
+  boards: (Omit<BoardManifest, "bytes" | "sha256"> & { boxes?: LayerBox[] })[];
 }
 
 /** PATCH /v1/shares/:s body. Widening or a password change bumps gen. A password reaches the Worker only here. */
@@ -309,6 +310,7 @@ export const SHARE_ROUTES = {
     page: route("GET", "/s/:id"),
     data: route("GET", "/s/:id/data"),
     png: route("GET", "/s/:id/v/:v/b/:n.png"),
+    layers: route("GET", "/s/:id/v/:v/l/:n"),
     unlock: route("POST", "/s/:id/unlock"),
     comments: route("POST", "/s/:id/comments"),
     viewerJs: route("GET", "/_s/viewer.js"),
