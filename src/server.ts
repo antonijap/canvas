@@ -46,6 +46,7 @@ import { legacyVoteDesignChanged, handleCloudRoute, onChanged as onCloudChanged,
 import { shutdownCloudHosts } from "./cloud-host.ts";
 import { shutdownHelpers } from "./cloud-tunnel.ts";
 import { scrubSecrets } from "./cloud-secrets.ts";
+import { readShellSecretFrom } from "./native-confirm.ts";
 import { handlePagesRoute, listPages, readPagePattern, resolvePages } from "./pages.ts";
 import { pageStyles, replacePageColor } from "./page-styles.ts";
 import { handleShaderRoute, settleShaderSources } from "./shaders.ts";
@@ -1279,6 +1280,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       clearInterval(watch);
       quitSafely(0);
     }, 250).unref();
+  }
+  // The app's per-launch approval secret arrives as the first line of stdin (src/native-confirm.ts).
+  if (process.env.CANVAS_SHELL_SECRET_STDIN === "1") {
+    delete process.env.CANVAS_SHELL_SECRET_STDIN;
+    void readShellSecretFrom(process.stdin);
   }
   // Usage counts (src/usage-counts.ts): written on the way out, sent once a day by a release build.
   process.on("exit", () => usage.flush());

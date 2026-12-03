@@ -312,6 +312,16 @@ function sendCmd(c: Client, op: string, args: Json, timeoutMs: number): Promise<
   });
 }
 
+/**
+ * Asks the app's shell something no agent may ask (src/native-confirm.ts). Not in SHELL_OPS, so /api/bridge/cmd and MCP
+ * cannot send it. Rejects with no_shell when the app is not connected (and always on a headless server).
+ */
+export function askShell(op: string, args: Json, timeoutMs: number): Promise<unknown> {
+  const shell = process.env.CANVAS_HEADLESS === "1" ? undefined : shellClient();
+  if (!shell) return Promise.reject(new BridgeError("no_shell", "The Canvas app is not connected"));
+  return sendCmd(shell, op, args, timeoutMs);
+}
+
 function failPending(clientId: string, e: BridgeError) {
   for (const [k, p] of pending) {
     if (p.client !== clientId) continue;
