@@ -340,6 +340,65 @@ test("a refused delete shows Cloudflare's reason, keeps the Keychain and the jou
   assert.equal(records().length, 0);
 });
 
+test("uninstall's lock reaches the Worker as JSON and locks it", async () => {
+  const r = await installed();
+  await Inst.uninstall(r.hostId, undefined, deps());
+  assert.equal(cf.locked, true);
+});
+
+test("a lock the Worker did not acknowledge is not journaled, so a retry after a refused delete locks again", async () => {
+  const r = await installed();
+  cf.lockDown = true;
+  cf.refuseDelete = "This Worker has a Durable Object with data. Delete it first.";
+  await assert.rejects(Inst.uninstall(r.hostId, undefined, deps()));
+  assert.ok(!readState().journal.some((j: any) => j.step === "uninstall:lock"));
+  cf.lockDown = false;
+  cf.refuseDelete = null;
+  await Inst.uninstall(r.hostId, undefined, deps());
+  assert.equal(cf.locked, true);
+});
+
+test("a resumed uninstall checks the Worker again: one changed outside Canvas in between is not deleted", async () => {
+  const r = await installed();
+  cf.refuseDelete = "This Worker has a Durable Object with data. Delete it first.";
+  await assert.rejects(Inst.uninstall(r.hostId, undefined, deps()));
+  cf.refuseDelete = null;
+  [...cf.scripts.values()][0].etag = "other";
+  await assert.rejects(Inst.uninstall(r.hostId, undefined, deps()), (e: any) => e.code === "changed_outside");
+  assert.equal(cf.scripts.size, 1);
+});
+
+test("an uninstall whose delete went through but whose answer was lost finishes on retry", async () => {
+  const r = await installed();
+  const orig = cf.fetch;
+  let lost = true;
+  const f = async (input: any, init: any = {}) => {
+    const res = await orig(input, init);
+    if (lost && init.method === "DELETE" && /workers\/scripts\/canvas-cloud-/.test(String(input))) { lost = false; throw new TypeError("fetch failed"); }
+    return res;
+  };
+  await assert.rejects(Inst.uninstall(r.hostId, undefined, deps({ fetch: f as typeof fetch })));
+  assert.equal(cf.scripts.size, 0);
+  const out = await Inst.uninstall(r.hostId, undefined, deps({ fetch: f as typeof fetch }));
+  assert.equal(out.ok, true);
+  assert.equal(records().length, 0);
+});
+
+test("an interrupted upload whose name now belongs to another installation is refused, never uploaded over", async () => {
+  const orig = cf.fetch;
+  let lost = true;
+  const f = async (input: any, init: any = {}) => {
+    const res = await orig(input, init);
+    if (lost && (init.method ?? "GET") === "PUT" && /workers\/scripts\/canvas-cloud-[a-z2-7]{6}$/.test(String(input))) { lost = false; throw new TypeError("fetch failed"); }
+    return res;
+  };
+  await assert.rejects(Inst.install(req(), deps({ fetch: f as typeof fetch })));
+  const script = [...cf.scripts.values()][0];
+  script.bindings = script.bindings.map((b: any) => b.name === "INSTALL_ID" ? { ...b, text: "00000000-0000-4000-8000-000000000000" } : b);
+  await assert.rejects(Inst.install(req(), deps({ fetch: f as typeof fetch })), (e: any) => e.code === "changed_outside");
+  assert.equal(cf.uploads.length, 1, "not uploaded over");
+});
+
 test("two updates at once run one after the other", async () => {
   const r = await installed();
   let running = 0, peak = 0;

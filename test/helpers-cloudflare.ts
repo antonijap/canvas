@@ -48,6 +48,8 @@ export class FakeCloudflare {
   keychainAtUpload: boolean | null = null;
   hasKeychain: () => boolean = () => false;
   locked = false;
+  /** The lock route answers 503. */
+  lockDown = false;
 
   private bump(s: { etag: string; deployment: string }) { s.etag = "etag" + ++this.seq; s.deployment = "dep" + this.seq; }
 
@@ -149,7 +151,14 @@ export class FakeCloudflare {
       this.bootstrapped = { hash, device: JSON.parse(init.body) };
       return new Response(JSON.stringify({ id: "p1", role: "owner", hostId: installId }), { headers: { "content-type": "application/json" } });
     }
-    if (url.pathname === "/v1/admin/lock" && method === "POST") { this.locked = true; return new Response("{}", { headers: { "content-type": "application/json" } }); }
+    if (url.pathname === "/v1/admin/lock" && method === "POST") {
+      // As the Worker does: any POST without a JSON content type is refused before its handler.
+      const type = String(Object.entries(init.headers ?? {}).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "");
+      if (!type.startsWith("application/json")) return new Response(JSON.stringify({ code: "invalid" }), { status: 415, headers: { "content-type": "application/json" } });
+      if (this.lockDown) return new Response("{}", { status: 503 });
+      this.locked = true;
+      return new Response("{}", { headers: { "content-type": "application/json" } });
+    }
     return new Response("{}", { status: 404 });
   }
 }

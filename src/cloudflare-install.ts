@@ -306,15 +306,19 @@ async function runInstall(rec: InstallRecord, req: CfInstallRequest, api: CfApi,
   if (!owner?.token || owner.origin !== rec.origin) throw new InstallError(500, "keychain", "Could not read the owner token back from the Keychain.");
   // 4. upload, with the secrets made here
   if (has(rec, "upload:begin") && !has(rec, "upload")) {
-    // Stopped during the upload: if the script is there and is ours, it counts as uploaded.
+    // Stopped during the upload: if the script is there and is ours, it counts as uploaded. One that answers as
+    // another installation is never uploaded over.
     const id = await api.identity(a, rec.scriptName);
-    if (id && id.installId === rec.installId) {
+    if (id && id.installId !== rec.installId) throw new InstallError(409, "changed_outside", "A Worker of this name was made outside Canvas. Nothing was changed.");
+    if (id) {
       Object.assign(rec, { scriptId: id.scriptId, scriptTag: id.scriptTag, etag: id.etag });
       rec.journal.push({ step: "upload", id: id.scriptId, at: d.now().toISOString() });
       saveRecord(rec);
     }
   }
   await step(rec, d, "upload", async () => {
+    // Create only: the name was free when it was chosen and must still be free now.
+    if (await api.scriptExists(a, rec.scriptName)) throw new InstallError(409, "changed_outside", "A Worker of this name was made outside Canvas. Nothing was changed.");
     const secrets = { PEPPER: randomBytes(32).toString("base64url"), COOKIE_KEY: randomBytes(32).toString("base64url"), OWNER_BOOTSTRAP_HASH: sha256Hex(owner.token) };
     const r = await api.upload(a, rec.scriptName, uploadForm(metadata(b, rec, { secrets }), b.manifest, b.files));
     if (!r.id || !r.tag || !r.etag) throw new InstallError(502, "cloudflare", "Cloudflare did not say what it recorded for the Worker.");
@@ -435,22 +439,41 @@ export function uninstall(hostId: string, nonce: string | undefined, d: Deps): P
       if (!rec) throw new InstallError(404, "not_found", "Canvas did not install this Cloud, so it cannot remove it.");
       const api = new CfApi(await token(d, nonce ? `cf-api:pending:${nonce}` : `cf-api:${hostId}`), d.fetch);
       const resuming = has(rec, "uninstall:begin");
-      if (!resuming) await checkIdentity(rec, api);
+      // Checked on every run, a resumed one too, until the script is deleted: a Worker changed outside Canvas meanwhile
+      // is not locked or deleted.
+      if (!has(rec, "uninstall:script")) {
+        // A delete that went through with its answer lost: the script is gone, so that step is done.
+        if (has(rec, "uninstall:script:begin") && !(await api.identity(rec.accountId, rec.scriptName))) {
+          rec.journal.push({ step: "uninstall:script", at: d.now().toISOString() });
+          saveRecord(rec);
+        } else await checkIdentity(rec, api);
+      }
       const ok = await d.confirm("uninstall", { account: rec.accountName, host: new URL(rec.origin).host });
       if (!ok.ok) throw new InstallError(ok.code === "needs_app" ? 409 : 403, ok.code, ok.message);
       const warnings: string[] = [];
       if (!resuming) { rec.journal.push({ step: "uninstall:begin", at: d.now().toISOString() }); saveRecord(rec); }
       const owner = await readJoined(hostId);
-      await step(rec, d, "uninstall:lock", async () => {
+      // The lock is journaled only once the Worker acknowledged it: a lock that failed is tried again on the next run.
+      if (!has(rec, "uninstall:lock") && !has(rec, "uninstall:script")) {
+        let locked = false;
         try {
           if (owner?.token) {
-            const r = await d.fetch(`${rec.origin}/v1/admin/lock`, { method: "POST", headers: { authorization: `Bearer ${owner.token}` }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+            const r = await d.fetch(`${rec.origin}/v1/admin/lock`, {
+              method: "POST", headers: { authorization: `Bearer ${owner.token}`, "content-type": "application/json" }, body: "{}",
+              redirect: "error", signal: AbortSignal.timeout(15_000),
+            });
+            locked = r.ok;
             if (!r.ok) warnings.push("The Worker did not confirm it was locked; it is deleted next.");
           }
         } catch { warnings.push("The Worker could not be reached to lock it; it is deleted next."); }
+        if (locked) { rec.journal.push({ step: "uninstall:lock", at: d.now().toISOString() }); saveRecord(rec); }
+      }
+      await step(rec, d, "uninstall:script", async () => {
+        // Checked again right before the delete, so nothing changed in between is removed.
+        await checkIdentity(rec, api);
+        await api.deleteScript(rec.accountId, rec.scriptName);
         return { value: true };
       });
-      await step(rec, d, "uninstall:script", async () => { await api.deleteScript(rec.accountId, rec.scriptName); return { value: true }; });
       if (rec.turnstile) {
         await step(rec, d, "uninstall:turnstile", async () => {
           try { await api.deleteTurnstile(rec.accountId, rec.turnstile!.widgetId); }
