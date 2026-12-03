@@ -36,7 +36,7 @@ export class Divergence extends Error {}
 export const PENDING_CAP = { ops: 50_000, bytes: 64 * 1024 * 1024 };
 
 let counter = 0;
-const uuid = () => (globalThis.crypto?.randomUUID?.() ?? `a-${Date.now().toString(36)}-${(counter++).toString(36)}`);
+const uuid = () => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `a-${Date.now().toString(36)}-${(counter++).toString(36)}`);
 
 export class Replica {
   readonly author: Author;

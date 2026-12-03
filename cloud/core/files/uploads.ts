@@ -67,8 +67,11 @@ export class UploadError extends Error {
 
 const kindOf = (type: string) => (type.startsWith("image/") ? "image" : type.startsWith("video/") ? "video" : type.startsWith("font/") ? "font" : type === "text/wgsl" ? "shader" : null);
 
-/** The type the first bytes say, or null when they say none Canvas takes. */
-export function sniffType(b: Uint8Array): string | null {
+/**
+ * The type the first bytes say, or null when they say none Canvas takes. `b` may be only the head of the file when
+ * `hasNul` says whether the whole file holds a 0 byte (text types are refused when it does).
+ */
+export function sniffType(b: Uint8Array, hasNul?: boolean): string | null {
   const s = (i: number, n: number) => String.fromCharCode(...b.subarray(i, i + n));
   if (b[0] === 0x89 && s(1, 3) === "PNG") return "image/png";
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
@@ -89,8 +92,8 @@ export function sniffType(b: Uint8Array): string | null {
   if (s(0, 4) === "ttcf") return "font/collection";
   if (s(0, 4) === "wOFF") return "font/woff";
   if (s(0, 4) === "wOF2") return "font/woff2";
-  if (b.includes(0)) return null;
-  const text = new TextDecoder("utf-8", { fatal: false }).decode(b.subarray(0, 4096)).trimStart();
+  if (hasNul ?? b.includes(0)) return null;
+  const text = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(b.subarray(0, 4096)).trimStart();
   if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)) return "image/svg+xml";
   return "text/wgsl";
 }
@@ -123,6 +126,25 @@ export function reserveUpload(room: FileRoom, budget: StorageBudget, conn: Conn,
 
 /** PUT /v1/files/:file/uploads/:id: the bytes. Checked against the reservation, the hash and the type. */
 export async function putUpload(room: FileRoom, budget: StorageBudget, conn: Conn, id: string, bytes: Uint8Array): Promise<{ sha256: string; stored: boolean }> {
+  return putUploadFrom(room, budget, conn, id, {
+    size: bytes.length,
+    scan: async () => ({ sha256: await sha256HexAsync(bytes), head: bytes, hasNul: bytes.includes(0) }),
+    store: key => room.objects.putIfAbsent(key, bytes),
+  });
+}
+
+/**
+ * Bytes an adapter holds already (upload parts in its own storage), checked without ever being joined in memory:
+ * `scan` reads them once, in order, for the SHA-256, the first bytes and whether any byte is 0; `store` then files
+ * them under the blob key unless it exists (true when this call stored them).
+ */
+export interface UploadSource {
+  size: number;
+  scan(): Promise<{ sha256: string; head: Uint8Array; hasNul: boolean }>;
+  store(key: string): Promise<boolean>;
+}
+
+export async function putUploadFrom(room: FileRoom, budget: StorageBudget, conn: Conn, id: string, source: UploadSource): Promise<{ sha256: string; stored: boolean }> {
   canAdd(room, conn);
   const up = room.store.sql.exec<{ sha256: string; bytes: number; type: string; state: string; by_id: string }>("SELECT sha256, bytes, type, state, by_id FROM uploads WHERE id = ?", id).toArray()[0];
   if (!up) throw new UploadError("invalid", "no such upload");
@@ -133,14 +155,15 @@ export async function putUpload(room: FileRoom, budget: StorageBudget, conn: Con
     budget.release(`${room.file}/${id}`);
     throw new UploadError("invalid", msg);
   };
-  if (bytes.length !== up.bytes) refuse(`the upload holds ${bytes.length} bytes, not the ${up.bytes} reserved`);
-  if ((await sha256HexAsync(bytes)) !== up.sha256) refuse("the bytes do not match their hash");
-  const sniffed = sniffType(bytes);
+  if (source.size !== up.bytes) refuse(`the upload holds ${source.size} bytes, not the ${up.bytes} reserved`);
+  const scanned = await source.scan();
+  if (scanned.sha256 !== up.sha256) refuse("the bytes do not match their hash");
+  const sniffed = sniffType(scanned.head, scanned.hasNul);
   const heif = (type: string | null) => type === "image/heif" || type === "image/heic";
   const same = sniffed === up.type || (heif(sniffed) && heif(up.type));
   if (!same) refuse(`the bytes are ${sniffed ?? "of no type Canvas takes"}, not ${up.type}`);
   return room.exclusive(async () => {
-    const stored = await room.objects.putIfAbsent(blobKey(room.file, up.sha256), bytes);
+    const stored = await source.store(blobKey(room.file, up.sha256));
     room.store.sql.exec("UPDATE uploads SET state = 'stored' WHERE id = ? AND state = 'open'", id);
     return { sha256: up.sha256, stored };
   });

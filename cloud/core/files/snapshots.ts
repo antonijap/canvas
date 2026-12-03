@@ -42,9 +42,17 @@ export function buildSnapshot(room: FileRoom, opts: { label?: string; by?: strin
   return room.exclusive(() => buildLocked(room, opts));
 }
 
+/**
+ * A board's JSON waits in SQL between steps 1 and 2, in pieces under SQLite's row cap, so a build holds one board in
+ * memory at a time (actions may land while step 2 waits on the object store, so the text cannot be made again then).
+ */
+const STAGE_CHARS = 400_000;
+const stageTable = "CREATE TABLE IF NOT EXISTS snapshot_stage (seq INTEGER NOT NULL, key TEXT NOT NULL, part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (seq, key, part))";
+
 async function buildLocked(room: FileRoom, opts: { label?: string; by?: string; pinned?: boolean }): Promise<number> {
   const { store, tree, objects, file } = room;
-  // Step 1: read at S, write the draft.
+  // Step 1: read at S, write the draft. Each changed board is serialized, hashed and staged on its own, then the
+  // tree's row cache is dropped, so a file of many boards never sits in memory whole.
   const draft = store.transactionSync(() => {
     const m = room.meta();
     const have = store.sql.exec<SnapRow>("SELECT * FROM snapshots WHERE seq = ?", m.seq).toArray()[0];
@@ -53,26 +61,36 @@ async function buildLocked(room: FileRoom, opts: { label?: string; by?: string; 
       return null;
     }
     tree.forget();
+    store.sql.exec(stageTable);
+    store.sql.exec("DELETE FROM snapshot_stage");
     const prevRow = store.sql.exec<{ manifest: string }>("SELECT manifest FROM snapshots WHERE state = 'done' ORDER BY seq DESC LIMIT 1").toArray()[0];
     const parsed = prevRow ? (JSON.parse(prevRow.manifest) as Manifest) : null;
     // Objects of another epoch never stand in for boards of this one (a restore replaced every row).
     const prev = parsed && parsed.epoch === m.epoch ? parsed : null;
     const prevBoards = new Map(prev?.boards.map((b) => [b.id, b.sha256]) ?? []);
     const dirty = new Set(store.sql.exec<{ board: string }>("SELECT board FROM dirty_boards").toArray().map((r) => r.board));
+    const keys: string[] = [];
+    const stage = (key: string, text: string) => {
+      if (keys.includes(key)) return;
+      keys.push(key);
+      for (let i = 0, part = 0; i < text.length || part === 0; i += STAGE_CHARS, part++)
+        store.sql.exec("INSERT INTO snapshot_stage (seq, key, part, text) VALUES (?, ?, ?, ?)", m.seq, key, part, text.slice(i, i + STAGE_CHARS));
+    };
     // Only boards that changed are read and written again; the rest keep their object.
-    const state = stateOf(tree, false);
-    const writes: { key: string; text: string }[] = [];
     const boards = tree.children(null).map((id) => {
       const reuse = prevBoards.get(id);
       if (reuse && !dirty.has(id)) return { id, sha256: reuse };
       const text = JSON.stringify(tree.subtree(id));
+      tree.forget();
       const sha = sha256Hex(text);
-      writes.push({ key: boardKey(file, sha), text });
+      stage(boardKey(file, sha), text);
       return { id, sha256: sha };
     });
+    const state = stateOf(tree, false);
+    tree.forget();
     const versText = JSON.stringify(state.vers);
     const versSha = sha256Hex(versText);
-    writes.push({ key: versKey(file, versSha), text: versText });
+    stage(versKey(file, versSha), versText);
     const manifest: Manifest = {
       format: 1, file, seq: m.seq, epoch: m.epoch, top: state.top, doc: state.doc, boards, widgets: state.widgets, pages: state.pages, meta: state.meta,
       ...(room.hasWhiteboard() ? { capabilities: [WHITEBOARD] } : {}),
@@ -83,15 +101,18 @@ async function buildLocked(room: FileRoom, opts: { label?: string; by?: string; 
     store.sql.exec("INSERT INTO snapshots (seq, manifest, at_ms, by_id, label, pinned, bytes, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'building')", m.seq, text, room.now(), opts.by ?? null, opts.label ?? null, opts.pinned ? 1 : 0, text.length);
     store.sql.exec("DELETE FROM dirty_boards");
     room.flushUsage();
-    return { seq: m.seq, text, writes };
+    return { seq: m.seq, text, keys };
   });
   if (!draft) return room.meta().seq;
-  // Step 2: the objects.
+  // Step 2: the objects, one at a time: read its staged pieces, compress, store, drop the pieces.
   let bytes = draft.text.length;
-  for (const w of draft.writes) {
-    const gz = await gzipText(w.text);
+  for (const key of draft.keys) {
+    const parts = store.sql.exec<{ text: string }>("SELECT text FROM snapshot_stage WHERE seq = ? AND key = ? ORDER BY part", draft.seq, key).toArray();
+    const gz = await gzipText(parts.map((p) => p.text).join(""));
+    parts.length = 0;
     bytes += gz.length;
-    await objects.putIfAbsent(w.key, gz);
+    await objects.putIfAbsent(key, gz);
+    store.sql.exec("DELETE FROM snapshot_stage WHERE seq = ? AND key = ?", draft.seq, key);
   }
   await objects.putIfAbsent(manifestKey(file, draft.seq), utf8(draft.text));
   // Step 3: done.
@@ -105,6 +126,8 @@ async function buildLocked(room: FileRoom, opts: { label?: string; by?: string; 
 /** After a crash: every `building` row gives its boards back to the dirty list and goes. Call when a room starts. */
 export function recoverSnapshots(room: FileRoom): number {
   return room.store.transactionSync(() => {
+    room.store.sql.exec(stageTable);
+    room.store.sql.exec("DELETE FROM snapshot_stage");
     const rows = room.store.sql.exec<{ seq: number; manifest: string }>("SELECT seq, manifest FROM snapshots WHERE state = 'building'").toArray();
     for (const r of rows) {
       const m = JSON.parse(r.manifest) as Manifest;

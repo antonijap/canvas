@@ -8,6 +8,9 @@ import { compact } from "./snapshots.ts";
 import { boardKey, versKey, manifestKey, blobKey } from "./objects.ts";
 import { UPLOAD_GRACE_MS, type StorageBudget } from "./uploads.ts";
 
+/** Keys a collection lists at once from a store that pages. */
+export const GC_PAGE = 200;
+
 export type GcResult = { kept: number; deleted: string[]; uploadsExpired: number };
 
 export function collectGarbage(room: FileRoom, budget: StorageBudget): Promise<GcResult> {
@@ -43,12 +46,24 @@ export function collectGarbage(room: FileRoom, budget: StorageBudget): Promise<G
       store.sql.exec("DELETE FROM uploads WHERE id = ?", u.id);
       budget.release(`${file}/${u.id}`);
     }
+    // Listed by cursor, a page at a time, when the store can: a file of many objects never lists into memory whole.
     const deleted: string[] = [];
-    for (const key of await objects.list(`files/${file}/`)) {
-      if (keep.has(key)) continue;
-      await objects.delete(key);
-      deleted.push(key);
-    }
+    const prefix = `files/${file}/`;
+    const sweep = async (keys: string[]) => {
+      for (const key of keys) {
+        if (keep.has(key)) continue;
+        await objects.delete(key);
+        deleted.push(key);
+      }
+    };
+    if (objects.listPage) {
+      for (let after = ""; ;) {
+        const page = await objects.listPage(prefix, after, GC_PAGE);
+        await sweep(page);
+        if (page.length < GC_PAGE) break;
+        after = page[page.length - 1];
+      }
+    } else await sweep(await objects.list(prefix));
     return { kept: keep.size, deleted, uploadsExpired };
   });
 }

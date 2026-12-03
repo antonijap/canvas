@@ -7,6 +7,8 @@ export interface ObjectStore {
   get(key: string): Promise<Uint8Array | null>;
   delete(key: string): Promise<void>;
   list(prefix: string): Promise<string[]>;
+  /** Up to `limit` keys under `prefix` after `after`, in order. Collection uses it when present. */
+  listPage?(prefix: string, after: string, limit: number): Promise<string[]>;
 }
 
 export const boardKey = (file: string, sha: string) => `files/${file}/boards/${sha}.json.gz`;
