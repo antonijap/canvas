@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { newSecret, parseSecret, sameHash, sha256Hex } from "../src/auth.ts";
 import worker from "../src/index.ts";
 import type { Env } from "../src/env.ts";
+import type { Team } from "../src/team.ts";
 import { bindings, call, invite, join, member, ORIGIN, owner, ownerToken } from "./helpers.ts";
 
 const UNIFORM = { code: "unauthenticated", message: "A valid device token is required" };
@@ -65,6 +66,15 @@ describe("join codes", () => {
     const other = await join(inv.code);
     expect(other.status).toBe(401);
     expect(other.body).toEqual(UNIFORM);
+  });
+  it("enrols only one of two devices that join with the same code at once", async () => {
+    await owner();
+    const inv = await invite("Finn");
+    const results = await runInDurableObject(bindings.TEAM.getByName("team"), (t: Team) => Promise.all([
+      t.join(inv.code, { token: newSecret("ccd"), device: { name: "Finn's Mac" } }),
+      t.join(inv.code, { token: newSecret("ccd"), device: { name: "Finn's other Mac" } }),
+    ]));
+    expect(results.filter(r => !("error" in r))).toHaveLength(1);
   });
   it("refuses a code past 48 hours", async () => {
     const inv = await invite("Cleo");

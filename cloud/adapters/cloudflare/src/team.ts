@@ -156,6 +156,14 @@ export class Team extends DurableObject<Env> implements TeamPort {
     const out = this.db.transactionSync((): Port<Me> => {
       const p = this.person(row.person_id);
       if (!p) return denied;
+      // Claimed here, in the transaction that adds the device: a second join that read the invite unused before
+      // either finished hashing sees it used now. The same device token again (a lost answer) gets the same answer.
+      const now = this.db.sql.exec<{ used_device: string | null }>("SELECT used_device FROM invites WHERE id = ?", c.id).toArray()[0];
+      if (!now) return denied;
+      if (now.used_device !== null) {
+        const dev = now.used_device === d.id ? this.db.sql.exec<{ hash: string; person_id: string }>("SELECT hash, person_id FROM devices WHERE id = ?", d.id).toArray()[0] : undefined;
+        return dev && dev.hash === hash ? this.me(dev.person_id, d.id)! : denied;
+      }
       if (this.db.sql.exec("SELECT 1 FROM devices WHERE id = ?", d.id).toArray().length) return refuse(409, "conflict", "Make a new device token");
       const count = this.db.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM devices WHERE person_id = ?", p.id).one().n;
       if (count >= this.caps.devicesPerPerson) return refuse(409, "quota", `A person can have at most ${this.caps.devicesPerPerson} devices`);
