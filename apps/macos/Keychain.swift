@@ -55,3 +55,51 @@ enum KeychainStore {
         return p.terminationStatus == 0
     }
 }
+
+/// The value format of every Keychain item the Node server reads (src/cloud-secrets.ts, cloud/protocol-share.ts
+/// encodeKeychainValue): base64 of the UTF-8 JSON text. Cloudflare API tokens (`cf-api:*`) and link passwords
+/// (`share-pw:*`) are written this way, so Node's reader returns the same JSON the shell wrote.
+enum NodeKeychainValue {
+    static func encode(_ object: [String: String]) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
+        return data.base64EncodedString()
+    }
+
+    static func decode(_ text: String) -> [String: String]? {
+        guard let data = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return nil }
+        return object
+    }
+}
+
+extension KeychainStore {
+    /// Writes `object` as a Node-readable item (NodeKeychainValue).
+    @discardableResult
+    static func setJSON(service: String, account: String, object: [String: String]) -> Bool {
+        guard let value = NodeKeychainValue.encode(object) else { return false }
+        return set(service: service, account: account, secret: value)
+    }
+
+    /// The item's JSON object, or nil when it is missing or not in the Node format.
+    static func readJSON(service: String, account: String) -> [String: String]? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = ["find-generic-password", "-s", service, "-a", account, "-w"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
+        return NodeKeychainValue.decode(text)
+    }
+
+    /// Moves an item to another account name (the pending API token to its Cloud's). The old item goes only once the new one is saved.
+    @discardableResult
+    static func move(service: String, from: String, to: String) -> Bool {
+        guard let object = readJSON(service: service, account: from), setJSON(service: service, account: to, object: object) else { return false }
+        delete(service: service, account: from)
+        return true
+    }
+}
