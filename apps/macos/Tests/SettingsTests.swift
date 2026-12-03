@@ -23,7 +23,7 @@ struct SettingsTests {
     }
 
     static func main() {
-        defaults(); roundTrip(); limits(); payloads(); privacy(); shortcuts(); connect(); cloud(); migration(); reviewFixes(); hostingKept(); adapters(); windowFit()
+        defaults(); roundTrip(); limits(); payloads(); privacy(); shortcuts(); connect(); cloud(); migration(); reviewFixes(); hostingKept(); adapters(); windowFit(); cloudflare()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -42,6 +42,46 @@ struct SettingsTests {
         check(SettingsWindowFit.frame(current: w, chrome: 80, content: 500, visible: nil).height == 580, "no screen: no cap")
         let narrow = CGRect(x: 400, y: 300, width: 500, height: 400)
         check(SettingsWindowFit.frame(current: narrow, chrome: 80, content: 500, width: 560, visible: screen).width == 560, "the window takes the pane's width, whatever width it had")
+    }
+
+    /// A Cloud in the user's own Cloudflare account: a canvas-cloud:// address like a Mac Cloud, with a pinned workers.dev origin.
+    static func cloudflare() {
+        let id = "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"
+        let url = "canvas-cloud://\(id)"
+        let cf = CloudEntry(id: "c1", url: url, kind: .cloudflare)
+        check(!cf.adapterAlpha && cf.adapterTooltip.isEmpty, "a Cloudflare Cloud gets no Alpha badge")
+        check(CloudList.clean([cf]).first?.kind == .cloudflare, "clean keeps the Cloudflare kind")
+        check(CloudList.decode(CloudList.encode([cf])).first?.kind == .cloudflare, "the kind survives storage")
+        check(CloudList.add([], url: url, name: "Anna", kind: .cloudflare)?.entry.kind == .cloudflare, "add keeps the Cloudflare kind")
+        let joinedFirst = CloudEntry(id: "j", url: url, kind: .joined)
+        check(CloudList.add([joinedFirst], url: url, kind: .cloudflare)?.entry.kind == .cloudflare, "joining a Cloud already listed as joined upgrades it to Cloudflare")
+        check(CloudList.reconcile([cf], hosted: [], legacyHosting: false) == [cf], "reconcile never turns a Cloudflare Cloud into a joined Mac one")
+        let other = HostedInfo(hostId: id, name: "Studio", hosting: true, legacy: false)
+        check(CloudList.reconcile([cf], hosted: [other], legacyHosting: false).first?.kind == .cloudflare, "a Cloudflare Cloud is not a Mac hosted one")
+        check(CloudMove.destinations([cf], targetID: nil).count == 1, "files can move to a Cloudflare Cloud")
+        let origin = "https://canvas-cloud-abc234.studio.workers.dev"
+        let code = "ccj_0123456789abcdef." + String(repeating: "b", count: 43)
+        func link(_ q: [String: String]) -> String {
+            var c = URLComponents(string: "canvas://cloud/join")!
+            c.queryItems = q.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            return c.string!
+        }
+        let good = ["v": "2", "name": "Studio", "host": id, "o": origin, "code": code]
+        let i = CloudInvite.parse(link(good))
+        check(i?.origin == origin && i?.hostId == id && i?.code == code && i?.name == "Studio", "a v2 invite is read with its origin")
+        check(i?.kind == .cloudflare && i?.addr == "", "a v2 invite joins a Cloudflare Cloud and has no tunnel address")
+        check(i?.fingerprintLine.contains("canvas-cloud-abc234.studio.workers.dev") == true, "the line to compare names the workers.dev host")
+        check(i?.fingerprintLine.contains("Fingerprint") == false, "no check code for a v2 invite")
+        for bad in ["http://canvas-cloud-abc234.studio.workers.dev", "https://evil.example.com", "https://a.b.workers.dev/x", "https://a.b.workers.dev:8443", "https://u@a.b.workers.dev", "https://b.workers.dev"] {
+            check(CloudInvite.parse(link(good.merging(["o": bad]) { $1 })) == nil, "origin refused: \(bad)")
+        }
+        check(CloudInvite.parse(link(good.merging(["code": "ccd_0123456789abcdef." + String(repeating: "b", count: 43)]) { $1 })) == nil, "a v2 device token is not a join code")
+        check(CloudInvite.parse(link(good.merging(["host": "studio"]) { $1 })) == nil, "a v2 host that is not an id")
+        check(CloudInvite.parse(link(good.merging(["v": "3"]) { $1 })) == nil, "another version")
+        let v1 = CloudInvite.parse(link(["v": "1", "name": "Studio", "host": id, "tc": "tc" + String(repeating: "A", count: 60), "code": code]))
+        check(v1?.kind == .joined && v1?.origin == nil, "a v1 invite still joins a Mac Cloud")
+        let existing = CloudEntry(id: "e1", url: url, kind: .cloudflare)
+        check(CloudInvite.check(i!, list: [existing]) == .already(id: "e1"), "never the same Cloudflare Cloud twice")
     }
 
     static func adapters() {

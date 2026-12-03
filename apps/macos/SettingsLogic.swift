@@ -323,9 +323,10 @@ enum CloudURL {
 }
 
 /// What kind of Cloud an entry is: a server (Cloudflare, or a local development one), a Cloud joined with an invite,
-/// or one this Mac hosts (any number, one per team).
+/// one this Mac hosts (any number, one per team), or one in the person's own Cloudflare account (a Worker, reached
+/// at its pinned workers.dev address with a device token).
 enum CloudKind: String, Codable, Equatable {
-    case server, joined, hosted
+    case server, joined, hosted, cloudflare
 }
 
 /// One Cloud in Settings > Cloud and in Home's sidebar. `id` is stable for the entry's life (Home's selection, the
@@ -381,6 +382,7 @@ enum CloudList {
             e.name = String(e.name.prefix(SettingsLimits.serverName))
             if !CloudURL.isLocal(url) { e.devEmail = "" } else { e.devEmail = String(e.devEmail.prefix(120)) }
             if !CloudURL.isHosted(url) { e.kind = .server } else if e.kind == .server { e.kind = .joined }
+            // Only a Mac Cloud can be hosted here; a Cloudflare Cloud keeps its kind.
             if e.kind != .hosted { e.hosting = false }
             seen.insert(url); ids.insert(e.id)
             out.append(e)
@@ -397,6 +399,7 @@ enum CloudList {
         if let i = list.firstIndex(where: { $0.url == url }) {
             if !trimmed.isEmpty { list[i].name = trimmed }
             if kind == .hosted { list[i].kind = .hosted }
+            if kind == .cloudflare && list[i].kind == .joined { list[i].kind = .cloudflare }
             return (list, list[i])
         }
         guard list.count < SettingsLimits.clouds else { return nil }
@@ -479,7 +482,7 @@ extension CloudList {
     /// "hosted" entry this Mac does not host is one it joined. `legacyHosting`: the older version had hosting on.
     static func reconcile(_ list: [CloudEntry], hosted: [HostedInfo], legacyHosting: Bool) -> [CloudEntry] {
         var out = list
-        for i in out.indices where out[i].kind != .server {
+        for i in out.indices where out[i].kind != .server && out[i].kind != .cloudflare {
             guard let id = out[i].hostId else { continue }
             if let h = hosted.first(where: { $0.hostId == id }) {
                 if out[i].kind != .hosted {
@@ -612,6 +615,17 @@ struct CloudInvite: Equatable {
     let addr: String
     let code: String
     let link: String
+    /// A v2 invite (a Cloud in the host's Cloudflare account): the Worker's https://<script>.<subdomain>.workers.dev
+    /// address. Nil for a Mac Cloud.
+    var origin: String? = nil
+
+    private static let originPattern = "^https://[a-z0-9-]{1,63}\\.[a-z0-9-]{1,63}\\.workers\\.dev/?$"
+
+    /// The Worker's address when `raw` is exactly one (no path, port, query or user), else nil. src/cloud-config.ts cleanCfOrigin.
+    static func cleanOrigin(_ raw: String) -> String? {
+        guard raw.count <= 200, raw.range(of: originPattern, options: .regularExpression) != nil else { return nil }
+        return raw.hasSuffix("/") ? String(raw.dropLast()) : raw
+    }
 
     static func parse(_ raw: String) -> CloudInvite? {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -620,13 +634,21 @@ struct CloudInvite: Equatable {
         u.percentEncodedQuery = u.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
         func q(_ k: String) -> String { u.queryItems?.first { $0.name == k }?.value ?? "" }
         let host = q("host").lowercased(), addr = q("tc"), code = q("code")
-        guard q("v") == "1", UUID(uuidString: host) != nil, host.count == 36,
-              addr.range(of: "^tc[A-Za-z0-9_-]{20,4000}$", options: .regularExpression) != nil,
-              code.range(of: "^ccj_[0-9a-f]{16}\\.[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else { return nil }
         let name = q("name").components(separatedBy: .controlCharacters).joined(separator: " ")
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        return CloudInvite(name: name.isEmpty ? "Cloud" : String(name.prefix(60)), hostId: host, addr: addr, code: code, link: t)
+        let shown = name.isEmpty ? "Cloud" : String(name.prefix(60))
+        guard UUID(uuidString: host) != nil, host.count == 36,
+              code.range(of: "^ccj_[0-9a-f]{16}\\.[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else { return nil }
+        if q("v") == "2" {
+            guard let origin = cleanOrigin(q("o")) else { return nil }
+            return CloudInvite(name: shown, hostId: host, addr: "", code: code, link: t, origin: origin)
+        }
+        guard q("v") == "1", addr.range(of: "^tc[A-Za-z0-9_-]{20,4000}$", options: .regularExpression) != nil else { return nil }
+        return CloudInvite(name: shown, hostId: host, addr: addr, code: code, link: t)
     }
+
+    /// The kind of Cloud it joins.
+    var kind: CloudKind { origin == nil ? .joined : .cloudflare }
 
     /// The Cloud's address once joined.
     var url: String { "canvas-cloud://\(hostId)" }
@@ -640,7 +662,10 @@ struct CloudInvite: Equatable {
     }
 
     /// The line to compare by eye before joining.
-    var fingerprintLine: String { "Fingerprint \(fingerprint). Ask the host to read theirs from Settings > Cloud: they should match." }
+    var fingerprintLine: String {
+        if let origin { return "This Cloud runs at \(origin.replacingOccurrences(of: "https://", with: "")). Check that it is the address the host gave you." }
+        return "Fingerprint \(fingerprint). Ask the host to read theirs from Settings > Cloud: they should match."
+    }
 
     /// A short fingerprint of the tunnel address to compare with the host's by eye: "3F9A-C21B" (src/cloud-tunnel.ts).
     var fingerprint: String { CloudInvite.fingerprint(addr) }
