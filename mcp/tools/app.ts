@@ -183,6 +183,12 @@ export function register(server: McpServer) {
     return { moved: true, file: r.file };
   }, { destructiveHint: true });
 
+  tool(server, "cloudflare_status", "Is this Cloud installed on Cloudflare by Canvas, on which plan, with which Worker version, and is an update available? Installing and updating are only possible in the app. cloud: from list_clouds.", { cloud: z.string() }, async (a) => {
+    const id = /^canvas-cloud:\/\/([0-9a-f-]{36})$/i.exec(a.cloud)?.[1];
+    if (!id) throw new ToolError("invalid", "cloud must be a canvas-cloud:// address", "Call list_clouds.");
+    return api("GET", "/api/cloud/cloudflare/status?hostId=" + encodeURIComponent(id.toLowerCase()));
+  }, { readOnlyHint: true });
+
   tool(server, "get_theme", "The app's theme: the chosen mode (light, dark, system) and what is showing.", {}, async () => (await cmd({ op: "theme.get" })).result, { readOnlyHint: true });
 
   tool(server, "set_theme", "Set the app's theme to light, dark or follow the system.", { mode: S.themeMode }, async (a) => (await cmd({ op: "theme.set", args: { mode: a.mode } })).result, { idempotentHint: true });
