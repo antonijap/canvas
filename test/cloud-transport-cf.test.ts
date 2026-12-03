@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { after, afterEach, beforeEach, test } from "node:test";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-cf-transport-"));
@@ -30,6 +31,7 @@ const json = (b: unknown, status = 200, h: Record<string, string> = {}) => new R
 beforeEach(() => {
   calls = [];
   globalThis.fetch = (async (input: any, init: any = {}) => {
+    if (String(input).startsWith("http://127.0.0.1")) return realFetch(input, init);
     const c: Call = { url: String(input), method: init.method ?? "GET", headers: Object.fromEntries(Object.entries(init.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)])), body: String(init.body ?? ""), redirect: init.redirect };
     calls.push(c);
     return answer(c);
@@ -42,6 +44,13 @@ afterEach(async () => {
 });
 after(() => { Cl.stopAll(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
+const app = http.createServer(async (req, res) => {
+  const u = new URL(req.url ?? "/", "http://127.0.0.1");
+  if (!(await Cl.handleCloudRoute(req, res, u))) { res.writeHead(404); res.end(); }
+});
+await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
+after(() => { app.closeAllConnections(); app.close(); });
+const base = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
 const addCf = async (origin = ORIGIN) => {
   assert.ok(await Sec.writeJoined(HOST, { token: TOKEN, origin }));
   Cfg.addCloud(URL_);
@@ -136,4 +145,44 @@ test("scrubSecrets blanks Cloudflare API tokens and password fields", () => {
   assert.ok(!out.includes("cfut_a1"));
   assert.ok(!out.includes("hunter2"));
   assert.ok(out.includes('"name":"x"'));
+});
+
+// ---- people routes ----
+
+const post = (p: string, body: unknown) => realFetch(base + p, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("the people list of a Cloudflare Cloud is a GET, answered before the POST-only gate", async () => {
+  await addCf();
+  answer = (c) => c.url.endsWith("/v1/admin/people") ? json([{ id: "p1", label: "Anna", role: "owner", devices: [] }]) : json({});
+  const r = await realFetch(`${base}/api/cloud/cloudflare/people?hostId=${HOST}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(((await r.json()) as any).people.map((p: any) => p.label), ["Anna"]);
+  assert.equal(calls[0].headers.authorization, `Bearer ${TOKEN}`);
+});
+
+test("an invite without the app's approval is needs_app and the Worker is never asked", async () => {
+  await addCf();
+  const r = await post("/api/cloud/cloudflare/invite", { hostId: HOST, label: "ben@studio.test" });
+  assert.equal(r.status, 409);
+  assert.equal(((await r.json()) as any).code, "needs_app");
+  assert.equal(calls.length, 0);
+});
+
+test("an approved invite answers the v2 link to the caller and removal asks the Worker with the person id", async () => {
+  await addCf();
+  Cl.testHooks.confirm = async () => ({ ok: true });
+  try {
+    answer = (c) => c.url.endsWith("/v1/admin/invites") ? json({ personId: "p2", code: CODE, expiresAt: "2026-12-06T00:00:00.000Z" }) : json({ ok: true });
+    const r = await post("/api/cloud/cloudflare/invite", { hostId: HOST, label: "ben@studio.test", role: "editor" });
+    const j = (await r.json()) as any;
+    assert.equal(r.status, 200, JSON.stringify(j));
+    assert.match(j.link, /^canvas:\/\/cloud\/join\?v=2&host=/);
+    assert.ok(j.link.includes(encodeURIComponent(ORIGIN)));
+    assert.deepEqual(JSON.parse(calls[0].body), { label: "ben@studio.test", role: "editor" });
+    calls = [];
+    const d = await post("/api/cloud/cloudflare/remove", { hostId: HOST, personId: "p2" });
+    assert.equal(d.status, 200);
+    assert.equal(calls[0].method, "DELETE");
+    assert.ok(calls[0].url.endsWith("/v1/admin/people/p2"));
+  } finally { Cl.testHooks.confirm = undefined; }
 });

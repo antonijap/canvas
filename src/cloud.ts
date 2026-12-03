@@ -37,7 +37,9 @@ import { readBodyText } from "./body.ts";
 import { addCloud, bump, cleanServerUrl, cloudConfigs, devEmailFor, generation, hostedId, hostedUrl, hostOf, isConfigured, isLocalDev, onCloudsChanged, parseInvite, removeCloud } from "./cloud-config.ts";
 import { hostsHere, hostStatus, hostStatusAll, invite, localHost, removePerson, startHosting, stopHosting, wipeHosting } from "./cloud-host.ts";
 import { deleteJoined, readJoined, writeJoined, type JoinedSecrets } from "./cloud-secrets.ts";
-import { parseInviteV2, type InviteV2 } from "../cloud/protocol-share.ts";
+import { formatInviteV2, parseInviteV2, type CfInstallRequest, type CfPerson, type InviteV2 } from "../cloud/protocol-share.ts";
+import * as Cfi from "./cloudflare-install.ts";
+import { confirmInApp } from "./native-confirm.ts";
 import { forward, genkey, helperPath, hostIdFor, type Helper } from "./cloud-tunnel.ts";
 import { newSecret } from "../cloud/adapters/mac/host.ts";
 import { currentDoc } from "./docwriter.ts";
@@ -56,7 +58,7 @@ export type Status = "signedOut" | "connected" | "offline" | "signInAgain" | "fo
  * (before anything is saved), or just before a join request. Tests remove a Cloud there to prove nothing goes out
  * or is kept. Never set otherwise.
  */
-export const testHooks: { afterTarget?: (url: string) => void; beforeJoinRequest?: (url: string) => void | Promise<void>; afterJoinAnswer?: (url: string) => void | Promise<void> } = {};
+export const testHooks: { confirm?: typeof confirmInApp; afterTarget?: (url: string) => void; beforeJoinRequest?: (url: string) => void | Promise<void>; afterJoinAnswer?: (url: string) => void | Promise<void> } = {};
 
 /** Thrown inside a Cloud's work when it was removed or signed out of meanwhile: nothing more happens for it. */
 const outdated = () => Object.assign(new Error("This Cloud was removed"), { status: "notAdded" as Status });
@@ -954,6 +956,10 @@ export async function handleCloudRoute(req: http.IncomingMessage, res: http.Serv
       }
       return out(200, { clouds: await Promise.all(cloudConfigs().map((c) => cloudStatus(c.url, fresh))) });
     }
+    if (p.startsWith("/api/cloud/cloudflare/") && req.method === "GET") {
+      const r = await cloudflareGet(p, url);
+      return out(r[0], r[1]);
+    }
     if (p === "/api/cloud/host" && req.method === "GET") {
       const id = url.searchParams.get("hostId");
       return out(200, id ? await hostStatus(hostIdArg({ hostId: id }) ?? "00000000-0000-0000-0000-000000000000") : await hostStatusAll());
@@ -965,6 +971,7 @@ export async function handleCloudRoute(req: http.IncomingMessage, res: http.Serv
     if (raw === null) return out(413, { error: "too large" });
     let body: Record<string, unknown>;
     try { body = JSON.parse(raw || "{}"); } catch { return out(400, { error: "The request body must be JSON" }); }
+    if (p.startsWith("/api/cloud/cloudflare/")) { const r = await cloudflarePost(p, body); return out(r[0], r[1]); }
     const host = await hostRoute(p, body);
     if (host) return out(host[0], host[1]);
     if (p === "/api/cloud/token" || p === "/api/cloud/signout") {
@@ -1007,6 +1014,71 @@ export async function handleCloudRoute(req: http.IncomingMessage, res: http.Serv
     if (e instanceof CommentsError) return out(e.status, { error: e.message, code: e.code });
     return out(500, { error: (e as Error).message });
   }
+}
+
+// ---------- Clouds on Cloudflare (Settings > Cloud > Add Cloud > Cloudflare) ----------
+
+const cfDeps = (): Cfi.Deps => ({ ...Cfi.defaultDeps(), ...(testHooks.confirm ? { confirm: testHooks.confirm } : {}), addCloud, removeCloud: (u) => removeCloudHere(u) });
+const asFailure = (e: unknown): [number, unknown] => {
+  if (e instanceof Cfi.InstallError) return [e.status, { error: e.message, code: e.code, message: e.message }];
+  return [500, { error: "Something went wrong talking to Cloudflare." }];
+};
+const hostIdOf = (v: unknown): string | null => (typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v.toLowerCase() : null);
+const nonceOf = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+async function cloudflareGet(p: string, url: URL): Promise<[number, unknown]> {
+  const hostId = hostIdOf(url.searchParams.get("hostId"));
+  if (!hostId) return [400, { error: "hostId is required" }];
+  if (p === "/api/cloud/cloudflare/status") return [200, Cfi.statusOf(hostId, { bundleDir: Cfi.defaultBundleDir() })];
+  if (p === "/api/cloud/cloudflare/people") {
+    const r = await request(hostedUrl(hostId), "/v1/admin/people");
+    if (r.fail) return [failStatus(r.fail), { error: WHY[r.fail] ?? "Could not reach the Cloud.", code: r.fail }];
+    if (!r.res.ok || !Array.isArray(r.json)) return [r.res.status === 403 ? 403 : 502, { error: "Only the Cloud's owner can see its people.", code: "forbidden" }];
+    return [200, { people: r.json as CfPerson[] }];
+  }
+  return [404, { error: "not found" }];
+}
+
+async function cloudflarePost(p: string, body: Record<string, unknown>): Promise<[number, unknown]> {
+  try {
+    const d = cfDeps();
+    switch (p) {
+      case "/api/cloud/cloudflare/verify": return [200, await Cfi.verify(String(body.nonce ?? ""), d)];
+      case "/api/cloud/cloudflare/install": return [200, await Cfi.install(body as unknown as CfInstallRequest, d, text(body.device, 60) || "This Mac")];
+    }
+    const hostId = hostIdOf(body.hostId);
+    if (!hostId) return [400, { error: "hostId is required" }];
+    switch (p) {
+      case "/api/cloud/cloudflare/update": return [200, await Cfi.update(hostId, nonceOf(body.nonce), d)];
+      case "/api/cloud/cloudflare/uninstall": return [200, await Cfi.uninstall(hostId, nonceOf(body.nonce), d)];
+      case "/api/cloud/cloudflare/repair-owner": return [200, await Cfi.repairOwner(hostId, nonceOf(body.nonce), d, text(body.device, 60) || "This Mac")];
+      case "/api/cloud/cloudflare/invite": {
+        const rec = Cfi.installedRecord(hostId);
+        const label = text(body.label, 120), role = text(body.role, 20) || undefined;
+        if (!label) return [400, { error: "label is required" }];
+        if (role && !["editor", "commenter", "viewer"].includes(role)) return [400, { error: "role must be editor, commenter or viewer" }];
+        const ok = await (testHooks.confirm ?? confirmInApp)("invite", { host: rec ? new URL(rec.origin).host : hostId, label, ...(role ? { role } : {}) });
+        if (!ok.ok) return [ok.code === "needs_app" ? 409 : 403, { error: ok.message, code: ok.code, message: ok.message }];
+        const r = await request(hostedUrl(hostId), "/v1/admin/invites", { method: "POST", body: { label, ...(role ? { role } : {}) } });
+        if (r.fail) return [failStatus(r.fail), { error: WHY[r.fail] ?? "Could not reach the Cloud.", code: r.fail }];
+        const origin = (await readJoined(hostId))?.origin;
+        if (!r.res.ok || typeof r.json?.code !== "string" || !origin) return [r.res.status === 403 ? 403 : 502, { error: String(r.json?.message ?? "The Cloud refused the invite.") }];
+        // The link goes to the shell only; MCP has no route that returns it.
+        return [200, { link: formatInviteV2({ name: rec?.accountName ?? "Cloud", hostId, origin, code: r.json.code }), expiresAt: r.json.expiresAt }];
+      }
+      case "/api/cloud/cloudflare/remove": {
+        const personId = text(body.personId, 64);
+        if (!personId) return [400, { error: "personId is required" }];
+        const rec = Cfi.installedRecord(hostId);
+        const ok = await (testHooks.confirm ?? confirmInApp)("remove-member", { host: rec ? new URL(rec.origin).host : hostId, personId });
+        if (!ok.ok) return [ok.code === "needs_app" ? 409 : 403, { error: ok.message, code: ok.code, message: ok.message }];
+        const r = await request(hostedUrl(hostId), `/v1/admin/people/${encodeURIComponent(personId)}`, { method: "DELETE" });
+        if (r.fail) return [failStatus(r.fail), { error: WHY[r.fail] ?? "Could not reach the Cloud.", code: r.fail }];
+        return r.res.ok ? [200, { ok: true }] : [r.res.status === 403 ? 403 : 502, { error: String(r.json?.message ?? "The Cloud refused.") }];
+      }
+      default: return [404, { error: "not found" }];
+    }
+  } catch (e) { return asFailure(e); }
 }
 
 // ---------- hosting and joining (Settings > Cloud) ----------
