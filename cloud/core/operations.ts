@@ -304,9 +304,10 @@ export class Operations {
   /**
    * A share link's guest comment: always a fresh thread with one comment, never an op on an existing thread. The op id,
    * thread id and comment id all derive from (shareId, nonce), so a retried POST is a no-op that answers the same
-   * receipt. The caller (the Room) has already checked the share's access and generation.
+   * receipt. The caller (the Room) has already checked the share's access and generation; `still` checks them again
+   * inside the transaction that writes, since a stop sharing can land while the ids are hashed.
    */
-  async submitGuest(doc: string, input: GuestThreadInput): Promise<GuestResult> {
+  async submitGuest(doc: string, input: GuestThreadInput, still: () => boolean = () => true): Promise<GuestResult> {
     const invalid = (message: string): GuestResult => ({ ok: false, code: "invalid", message });
     if (!isUuid(doc)) return invalid("doc is not a uuid");
     if (!input || typeof input !== "object") return invalid("not an object");
@@ -326,6 +327,7 @@ export class Operations {
     const op: Op = { kind: "thread.create", thread, anchor: { ...anchor }, comment, body };
     return this.storage.transactionSync((): GuestResult => {
       const sql = this.storage.sql;
+      if (!still()) return { ok: false, code: "not_found", message: "This link no longer takes comments" };
       const prior = sql.exec<{ seq: number }>("SELECT seq FROM op_receipts WHERE op_id = ?", opId).toArray()[0];
       if (prior) return { ok: true, receipt: { thread, comment, seq: prior.seq }, entries: [] };
       if (sql.exec("SELECT 1 AS one FROM threads WHERE id = ?", thread).toArray().length ||

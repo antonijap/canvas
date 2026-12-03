@@ -36,11 +36,16 @@ export class CommentRooms {
   }
 
   async guest(gen: number, input: GuestThreadInput): Promise<Port<{ receipt: GuestRoomReceipt; entries: Applied[] }>> {
-    const row = this.room.row();
-    const m = input && typeof input === "object" ? this.mirror(String(input.shareId)) : null;
-    if (!row || row.state !== "live" || !m || !m.active || !m.comments || m.gen !== gen)
-      return { error: "gone", message: "This link no longer takes comments", status: 404 };
-    const out = await this.room.operations().submitGuest(row.id, input);
+    const allowed = () => {
+      const row = this.room.row();
+      const m = input && typeof input === "object" ? this.mirror(String(input.shareId)) : null;
+      return row && row.state === "live" && m && m.active && m.comments && m.gen === gen ? row : null;
+    };
+    const row = allowed();
+    if (!row) return { error: "gone", message: "This link no longer takes comments", status: 404 };
+    // Checked again inside the write: a stop sharing may land while the ids are hashed.
+    const out = await this.room.operations().submitGuest(row.id, input, () => allowed()?.id === row.id);
+    if (!out.ok && out.code === "not_found") return { error: "gone", message: out.message, status: 404 };
     if (!out.ok) return { error: out.code, message: out.message, status: out.code === "quota" ? 429 : out.code === "conflict" ? 409 : 400 };
     if (out.entries.length) await this.broadcast(out.entries);
     return { receipt: out.receipt, entries: out.entries };

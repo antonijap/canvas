@@ -1,9 +1,11 @@
 // The share package against the real Worker: router, Team, Room and Share. A guest's comment on a share link reaches
 // the file's Room as a fresh thread with guest provenance, kept through a replay of the op log and a fresh snapshot.
 import { expect, it } from "vitest";
+import { runInDurableObject } from "cloudflare:test";
+import type { Room } from "../src/room.ts";
 import type { Applied, Thread } from "../../../protocol.ts";
 import type { GuestReceipt, ShareInfo } from "../../../protocol-share.ts";
-import { call, ORIGIN, owner } from "./helpers.ts";
+import { bindings, call, ORIGIN, owner } from "./helpers.ts";
 import { board, box, mapped } from "./share-helpers.ts";
 
 async function ok<T>(r: Response, status = 200): Promise<T> {
@@ -60,4 +62,18 @@ it("delivers an accepted guest comment to the Room as a guest thread on the mapp
     body: { csrf, nonce: "guest-nonce-late-0123", name: "Ben", body: "Late", n: 0, layer: "l1", fx: 0, fy: 0, version: v },
   });
   expect(late.status).toBe(404);
+});
+
+it("refuses a guest comment when sharing stops while the Room prepares it", async () => {
+  await owner();
+  const fileId = (await ok<{ id: string }>(await call("/v1/files", { body: { id: crypto.randomUUID(), name: "Studio review" } }), 201)).id;
+  const share = await ok<ShareInfo>(await call(`/v1/files/${fileId}/shares`, { body: { title: "Studio review", mode: "link", comments: true } }));
+  const out = await runInDurableObject(bindings.ROOM.getByName(fileId), (r: Room) => {
+    const gen = r.comments.mirror(share.id)!.gen;
+    const pending = r.guestComment(gen, { shareId: share.id, nonce: "guest-nonce-race-0123", name: "Ben", body: "Late", anchor: { x: 0, y: 0 } });
+    r.comments.disableShare(share.id, gen);
+    return pending;
+  });
+  expect(out).toMatchObject({ status: 404 });
+  expect((await ok<{ threads: Thread[] }>(await call(`/v1/files/${fileId}/comments?since=0`))).threads).toHaveLength(0);
 });
