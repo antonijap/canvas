@@ -356,7 +356,7 @@ final class CloudAccount: ObservableObject {
         let device = Host.current().localizedName ?? "A Mac"
         let (status, j) = await CloudAccount.post(model, "api/cloud/join", ["link": invite.link, "device": device])
         guard status == 200, let url = j["url"] as? String else { return j["error"] as? String ?? "Could not join that Cloud" }
-        guard let (list, e) = CloudList.add(model.prefs.clouds, url: url, name: j["name"] as? String ?? invite.name, kind: .joined) else { return "Canvas keeps \(SettingsLimits.clouds) Clouds at most. Remove one first." }
+        guard let (list, e) = CloudList.add(model.prefs.clouds, url: url, name: j["name"] as? String ?? invite.name, kind: invite.kind) else { return "Canvas keeps \(SettingsLimits.clouds) Clouds at most. Remove one first." }
         model.prefs.clouds = list
         _ = await waitListed(model, e.url)
         await refresh(model, fresh: true)
@@ -611,6 +611,8 @@ final class CloudAccount: ObservableObject {
         case .hosted:
             return (hosting ? "Hosting stops and everyone in \(name) loses access. " : "")
                 + "The comments, people and history stored on this Mac for \(name) are deleted. This cannot be undone. Files shared there keep their comments on this Mac, and copies others keep stay theirs."
+        case .cloudflare:
+            return "This Mac leaves \(name): its invite is deleted, and joining again needs a new one. The Worker and the files stay in the owner\u{2019}s Cloudflare account. Files shared there keep their comments on this Mac."
         case .joined:
             return "This Mac leaves \(name): its invite is deleted, and joining again needs a new one. Files shared there keep their comments on this Mac. What was said there stays in the Cloud\u{2019}s history."
         case .server:
@@ -1302,6 +1304,7 @@ struct CloudPage: View {
     @ObservedObject var model: CanvasModel
     let entry: CloudEntry
     @ObservedObject private var account = CloudAccount.shared
+    @ObservedObject private var cloudflare = CloudflareHosts.shared
     @State private var editedName: String?
     @State private var editedEmail: String?
     @State private var resetEmailEditor = false
@@ -1356,6 +1359,8 @@ struct CloudPage: View {
                                 .qaID("cloud-host-usage", label: hostUsage)
                         }
                     }
+                case .cloudflare:
+                    CloudflareRows(model: model, entry: e, state: s)
                 case .joined:
                     SettingsDivider()
                     SettingsRow("Where", detail: CloudStatusText.account(email: s.email, role: s.role)) {
@@ -1364,6 +1369,7 @@ struct CloudPage: View {
                 }
             }
             if e.kind == .hosted && h.hosting { people(e, h) }
+            if e.kind == .cloudflare && cloudflare.info(e).installed { CloudflarePeople(model: model, entry: e) }
             if e.kind == .hosted, !account.isResuming(e), let error = h.tunnelError {
                 Text(error).font(Typography.body).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true)
                     .qaID("cloud-tunnel-error", label: error)
@@ -1384,7 +1390,12 @@ struct CloudPage: View {
                     }
                 }
                 Spacer(minLength: 8)
-                FieldButton(title: e.kind == .hosted ? "Delete Cloud\u{2026}" : "Remove Cloud\u{2026}", symbol: nil, style: .destructive) { account.removeCloud(model, saveEdits()) }
+                if e.kind == .cloudflare && cloudflare.info(e).installed {
+                    FieldButton(title: "Remove from Cloudflare\u{2026}", symbol: nil, style: .destructive) { cloudflare.uninstall(model, saveEdits()) }
+                        .disabled(account.busy.contains(e.url) || cloudflare.working.contains(e.hostId ?? ""))
+                        .qaID("cloud-cf-uninstall", label: "Remove \(name) from Cloudflare")
+                }
+                FieldButton(title: e.kind == .hosted ? "Delete Cloud\u{2026}" : e.kind == .cloudflare && cloudflare.info(e).installed ? "Forget on this Mac\u{2026}" : "Remove Cloud\u{2026}", symbol: nil, style: .destructive) { account.removeCloud(model, saveEdits()) }
                     .disabled(account.busy.contains(e.url))
                     .qaID("cloud-remove-cloud", label: e.kind == .hosted ? "Delete \(name)" : "Remove \(name)")
             }
@@ -1403,6 +1414,13 @@ struct CloudPage: View {
         }
         .task(id: entry.url + entry.kind.rawValue) {
             hostUsage = nil
+            if entry.kind == .cloudflare {
+                while !Task.isCancelled {
+                    await cloudflare.refresh(model, entry)
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                }
+                return
+            }
             guard entry.kind == .hosted else { return }
             while !Task.isCancelled {
                 let usage = await CloudFilesView.read(model, entry: entry, path: "api/cloud/usage")
@@ -1541,6 +1559,8 @@ enum AddCloudStep: Equatable {
     case join(CloudInvite?)
     case host
     case server
+    /// A Cloud in the person's own Cloudflare account (CloudflareSetup.swift).
+    case cloudflare
 }
 
 /// The Add Cloud sheet, on the window it was asked from (Home's, or Settings'). One at a time.
@@ -1619,6 +1639,7 @@ struct AddCloudSheet: View {
             case .join(let fromLink): join(fromLink)
             case .host: hostStep
             case .server: server
+            case .cloudflare: CloudflareStep(model: model, back: { route.step = .pick }, close: close, developer: { route.step = .server })
             }
         }
         .padding(20)
@@ -1652,7 +1673,7 @@ struct AddCloudSheet: View {
                 AddCloudOption(symbol: "laptopcomputer", title: "This Mac", detail: hostBlocked ?? "Free, no account. Live while this Mac is awake", id: "add-cloud-host", enabled: hostBlocked == nil) {
                     draft.cloudName = ""; route.step = .host
                 }
-                AddCloudOption(symbol: "cloud", title: "Cloudflare", detail: "Always on, on your Cloudflare account", id: "add-cloud-server", alpha: true) { route.step = .server }
+                AddCloudOption(symbol: "cloud", title: "Cloudflare", detail: "Always on, on your Cloudflare account", id: "add-cloud-server") { route.step = .cloudflare }
             }
             HStack { Spacer(); FieldButton(title: "Cancel", symbol: nil) { close() }.qaID("add-cloud-cancel", label: "Cancel") }
         }
@@ -1703,11 +1724,12 @@ struct AddCloudSheet: View {
         }
         if let invite {
             HStack(spacing: 12) {
-                AddCloudGlyph(symbol: "laptopcomputer")
+                AddCloudGlyph(symbol: invite.origin == nil ? "laptopcomputer" : "cloud")
                 VStack(alignment: .leading, spacing: 3) {
                     Text(invite.name).font(Typography.body).fontWeight(.semibold).foregroundStyle(Palette.fg).lineLimit(1).qaText(invite.name)
-                    Text("Hosted on a Mac. Check code \(invite.fingerprint)").font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1)
-                        .qaID("add-cloud-fingerprint", label: invite.fingerprint)
+                    let where_ = invite.origin.map { "On Cloudflare. \($0.replacingOccurrences(of: "https://", with: ""))" } ?? "Hosted on a Mac. Check code \(invite.fingerprint)"
+                    Text(where_).font(Typography.micro).foregroundStyle(Palette.mutedFg).lineLimit(1).truncationMode(.middle)
+                        .qaID("add-cloud-fingerprint", label: invite.origin ?? invite.fingerprint)
                 }
                 Spacer(minLength: 0)
             }
@@ -1720,8 +1742,10 @@ struct AddCloudSheet: View {
                 case .hostsIt?:
                     Text("This Mac hosts this Cloud.").font(Typography.micro).foregroundStyle(Palette.fg).qaText("This Mac hosts this Cloud")
                 default:
-                    Text("Ask the host to read the check code from Settings > Cloud. The codes should match.").font(Typography.micro).foregroundStyle(Palette.mutedFg).fixedSize(horizontal: false, vertical: true)
-                        .qaText("Ask the host to read the check code from Settings > Cloud. The codes should match.")
+                    let ask = invite.origin == nil ? "Ask the host to read the check code from Settings > Cloud. The codes should match."
+                        : "Check that this is the address the host gave you."
+                    Text(ask).font(Typography.micro).foregroundStyle(Palette.mutedFg).fixedSize(horizontal: false, vertical: true)
+                        .qaText(ask)
                 }
                 ForEach(CloudDisclosure.lines, id: \.self) { line in
                     Text(line).font(Typography.micro).foregroundStyle(Palette.mutedFg).fixedSize(horizontal: false, vertical: true).qaText(line)
@@ -1789,7 +1813,7 @@ struct AddCloudSheet: View {
         let next = CloudSetup.next(draft.address, devEmail: draft.devEmail)
         let local = CloudURL.isLocal(draft.address)
         let exists = CloudURL.clean(draft.address).flatMap { u in model.prefs.clouds.first { $0.url == u } }
-        header("Cloudflare")
+        header("Development server")
         VStack(alignment: .leading, spacing: 6) {
             Text("Address").font(Typography.label).foregroundStyle(Palette.mutedFg)
             TextInputField(placeholder: CloudSetup.placeholder, text: Binding(get: { draft.address }, set: { draft.address = String($0.prefix(200)); draft.problem = nil }),

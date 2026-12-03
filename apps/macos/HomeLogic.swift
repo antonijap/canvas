@@ -349,7 +349,7 @@ enum HomeLogic {
 
     /// The row's glyph says where a Cloud lives: a laptop for a Cloud on a Mac (hosted here or joined), a cloud for a
     /// server.
-    static func rowSymbol(kind: CloudKind) -> String { kind == .server ? "cloud" : "laptopcomputer" }
+    static func rowSymbol(kind: CloudKind) -> String { kind == .server || kind == .cloudflare ? "cloud" : "laptopcomputer" }
 
     /// "Edited 5 min ago" or "Opened yesterday": an edit after the last open wins, by more than a few seconds
     /// (opening a file saves nothing, but a change the app makes on load should not read as an edit).

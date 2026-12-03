@@ -351,6 +351,7 @@ struct TopBar: View {
     private static let leadingWidth = Metric.trafficLights + 16
     private let gap = ToolbarButtonStyle.chipGap
     @ObservedObject var model: CanvasModel
+    @ObservedObject private var share = ShareController.shared
     /// The left sidebar's width while it is shown: the window buttons, the toggle and Home sit on it, and the file
     /// tabs start right of it. nil when it is hidden.
     var sidebarWidth: CGFloat? = nil
@@ -574,6 +575,15 @@ struct TopBar: View {
             HStack(spacing: gap) {
                 TopBarIconButton(symbol: "magnifyingglass", help: "Quick actions", shortcut: "\u{2318}K") { PaletteController.shared.toggle() }
                 if model.currentFile != nil && !model.homeShown {
+                    // Only a file in a Cloudflare Cloud can be shared as a link.
+                    let canShare = ShareLogic.target(file: model.currentFile, clouds: model.prefs.clouds) != nil
+                    TopBarIconButton(symbol: "square.and.arrow.up", active: share.open, help: canShare ? ShareLogic.shareTip : ShareLogic.disabledTip) {
+                        share.toggle(model)
+                    }
+                    .disabled(!canShare)
+                    .popover(isPresented: $share.open, arrowEdge: .bottom) { SharePopover(model: model, share: share) }
+                    .onChange(of: model.currentFile) { share.close() }
+                    .qaID("share-toggle")
                     TopBarIconButton(symbol: "bubble.left", active: model.commentsSidebarOpen, help: "Comments") {
                         model.run("{cmd:\"commentsSidebar\"}")
                     }
