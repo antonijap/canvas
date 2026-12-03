@@ -21,5 +21,9 @@ export default defineConfig({
       outboundService: () => new Response("Network disabled in tests", { status: 503 }),
     },
   })],
-  test: { fileParallelism: false, testTimeout: 30_000, exclude: ["**/node_modules/**", "test/share-probe.test.ts"] },
+  // The share package's unit tests run against Team and Room fakes under test/share.vitest.config.ts.
+  test: {
+    fileParallelism: false, testTimeout: 30_000,
+    exclude: ["**/node_modules/**", "test/share-owner.test.ts", "test/share-public.test.ts", "test/share-guest.test.ts", "test/pbkdf2-bench.test.ts"],
+  },
 });
