@@ -1,7 +1,8 @@
 // A file's objects (board JSON, version maps, manifests, blobs) in the Room's own SQLite: objects(key, part, bytes)
 // in chunks under SQLite's 2 MB row cap, and objects_meta(key, size, sha256) once an object is whole. An object
 // without a meta row is unfinished and never served. Upload parts live under uploads/<id>/<n> until completion moves
-// their chunks under the blob key without copying them.
+// their chunks under the blob key without copying them. Each chunk keeps its byte offset in the object (`at`): parts end
+// on short chunks, so a range read finds its first chunk by offset, never by part number times the chunk size.
 
 import type { SqlStore } from "../../../core/sql.ts";
 import type { ObjectStore } from "../../../core/files/objects.ts";
@@ -21,6 +22,10 @@ export class SqlObjects implements ObjectStore {
     this.store = store;
     store.sql.exec(`CREATE TABLE IF NOT EXISTS objects (key TEXT NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (key, part)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS objects_meta (key TEXT PRIMARY KEY, size INTEGER NOT NULL, sha256 TEXT) WITHOUT ROWID`);
+    if (!store.sql.exec<{ name: string }>("PRAGMA table_info(objects)").toArray().some(c => c.name === "at")) {
+      store.sql.exec("ALTER TABLE objects ADD COLUMN at INTEGER");
+      store.sql.exec(`UPDATE objects SET at = (SELECT COALESCE(SUM(length(o.bytes)), 0) FROM objects o WHERE o.key = objects.key AND o.part < objects.part)`);
+    }
   }
   size(key: string): number | null {
     return this.store.sql.exec<{ size: number }>("SELECT size FROM objects_meta WHERE key = ?", key).toArray()[0]?.size ?? null;
@@ -31,7 +36,7 @@ export class SqlObjects implements ObjectStore {
       if (this.size(key) !== null) return false;
       this.store.sql.exec("DELETE FROM objects WHERE key = ?", key);
       for (let at = 0, part = 0; at < bytes.length || part === 0; at += CHUNK_BYTES, part++)
-        this.store.sql.exec("INSERT INTO objects (key, part, bytes) VALUES (?, ?, ?)", key, part, buffer(bytes.subarray(at, at + CHUNK_BYTES)));
+        this.store.sql.exec("INSERT INTO objects (key, part, at, bytes) VALUES (?, ?, ?, ?)", key, part, at, buffer(bytes.subarray(at, at + CHUNK_BYTES)));
       this.store.sql.exec("INSERT INTO objects_meta (key, size, sha256) VALUES (?, ?, ?)", key, bytes.length, /\/blobs\/([0-9a-f]{64})$/.exec(key)?.[1] ?? null);
       return true;
     });
@@ -54,8 +59,9 @@ export class SqlObjects implements ObjectStore {
     const size = this.size(key);
     if (size === null) return null;
     const last = Math.min(end ?? size - 1, size - 1);
-    let part = Math.floor(start / CHUNK_BYTES), at = part * CHUNK_BYTES;
     const sql = this.store.sql;
+    const first = sql.exec<{ part: number; at: number }>("SELECT part, at FROM objects WHERE key = ? AND at <= ? ORDER BY part DESC LIMIT 1", key, start).toArray()[0];
+    let part = first?.part ?? 0, at = first?.at ?? 0;
     return new ReadableStream<Uint8Array>({
       pull(controller) {
         if (at > last) { controller.close(); return; }
@@ -103,9 +109,10 @@ export class SqlObjects implements ObjectStore {
     if (this.size(key) !== null) throw Object.assign(new Error("This part is already stored"), { status: 409, code: "conflict" });
     this.store.sql.exec("DELETE FROM objects WHERE key = ?", key);
     const reader = body.getReader();
-    let pending = new Uint8Array(CHUNK_BYTES), fill = 0, part = 0, total = 0;
+    let pending = new Uint8Array(CHUNK_BYTES), fill = 0, part = 0, total = 0, offset = 0;
     const flush = () => {
-      this.store.sql.exec("INSERT INTO objects (key, part, bytes) VALUES (?, ?, ?)", key, part++, buffer(pending.subarray(0, fill)));
+      this.store.sql.exec("INSERT INTO objects (key, part, at, bytes) VALUES (?, ?, ?, ?)", key, part++, offset, buffer(pending.subarray(0, fill)));
+      offset += fill;
       fill = 0;
     };
     try {
@@ -177,7 +184,7 @@ export class SqlObjects implements ObjectStore {
       for (const p of parts) {
         const from = SqlObjects.partKey(upload, p.n);
         const chunks = this.store.sql.exec<{ part: number }>("SELECT part FROM objects WHERE key = ? ORDER BY part", from).toArray();
-        for (const c of chunks) this.store.sql.exec("UPDATE objects SET key = ?, part = ? WHERE key = ? AND part = ?", key, next++, from, c.part);
+        for (const c of chunks) this.store.sql.exec("UPDATE objects SET key = ?, part = ?, at = COALESCE(at, 0) + ? WHERE key = ? AND part = ?", key, next++, size, from, c.part);
         this.store.sql.exec("DELETE FROM objects_meta WHERE key = ?", from);
         size += p.size;
       }
