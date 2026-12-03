@@ -262,6 +262,11 @@ features:
     area: comments
     driven: [page, mcp]
     cases: [pin, page-point, follows-layer, move, add-pin, reply, resolve, show-resolved, list-navigation, unread, pin-menu, layer-deleted, reopen, keyboard, light, dark, shared-bar, pending, rejected, alignment, toolbar-popovers]
+  - id: share-links
+    name: Share a Cloud file as a web link, with guest comments, on a Cloudflare Cloud
+    area: cloud
+    driven: [native, mcp]
+    cases: [popover, publish, password, revoke, guest-name, guest-pin, guest-arrives, mcp-confirm, cloudflare-install]
   - id: scale-tool
     name: K scales a layer with its contents
     area: resize

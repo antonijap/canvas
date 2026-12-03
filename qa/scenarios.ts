@@ -1706,6 +1706,7 @@ sc("clipboard", "layers and every card kind copied in one file paste into anothe
 import "./scenarios-bottom-overlays.ts";
 import "./scenarios-people.ts";
 import "./scenarios-mcp-background.ts";
+import "./scenarios-share.ts";
 import './scenarios-design-helpers.ts';
 import './scenarios-context.ts';
 import "./scenarios-page-background.ts";
