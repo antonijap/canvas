@@ -77,6 +77,32 @@ test("a saved origin that is not a workers.dev origin is not used", async () => 
   assert.deepEqual(await Cl.target(URL_), { fail: "signedOut" });
 });
 
+test("the test-only loopback origin is used only when it is exactly CANVAS_TEST_CF_ORIGIN on 127.0.0.1", async () => {
+  const local = "http://127.0.0.1:8799";
+  await Sec.writeJoined(HOST, { token: TOKEN, origin: local });
+  Cfg.addCloud(URL_);
+  try {
+    assert.deepEqual(await Cl.target(URL_), { fail: "signedOut" }, "no override: a loopback origin is refused");
+    process.env.CANVAS_TEST_CF_ORIGIN = "http://127.0.0.1:8800";
+    assert.deepEqual(await Cl.target(URL_), { fail: "signedOut" }, "another port is refused");
+    process.env.CANVAS_TEST_CF_ORIGIN = local;
+    const t = await Cl.target(URL_);
+    assert.equal((t as any).base, local);
+    assert.equal((t as any).direct, true);
+    process.env.CANVAS_TEST_CF_ORIGIN = "http://example.com:8799";
+    assert.equal(Sec.testOriginOk("http://example.com:8799"), false, "only 127.0.0.1 can be overridden");
+  } finally { delete process.env.CANVAS_TEST_CF_ORIGIN; }
+});
+
+test("the loopback override is ignored when secrets come from the Keychain, as in the app", () => {
+  const file = process.env.CANVAS_CLOUD_SECRETS_FILE;
+  process.env.CANVAS_TEST_CF_ORIGIN = "http://127.0.0.1:8799";
+  assert.equal(Sec.testOriginOk("http://127.0.0.1:8799"), true);
+  delete process.env.CANVAS_CLOUD_SECRETS_FILE;
+  try { assert.equal(Sec.testOriginOk("http://127.0.0.1:8799"), false); }
+  finally { process.env.CANVAS_CLOUD_SECRETS_FILE = file; delete process.env.CANVAS_TEST_CF_ORIGIN; }
+});
+
 test("a redirect from the Worker means the Cloud is down, and nothing follows it", async () => {
   await addCf();
   answer = () => new Response(null, { status: 302, headers: { location: "https://evil.example.com/v1/info" } });

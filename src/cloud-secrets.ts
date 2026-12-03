@@ -112,6 +112,17 @@ export async function deleteSecret(account: string): Promise<void> {
  */
 export interface JoinedSecrets { token: string; addr?: string; key?: unknown; hostKey?: string; memberKey?: string; origin?: string }
 
+/**
+ * Tests only (qa/cloudflare-e2e.ts runs the Worker under `wrangler dev` on loopback): the exact origin in
+ * CANVAS_TEST_CF_ORIGIN counts as a Worker origin when it is http://127.0.0.1:<port> and the secrets come from
+ * CANVAS_CLOUD_SECRETS_FILE. The app keeps its secrets in the Keychain, so there this is always false, and a bearer
+ * could only ever go to this Mac.
+ */
+export function testOriginOk(origin: string): boolean {
+  const o = process.env.CANVAS_TEST_CF_ORIGIN;
+  return !!o && !!process.env.CANVAS_CLOUD_SECRETS_FILE && o === origin && /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(o);
+}
+
 export async function readJoined(hostId: string): Promise<JoinedSecrets | null> {
   const raw = await readSecret(`hosted:${hostId}`);
   if (!raw) return null;
@@ -120,7 +131,7 @@ export async function readJoined(hostId: string): Promise<JoinedSecrets | null> 
     if (!j || typeof j !== "object" || typeof j.token !== "string") return null;
     // A Mac Cloud: the token and its tunnel address. A Cloudflare Cloud: the token and the Worker's pinned origin.
     if (typeof j.addr === "string") return j;
-    return typeof j.origin === "string" && cleanCfOrigin(j.origin) === j.origin ? j : null;
+    return typeof j.origin === "string" && (cleanCfOrigin(j.origin) === j.origin || testOriginOk(j.origin)) ? j : null;
   } catch { return null; }
 }
 export const writeJoined = (hostId: string, s: JoinedSecrets) => writeSecret(`hosted:${hostId}`, JSON.stringify(s));
