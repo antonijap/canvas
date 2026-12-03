@@ -77,6 +77,9 @@ test("every app share and Cloudflare POST route needs x-canvas, and the widening
   assert.deepEqual(routeAuth("POST", "/api/share/stop-all")?.gate, ["x-canvas", "native-approval"]);
   assert.deepEqual(routeAuth("POST", "/api/cloud/cloudflare/invite")?.gate, ["x-canvas", "native-approval"]);
   assert.deepEqual(routeAuth("POST", "/api/cloud/cloudflare/verify")?.gate, ["x-canvas"]);
+  // Starting a sign-in only opens Cloudflare's consent page; the install it leads to stays gated.
+  assert.deepEqual(routeAuth("POST", "/api/cloud/cloudflare/connect")?.gate, ["x-canvas"]);
+  assert.deepEqual(routeAuth("POST", "/api/cloud/cloudflare/connect/cancel")?.gate, ["x-canvas"]);
   assert.deepEqual(routeAuth("GET", "/api/cloud/cloudflare/people")?.gate, []);
 });
 

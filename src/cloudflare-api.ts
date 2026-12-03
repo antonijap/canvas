@@ -1,10 +1,9 @@
-// A small client for the parts of Cloudflare's REST API the installer uses (src/cloudflare-install.ts). The person's API
-// token is read from the Keychain for one operation and held in this object only while it runs; it is never logged,
+// A small client for the parts of Cloudflare's REST API the installer uses (src/cloudflare-install.ts). The person's
+// sign-in (an OAuth access token from Connect Cloudflare) or API token is read from the Keychain for one operation and held in this object only while it runs; it is never logged,
 // never put in an error message and never sent anywhere but api.cloudflare.com. Every call refuses redirects and times
 // out after 30 s. `fetch` is injectable so tests run against a fake account.
 
-import { decodeKeychainValue, type CfPlan, type WorkerBundleManifest } from "../cloud/protocol-share.ts";
-import { readSecret } from "./cloud-secrets.ts";
+import type { CfPlan, WorkerBundleManifest } from "../cloud/protocol-share.ts";
 
 export const API_BASE = "https://api.cloudflare.com/client/v4";
 
@@ -17,17 +16,6 @@ export class CfError extends Error {
     this.status = status;
     this.codes = codes;
   }
-}
-
-/** The token stored under a Keychain account (`cf-api:<id>` or `cf-api:pending:<nonce>`): base64 of {"token": "..."}. */
-export async function readApiToken(account: string): Promise<string | null> {
-  const raw = await readSecret(account);
-  if (!raw) return null;
-  // readSecret decoded the Keychain's base64 once; the value is JSON ({token}) or, for older writes, base64 of it.
-  let v: unknown;
-  try { v = JSON.parse(raw); } catch { v = decodeKeychainValue(raw); }
-  const t = v && typeof v === "object" ? (v as { token?: unknown }).token : undefined;
-  return typeof t === "string" && /^[A-Za-z0-9_-]{20,200}$/.test(t) ? t : null;
 }
 
 type Json = Record<string, any>;
@@ -95,6 +83,12 @@ export class CfApi {
       } catch (e) { if (!(e instanceof CfError) || e.status === 0) throw e; }
     }
     return false;
+  }
+
+  /** Is an OAuth sign-in alive? It reads the person's memberships (user:read); a 401 or 403 means no. */
+  async signedIn(): Promise<boolean> {
+    try { await this.call("GET", "/memberships?per_page=50"); return true; }
+    catch (e) { if (e instanceof CfError && (e.status === 401 || e.status === 403)) return false; throw e; }
   }
 
   async accounts(): Promise<CfAccount[]> {

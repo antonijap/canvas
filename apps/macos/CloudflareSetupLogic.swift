@@ -1,11 +1,37 @@
 // The Cloudflare setup sheet's rules, without SwiftUI so Tests/CloudflareSetupLogicTests.swift runs them alone:
-//   swiftc -parse-as-library ShellLogic.swift SettingsLogic.swift CloudflareSetupLogic.swift Tests/CloudflareSetupLogicTests.swift
-// The prefilled token page, the plan lines, the install gate and the progress words. The install itself runs in the
-// Node server (src/cloudflare-install.ts); the shell only holds the API token in the Keychain and says Install.
+//   swiftc -parse-as-library ShellLogic.swift SettingsLogic.swift Keychain.swift CloudflareSetupLogic.swift Tests/CloudflareSetupLogicTests.swift
+// Connect Cloudflare (the sign-in the Node server runs, src/cloudflare-auth.ts), the prefilled token page of the
+// "Use an API token instead" fallback, the plan lines, the install gate and the progress words. The install itself
+// runs in the Node server (src/cloudflare-install.ts).
 
 import Foundation
 
-/// The token page of the Cloudflare dashboard with the permissions Canvas needs already ticked.
+/// How Connect Cloudflare is going (GET /api/cloud/cloudflare/status?nonce=, `signIn`; cloud/protocol-share.ts CfSignIn).
+struct CloudflareSignIn: Equatable {
+    enum State: String { case idle, waiting, signedIn = "signed_in", failed, cancelled }
+    let state: State
+    /// Cloudflare's consent page, to open again; only an https://dash.cloudflare.com/oauth2/auth address is kept.
+    let url: URL?
+    let problem: String?
+
+    init?(_ j: [String: Any]) {
+        guard let raw = j["state"] as? String, raw != "idle", let state = State(rawValue: raw) else { return nil }
+        self.state = state
+        if let text = j["url"] as? String, let u = URL(string: text), u.scheme == "https", u.host == "dash.cloudflare.com", u.path == "/oauth2/auth" {
+            url = u
+        } else {
+            url = nil
+        }
+        if state == .failed {
+            let words = (j["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            problem = words.isEmpty ? "Cloudflare sign-in did not finish. Click Connect Cloudflare to try again." : words
+        } else {
+            problem = nil
+        }
+    }
+}
+
+/// The token page of the Cloudflare dashboard with the permissions Canvas needs already ticked ("Use an API token instead").
 enum CloudflareToken {
     struct Permission: Equatable { let key: String; let type: String }
     /// The same groups as cloud/protocol-share.ts PERMISSION_KEYS, in the same order (a test compares the two).
@@ -104,6 +130,29 @@ enum CloudflareSetupLogic {
         if needsAcknowledgement(account.plan) { body["planAck"] = acknowledged }
         body["turnstile"] = account.turnstile
         return body
+    }
+
+    // MARK: Connect Cloudflare
+
+    static let tokenFallbackTitle = "Use an API token instead"
+    static let waitingLine = "Cloudflare opened in your browser. Click Allow there, then come back."
+    static let signedInLine = "Connected to Cloudflare."
+
+    static func connectTitle(_ state: CloudflareSignIn.State) -> String {
+        state == .waiting ? "Waiting for your browser\u{2026}" : "Connect Cloudflare"
+    }
+
+    /// One sign-in at a time, and none while an install runs.
+    static func canConnect(signIn: CloudflareSignIn.State, working: Bool) -> Bool {
+        !working && signIn != .waiting
+    }
+
+    /// Why the accounts are not enough, in one line, or nil when they are.
+    static func accountsProblem(_ accounts: [CloudflareAccount], signedIn: Bool) -> String? {
+        guard signedIn else { return tokenProblem(accounts) }
+        if accounts.isEmpty { return "Your Cloudflare sign-in reaches no account. Click Connect Cloudflare and pick an account on Cloudflare's page." }
+        if !accounts.contains(where: \.canDeploy) { return "Your Cloudflare sign-in cannot edit Workers in these accounts. Ask an account admin, or connect another account." }
+        return nil
     }
 
     /// Why a token is not enough, in one line, or nil when it is.

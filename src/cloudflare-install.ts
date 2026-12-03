@@ -1,6 +1,7 @@
 // Installing, updating, repairing and removing a Cloud on the person's own Cloudflare account (spec section 5.1,
-// v5.1 amendments 3, 4, 6 and 12). The Cloudflare API token only ever comes from the Keychain (cf-api:<id>, or
-// cf-api:pending:<nonce> while installing); the shell writes it. Every administrative route passes a native confirm
+// v5.1 amendments 3, 4, 6 and 12). The Cloudflare credential only ever comes from the Keychain (cf-api:<id>, or
+// cf-api:pending:<nonce> while installing): a sign-in from Connect Cloudflare (src/cloudflare-auth.ts writes it and
+// refreshes it before use) or an API token the shell wrote. Every administrative route passes a native confirm
 // first (src/native-confirm.ts). Steps are journaled before and after in stateDir()/cloudflare/<installId>.json (0600,
 // no secrets), so an install or uninstall that stops halfway resumes by the ids it recorded.
 //
@@ -16,7 +17,8 @@ import {
   type InstallRecord, type WorkerBundleManifest,
 } from "../cloud/protocol-share.ts";
 import { newSecret } from "../cloud/adapters/mac/host.ts";
-import { CfApi, CfError, readApiToken, uploadForm, type CfFetch } from "./cloudflare-api.ts";
+import { CfApi, CfError, uploadForm, type CfFetch } from "./cloudflare-api.ts";
+import { AuthError, usableToken } from "./cloudflare-auth.ts";
 import { hostedUrl } from "./cloud-config.ts";
 import { deleteSecret, readJoined, writeSecret } from "./cloud-secrets.ts";
 import { confirmInApp, type Confirm } from "./native-confirm.ts";
@@ -31,7 +33,8 @@ export class InstallError extends Error {
 
 export interface Deps {
   fetch: CfFetch;
-  readToken: (account: string) => Promise<string | null>;
+  /** The credential in a Keychain item: an OAuth sign-in (refreshed if it runs out soon) or an API token. */
+  readToken: (account: string) => Promise<{ kind: "api" | "oauth"; token: string } | null>;
   confirm: (action: Parameters<typeof confirmInApp>[0], params: ApprovalParams) => Promise<Confirm>;
   bundleDir: string;
   sleep: (ms: number) => Promise<void>;
@@ -48,7 +51,7 @@ export const defaultBundleDir = () => process.env.CANVAS_WORKER_BUNDLE_DIR || pa
 export function defaultDeps(): Deps {
   return {
     fetch: (...a) => fetch(...a),
-    readToken: readApiToken,
+    readToken: (account) => usableToken(account),
     confirm: (action, params) => confirmInApp(action, params),
     bundleDir: defaultBundleDir(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -163,26 +166,37 @@ const sha256Hex = (s: string) => createHash("sha256").update(s).digest("hex");
 const ACCOUNT_ID = /^[0-9a-f]{32}$/i;
 const SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-async function token(d: Deps, account: string): Promise<string> {
-  const t = await d.readToken(account);
-  if (!t) throw new InstallError(401, "no_token", "Canvas has no Cloudflare token for this Cloud. Create one and paste it again.");
+async function token(d: Deps, account: string): Promise<{ kind: "api" | "oauth"; token: string }> {
+  let t: Awaited<ReturnType<Deps["readToken"]>>;
+  try { t = await d.readToken(account); } catch (e) { return refusal(e); }
+  if (!t) throw new InstallError(401, "no_token", "Canvas is not connected to Cloudflare for this Cloud. Click Connect Cloudflare.");
   return t;
 }
+const apiFor = async (d: Deps, account: string) => new CfApi((await token(d, account)).token, d.fetch);
 
 const refusal = (e: unknown): never => {
   if (e instanceof InstallError) throw e;
+  if (e instanceof AuthError) throw new InstallError(e.status, e.code, e.message);
   if (e instanceof CfError) throw new InstallError(e.status === 0 ? 502 : e.status === 401 || e.status === 403 ? 403 : 502, e.status === 0 ? "down" : "cloudflare", e.message);
   throw e;
 };
 
 // ---------- verify ----------
 
-/** Checks the pasted token and lists the accounts it can use, with what each can do and its plan. */
+/**
+ * Checks the sign-in (or pasted token) and lists the accounts it can use, with what each can do and its plan. An OAuth
+ * sign-in is checked with /memberships (Cloudflare's /user/tokens/verify is for API tokens only).
+ */
 export async function verify(nonce: string, d: Deps): Promise<CfVerifyResult> {
   if (!GUEST_NONCE.test(nonce)) throw new InstallError(400, "invalid", "nonce is not valid");
-  const api = new CfApi(await token(d, `cf-api:pending:${nonce}`), d.fetch);
+  const t = await token(d, `cf-api:pending:${nonce}`);
+  const api = new CfApi(t.token, d.fetch);
   try {
-    if (!(await api.verify())) throw new InstallError(401, "bad_token", "Cloudflare does not accept this token. Create a new one and paste it again.");
+    if (t.kind === "oauth" ? !(await api.signedIn()) : !(await api.verify())) {
+      throw new InstallError(401, "bad_token", t.kind === "oauth"
+        ? "Cloudflare no longer accepts Canvas's sign-in. Click Connect Cloudflare and allow it again."
+        : "Cloudflare does not accept this token. Create a new one and paste it again.");
+    }
     const accounts: CfVerifyResult["accounts"] = [];
     for (const a of await api.accounts()) {
       const canDeploy = await api.canDeploy(a.id);
@@ -251,11 +265,11 @@ export async function install(req: CfInstallRequest, d: Deps, deviceName = "This
   if (!ACCOUNT_ID.test(req.accountId ?? "")) throw new InstallError(400, "invalid", "accountId is not valid");
   if (req.subdomain !== undefined && !SUBDOMAIN.test(req.subdomain)) throw new InstallError(400, "invalid", "That is not a valid workers.dev name: use letters, digits and dashes.");
   const bundle = loadBundle(d.bundleDir);
-  const api = new CfApi(await token(d, `cf-api:pending:${req.nonce}`), d.fetch);
+  const api = await apiFor(d, `cf-api:pending:${req.nonce}`);
   try {
     const account = (await api.accounts()).find((a) => a.id === req.accountId);
-    if (!account) throw new InstallError(404, "not_found", "This token cannot see that Cloudflare account.");
-    if (!(await api.canDeploy(account.id))) throw new InstallError(403, "scope", "This token cannot deploy Workers. Create a new one with the Workers permission.");
+    if (!account) throw new InstallError(404, "not_found", "Canvas's Cloudflare access does not reach that account.");
+    if (!(await api.canDeploy(account.id))) throw new InstallError(403, "scope", "Canvas's Cloudflare access cannot deploy Workers in that account.");
     // The plan is read again now (v5.1 #11): Paid and unknown need the person's tick.
     const plan = await api.plan(account.id);
     if (plan !== "free" && req.planAck !== true) throw new InstallError(400, "plan_ack", "Tick \"I understand\" to install on a Paid or unknown plan.");
@@ -378,7 +392,7 @@ async function load(hostId: string, nonce: string | undefined, d: Deps): Promise
   const rec = readRecord(hostId);
   if (!rec || !has(rec, "done")) throw new InstallError(404, "not_found", "Canvas did not install this Cloud, so it cannot manage it.");
   if (nonce !== undefined && !GUEST_NONCE.test(nonce)) throw new InstallError(400, "invalid", "nonce is not valid");
-  return { rec, api: new CfApi(await token(d, nonce ? `cf-api:pending:${nonce}` : `cf-api:${hostId}`), d.fetch) };
+  return { rec, api: await apiFor(d, nonce ? `cf-api:pending:${nonce}` : `cf-api:${hostId}`) };
 }
 
 /** Uploads the packaged Worker over the installed one, keeping its secrets. Refuses if the Worker was changed outside Canvas. */
@@ -437,7 +451,7 @@ export function uninstall(hostId: string, nonce: string | undefined, d: Deps): P
     try {
       const rec = readRecord(hostId);
       if (!rec) throw new InstallError(404, "not_found", "Canvas did not install this Cloud, so it cannot remove it.");
-      const api = new CfApi(await token(d, nonce ? `cf-api:pending:${nonce}` : `cf-api:${hostId}`), d.fetch);
+      const api = await apiFor(d, nonce ? `cf-api:pending:${nonce}` : `cf-api:${hostId}`);
       const resuming = has(rec, "uninstall:begin");
       // Checked on every run, a resumed one too, until the script is deleted: a Worker changed outside Canvas meanwhile
       // is not locked or deleted.

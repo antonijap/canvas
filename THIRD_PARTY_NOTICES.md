@@ -155,6 +155,20 @@ The runtime dependencies in `package.json` and everything they pull in (`pnpm li
 | zod | 4.6.7 | MIT |
 | zod-to-json-schema | 3.25.2 | ISC |
 
+## wrangler, for Connect Cloudflare
+
+Canvas.app runs Cloudflare's `wrangler` CLI to sign in to Cloudflare (`src/cloudflare-auth.ts`). `scripts/pack-wrangler.ts` copies it and the packages it loads at start into `Resources/server/cloud/adapters/cloudflare/wrangler`, JavaScript only (no esbuild or workerd programs). Licence metadata ships with each package.
+
+| Package | Version | Licence |
+|---|---|---|
+| wrangler | 4.163.0 | MIT OR Apache-2.0 |
+| miniflare | 5.20261116.0-beta | MIT |
+| workerd (loader only) | 1.20261116.1 | Apache-2.0 |
+| esbuild (JavaScript API only) | 0.28.2 | MIT |
+| undici | 7.30.1 | MIT |
+| ws | 8.21.0 | MIT |
+| blake3-wasm | 2.1.5 | MIT |
+
 ## tailcat
 
 - Used in: `cloud/tunnel` (the `canvas-tunnel` helper inside Canvas.app), which reaches a Cloud hosted on a Mac through an encrypted tunnel. Built from source at v0.7.0 (commit 546a07dc6b93df6ce42e36059f8a8b339061de7a). Its own Go dependencies (Tailscale libraries and others) are pinned in `cloud/tunnel/go.sum` and carry their own licences.

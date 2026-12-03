@@ -9,7 +9,7 @@ sc("share-links", "an agent without the app or a Cloudflare Cloud cannot publish
   t.notes.push("share_file on a local file: not_cloudflare; invite and stop-all without the app: needs_app");
 });
 
-sc("share-links", "the Cloudflare installer refuses a verify without a pasted token", { covers: ["share-links:cloudflare-install"], skip }, async (t: T) => {
+sc("share-links", "the Cloudflare installer refuses a verify without a Cloudflare sign-in or token", { covers: ["share-links:cloudflare-install"], skip }, async (t: T) => {
   const r = await exerciseShare();
   t.ok(r.checked >= 6, "the verify route answered no_token");
 });

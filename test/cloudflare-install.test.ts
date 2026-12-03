@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { encodeKeychainValue } from "../cloud/protocol-share.ts";
-import { ACCOUNT, API_TOKEN, FakeCloudflare, fakeBundle, sha } from "./helpers-cloudflare.ts";
+import { ACCOUNT, API_TOKEN, FakeCloudflare, fakeBundle, OAUTH_TOKEN, sha } from "./helpers-cloudflare.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-cf-install-"));
 const secretsFile = path.join(tmp, "secrets.json");
@@ -15,6 +15,7 @@ Object.assign(process.env, { CANVAS_CLOUD_SECRETS_FILE: secretsFile, CANVAS_STAT
 const Sec = await import("../src/cloud-secrets.ts");
 const Inst = await import("../src/cloudflare-install.ts");
 const Api = await import("../src/cloudflare-api.ts");
+const Auth = await import("../src/cloudflare-auth.ts");
 
 const NONCE = "n".repeat(20);
 const bundleDir = path.join(tmp, "dist");
@@ -27,7 +28,7 @@ let removed: string[] = [];
 
 const deps = (over: Partial<import("../src/cloudflare-install.ts").Deps> = {}): import("../src/cloudflare-install.ts").Deps => ({
   fetch: cf.fetch as typeof fetch,
-  readToken: Api.readApiToken,
+  readToken: (a) => Auth.usableToken(a),
   confirm: async (action, params) => { confirms.push({ action, params }); return answer; },
   bundleDir, sleep: async () => {}, now: () => new Date(), readyMs: 5000,
   addCloud: (u) => { added.push(u); }, removeCloud: (u) => { removed.push(u); },
@@ -420,6 +421,43 @@ test("two updates at once run one after the other", async () => {
   assert.equal(peak, 1);
 });
 
+// ---- a sign-in from Connect Cloudflare (OAuth) ----
+
+const signIn = () => Sec.writeSecret(`cf-api:pending:${NONCE}`, JSON.stringify({ kind: "oauth", token: OAUTH_TOKEN, refresh: "oauthRefresh." + "R".repeat(30), expires: new Date(Date.now() + 3600_000).toISOString() }));
+
+test("an OAuth sign-in lists the accounts through /memberships and /accounts, never /user/tokens/verify", async () => {
+  await signIn();
+  const v = await Inst.verify(NONCE, deps());
+  assert.deepEqual(v.accounts.map((a) => [a.id, a.canDeploy]), [[ACCOUNT, true]]);
+  assert.ok(cf.log.includes("GET /memberships"));
+  assert.ok(!cf.log.some((l) => l.includes("tokens/verify")), cf.log.join("\n"));
+});
+
+test("an OAuth sign-in installs, with the Workers scope probed on the chosen account", async () => {
+  await signIn();
+  const r = await Inst.install(req({ planAck: true }), deps());
+  assert.ok(r.hostId);
+  assert.equal(cf.uploads.length, 1);
+  assert.ok(cf.log.includes(`GET /accounts/${ACCOUNT}/workers/scripts`));
+  assert.ok(!cf.log.some((l) => l.includes("tokens/verify")));
+  assert.ok(cf.calls.filter((c) => c.url.startsWith("https://api.cloudflare.com/")).every((c) => c.auth === `Bearer ${OAUTH_TOKEN}`));
+});
+
+test("an OAuth sign-in without Turnstile access installs and skips the widget", async () => {
+  await signIn();
+  cf.canTurnstile = false;
+  assert.equal((await Inst.verify(NONCE, deps())).accounts[0].turnstile, false);
+  await Inst.install(req({ planAck: true, turnstile: true }), deps());
+  assert.ok(readState().journal.some((j: any) => j.step === "turnstile:skipped"));
+  assert.equal(cf.widgets.size, 0);
+});
+
+test("a sign-in Cloudflare no longer accepts asks to connect again", async () => {
+  await signIn();
+  cf.signedOut = true;
+  await assert.rejects(Inst.verify(NONCE, deps()), (e: any) => e.code === "bad_token" && /Connect Cloudflare/.test(e.message));
+});
+
 // ---- the Keychain encoding Swift writes ----
 
 test("a token written the way Swift writes it (base64 of UTF-8 JSON) is read through the real Keychain reader", async () => {
@@ -430,8 +468,8 @@ test("a token written the way Swift writes it (base64 of UTF-8 JSON) is read thr
   delete process.env.CANVAS_CLOUD_SECRETS_FILE;
   process.env.CANVAS_SECURITY_BIN = bin;
   try {
-    assert.equal(await Api.readApiToken("cf-api:pending:" + NONCE), API_TOKEN);
-    assert.equal(await Api.readApiToken("not an account!"), null);
+    assert.deepEqual(await Auth.usableToken("cf-api:pending:" + NONCE), { kind: "api", token: API_TOKEN });
+    assert.equal(await Auth.usableToken("not an account!"), null);
   } finally {
     process.env.CANVAS_CLOUD_SECRETS_FILE = saved.file;
     delete process.env.CANVAS_SECURITY_BIN;

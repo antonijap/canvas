@@ -147,7 +147,9 @@ export function scrubSecrets(text: string): string {
     .replace(/\bcc[dj]_[0-9a-f]{16}\.[A-Za-z0-9_-]{43}/g, "•••")
     .replace(/(?<![A-Za-z0-9_-])tc[A-Za-z0-9_-]{20,}/g, "tc•••")
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer •••")
-    // A Cloudflare API token (new-style prefixes) and any JSON field that holds a token or a link password.
+    // A Cloudflare API token (new-style prefixes), any JSON field that holds a token, a refresh token or a link
+    // password, and the token lines of wrangler's sign-in file (src/cloudflare-auth.ts).
     .replace(/\bcf[a-z]t_[A-Za-z0-9_-]{20,}/g, "cf•••")
-    .replace(/("(?:token|password|shellSecret)"\s*:\s*)"[^"]*"/gi, '$1"•••"');
+    .replace(/("(?:token|refresh|password|shellSecret)"\s*:\s*)"[^"]*"/gi, '$1"•••"')
+    .replace(/\b((?:oauth|refresh)_token\s*=\s*)"[^"]*"/g, '$1"•••"');
 }

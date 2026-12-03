@@ -7,6 +7,8 @@ import path from "node:path";
 
 export const ACCOUNT = "0123456789abcdef0123456789abcdef";
 export const API_TOKEN = "cfut_" + "Zq9".repeat(12);
+/** An access token from Connect Cloudflare (wrangler's OAuth login). Cloudflare refuses it at /user/tokens/verify. */
+export const OAUTH_TOKEN = "oauthAccess." + "Kp7".repeat(14);
 
 export const sha = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
 
@@ -65,11 +67,13 @@ export class FakeCloudflare {
   };
 
   private async api(method: string, url: URL, init: any, auth: string): Promise<Response> {
-    if (auth !== `Bearer ${API_TOKEN}`) return fail(403, "Invalid token", 9109);
+    const oauth = auth === `Bearer ${OAUTH_TOKEN}`;
+    if (auth !== `Bearer ${API_TOKEN}` && !oauth) return fail(403, "Invalid token", 9109);
     const p = url.pathname.replace(/^\/client\/v4/, "");
     const m = (re: RegExp) => re.exec(p);
     this.log.push(`${method} ${p}`);
-    if (p === "/user/tokens/verify") return ok({ status: "active" });
+    if (p === "/user/tokens/verify") return oauth ? fail(401, "Invalid API Token", 1000) : ok({ status: "active" });
+    if (p === "/memberships") return this.signedOut ? fail(401, "Authentication error", 10000) : ok(this.accounts.map((a) => ({ id: "m-" + a.id, status: "accepted", account: a })));
     if (p === "/accounts") return ok(this.accounts);
     let r: RegExpExecArray | null;
     if ((r = m(/^\/accounts\/(\w+)\/(.*)$/))) {
@@ -117,6 +121,8 @@ export class FakeCloudflare {
     return fail(404, `unhandled ${method} ${p}`);
   }
   refuseDelete: string | null = null;
+  /** The OAuth sign-in was revoked: /memberships answers 401. */
+  signedOut = false;
 
   private async upload(name: string, form: FormData): Promise<Response> {
     const metadata = JSON.parse(await (form.get("metadata") as Blob).text());

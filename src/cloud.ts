@@ -38,6 +38,7 @@ import { addCloud, bump, cleanServerUrl, cloudConfigs, devEmailFor, generation, 
 import { hostsHere, hostStatus, hostStatusAll, invite, localHost, removePerson, startHosting, stopHosting, wipeHosting } from "./cloud-host.ts";
 import { deleteJoined, readJoined, writeJoined, type JoinedSecrets } from "./cloud-secrets.ts";
 import { formatInviteV2, parseInviteV2, type CfInstallRequest, type CfPerson, type InviteV2 } from "../cloud/protocol-share.ts";
+import * as CfAuth from "./cloudflare-auth.ts";
 import * as Cfi from "./cloudflare-install.ts";
 import { confirmInApp } from "./native-confirm.ts";
 import { forward, genkey, helperPath, hostIdFor, type Helper } from "./cloud-tunnel.ts";
@@ -58,7 +59,7 @@ export type Status = "signedOut" | "connected" | "offline" | "signInAgain" | "fo
  * (before anything is saved), or just before a join request. Tests remove a Cloud there to prove nothing goes out
  * or is kept. Never set otherwise.
  */
-export const testHooks: { confirm?: typeof confirmInApp; afterTarget?: (url: string) => void; beforeJoinRequest?: (url: string) => void | Promise<void>; afterJoinAnswer?: (url: string) => void | Promise<void> } = {};
+export const testHooks: { confirm?: typeof confirmInApp; authDeps?: Partial<CfAuth.AuthDeps>; afterTarget?: (url: string) => void; beforeJoinRequest?: (url: string) => void | Promise<void>; afterJoinAnswer?: (url: string) => void | Promise<void> } = {};
 
 /** Thrown inside a Cloud's work when it was removed or signed out of meanwhile: nothing more happens for it. */
 const outdated = () => Object.assign(new Error("This Cloud was removed"), { status: "notAdded" as Status });
@@ -1028,7 +1029,9 @@ const nonceOf = (v: unknown): string | undefined => (typeof v === "string" && v 
 
 async function cloudflareGet(p: string, url: URL): Promise<[number, unknown]> {
   const nonce = url.searchParams.get("nonce");
-  if (p === "/api/cloud/cloudflare/status" && nonce) return /^[A-Za-z0-9_-]{16,64}$/.test(nonce) ? [200, Cfi.installProgress(nonce)] : [400, { error: "nonce is not valid" }];
+  if (p === "/api/cloud/cloudflare/status" && nonce) {
+    return /^[A-Za-z0-9_-]{16,64}$/.test(nonce) ? [200, { ...Cfi.installProgress(nonce), signIn: CfAuth.signInState(nonce) }] : [400, { error: "nonce is not valid" }];
+  }
   const hostId = hostIdOf(url.searchParams.get("hostId"));
   if (!hostId) return [400, { error: "hostId is required" }];
   if (p === "/api/cloud/cloudflare/status") return [200, Cfi.statusOf(hostId, { bundleDir: Cfi.defaultBundleDir() })];
@@ -1045,6 +1048,21 @@ async function cloudflarePost(p: string, body: Record<string, unknown>): Promise
   try {
     const d = cfDeps();
     switch (p) {
+      case "/api/cloud/cloudflare/connect": {
+        // Starting a sign-in installs nothing: Cloudflare's own page asks the person, and Install stays gated.
+        const nonce = String(body.nonce ?? "");
+        if (!/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) return [400, { error: "nonce is not valid", code: "invalid" }];
+        const run = CfAuth.connect(nonce, testHooks.authDeps);
+        void run.catch(() => {});
+        // A refusal before wrangler starts (no wrangler in this Canvas) answers now; otherwise the sheet watches status.
+        const early = await Promise.race([run.then(() => null, (e) => e), new Promise((r) => setTimeout(() => r(null), 0))]);
+        if (early instanceof CfAuth.AuthError) return [early.status, { error: early.message, code: early.code, message: early.message }];
+        return [200, CfAuth.signInState(nonce) ?? { state: "waiting" }];
+      }
+      case "/api/cloud/cloudflare/connect/cancel": {
+        await CfAuth.cancel(String(body.nonce ?? ""));
+        return [200, { ok: true }];
+      }
       case "/api/cloud/cloudflare/verify": return [200, await Cfi.verify(String(body.nonce ?? ""), d)];
       case "/api/cloud/cloudflare/install": return [200, await Cfi.install(body as unknown as CfInstallRequest, d, text(body.device, 60) || "This Mac")];
     }

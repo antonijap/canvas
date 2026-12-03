@@ -57,6 +57,8 @@ rsync -a --exclude '.*' cloud/adapters/mac "$SRV/cloud/adapters/"
 sh scripts/build-cloudflare-worker.sh || fail "the Cloudflare Worker did not build"
 mkdir -p "$SRV/cloud/adapters/cloudflare"
 rsync -a --exclude '.*' cloud/adapters/cloudflare/dist "$SRV/cloud/adapters/cloudflare/"
+# Connect Cloudflare runs wrangler's sign-in (src/cloudflare-auth.ts): wrangler and what it loads, JavaScript only.
+node scripts/pack-wrangler.ts "$SRV/cloud/adapters/cloudflare/wrangler" || fail "wrangler for Connect Cloudflare did not pack"
 rsync -a --exclude '.*' engine/pkg "$SRV/engine/"
 cp engine/src/paper_noise.rgba "$SRV/engine/src/"
 rsync -a --exclude '.*' demos/learn.canvas "$SRV/demos/"

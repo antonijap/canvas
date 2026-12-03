@@ -16,7 +16,7 @@ struct CloudflareSetupLogicTests {
     }
 
     static func main() {
-        tokenPage(); plans(); gate(); progress(); keychain(); texts()
+        tokenPage(); plans(); gate(); progress(); keychain(); texts(); signIn()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -86,6 +86,8 @@ struct CloudflareSetupLogicTests {
         let free = L.installBody(account: account(), acknowledged: false, subdomainTyped: "ignored")
         check(free["subdomain"] == nil && free["planAck"] == nil, "a free account with a name sends neither")
         check(L.tokenProblem([]) != nil && L.tokenProblem([account(deploy: false)]) != nil && L.tokenProblem([account()]) == nil, "what a token cannot do is said")
+        check(L.accountsProblem([], signedIn: true)?.contains("Connect Cloudflare") == true && L.accountsProblem([account()], signedIn: true) == nil, "what a sign-in cannot reach says to connect again")
+        check(L.accountsProblem([account(deploy: false)], signedIn: true)?.contains("token") == false, "a sign-in is not called a token")
         check(CloudflareAccount(["name": "x"]) == nil, "an account needs an id")
     }
 
@@ -112,11 +114,35 @@ struct CloudflareSetupLogicTests {
         let round = ["token": "a\nb \u{4E2D}\u{6587} \\ \""]
         check(NodeKeychainValue.decode(NodeKeychainValue.encode(round) ?? "") == round, "round trip")
         check(!(NodeKeychainValue.encode(["token": "secret value"]) ?? "").contains("secret"), "the stored text is not the plain token")
+        // A sign-in Node wrote (src/cloudflare-auth.ts): every value is text, so the shell can move it to cf-api:<install id>.
+        let oauth = NodeKeychainValue.decode("eyJraW5kIjoib2F1dGgiLCJ0b2tlbiI6Im9hdXRoQWNjZXNzLnRva2VudG9rZW4iLCJyZWZyZXNoIjoib2F1dGhSZWZyZXNoLnRva2VudG9rZW4iLCJleHBpcmVzIjoiMjAyNi0xMi0wNFQxMDowMDowMC4wMDBaIn0=")
+        check(oauth?["kind"] == "oauth" && oauth?["expires"] == "2026-12-04T10:00:00.000Z" && oauth?.count == 4, "a Node-written sign-in reads back whole: \(String(describing: oauth))")
     }
 
     static func texts() {
         check(CloudflareSetupLogic.removeText(name: "Studio").contains("deletes the Worker"), "removal says what is deleted")
         check(CloudflareSetupLogic.versionLine(version: nil, updateAvailable: false) == "Not known yet", "no version yet")
         check(CloudflareSetupLogic.versionLine(version: "1.2.0", updateAvailable: true).contains("update"), "an update is said")
+    }
+
+    static func signIn() {
+        let waiting = CloudflareSignIn(["state": "waiting", "url": "https://dash.cloudflare.com/oauth2/auth?client_id=x"])
+        check(waiting?.state == .waiting && waiting?.url?.host == "dash.cloudflare.com", "waiting for the browser, with the page")
+        check(CloudflareSignIn(["state": "waiting", "url": "https://evil.example/oauth2/auth"])?.url == nil, "only Cloudflare's consent page is kept to open again")
+        check(CloudflareSignIn(["state": "waiting", "url": "http://dash.cloudflare.com/oauth2/auth"])?.url == nil, "https only")
+        check(CloudflareSignIn(["state": "signed_in"])?.state == .signedIn, "signed in")
+        let failed = CloudflareSignIn(["state": "failed", "code": "denied", "message": "You did not allow Canvas on Cloudflare."])
+        check(failed?.state == .failed && failed?.problem == "You did not allow Canvas on Cloudflare.", "a failure keeps the server's words")
+        check(CloudflareSignIn(["state": "failed"])?.problem?.contains("Connect Cloudflare") == true, "a failure without words still says what to do")
+        check(CloudflareSignIn(["state": "cancelled"])?.state == .cancelled && CloudflareSignIn(["state": "cancelled"])?.problem == nil, "a cancel is quiet")
+        check(CloudflareSignIn(["state": "nope"]) == nil && CloudflareSignIn([:]) == nil, "anything else is not a state")
+        let L = CloudflareSetupLogic.self
+        check(L.connectTitle(.idle) == "Connect Cloudflare" && L.connectTitle(.waiting) == "Waiting for your browser\u{2026}", "the button's words")
+        check(L.waitingLine.contains("Allow"), "the waiting line says what to click")
+        check(L.canConnect(signIn: .idle, working: false) && !L.canConnect(signIn: .waiting, working: false) && !L.canConnect(signIn: .idle, working: true), "one sign-in at a time, not while installing")
+        check(L.canConnect(signIn: .failed, working: false) && L.canConnect(signIn: .cancelled, working: false), "try again after a failure or a cancel")
+        for t in [L.waitingLine, L.signedInLine, L.connectTitle(.idle), L.tokenFallbackTitle] {
+            check(!t.contains("\u{2014}") && !t.contains("\u{00B7}"), "no em dash or middot: \(t)")
+        }
     }
 }

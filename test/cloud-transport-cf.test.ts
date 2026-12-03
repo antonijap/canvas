@@ -176,6 +176,11 @@ test("scrubSecrets blanks Cloudflare API tokens and password fields", () => {
   assert.ok(out.includes('"name":"x"'));
 });
 
+test("scrubSecrets blanks a Cloudflare sign-in's refresh token and wrangler's file lines", () => {
+  const out = Sec.scrubSecrets(`{"kind":"oauth","refresh":"oauthRefresh.secret1"} oauth_token = "oauthAccess.secret2" refresh_token = "oauthRefresh.secret3"`);
+  assert.ok(!/secret[123]/.test(out), out);
+});
+
 // ---- people routes ----
 
 const post = (p: string, body: unknown) => realFetch(base + p, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -289,4 +294,46 @@ test("moveLimitProblem names the cap that is hit: one asset, or the file's media
   assert.equal(Files.moveLimitProblem([25 * MB + 1], limits)?.code, "quota_asset");
   assert.equal(Files.moveLimitProblem(Array(11).fill(24 * MB), limits)?.code, "quota_file");
   assert.equal(Files.moveLimitProblem([999 * MB], undefined), null, "a Cloud that states no caps is not second-guessed");
+});
+
+// ---- Connect Cloudflare: the routes the sheet uses (a fake wrangler, test/fixtures/fake-wrangler.mjs) ----
+
+function fakeWrangler(mode: string): string {
+  const file = path.join(tmp, `wrangler-${mode}.mjs`);
+  fs.writeFileSync(file, fs.readFileSync(path.join(import.meta.dirname, "fixtures", "fake-wrangler.mjs"), "utf8").replace('const mode = "allow";', `const mode = ${JSON.stringify(mode)};`));
+  return file;
+}
+const NONCE = "C".repeat(24);
+const signInOf = async () => ((await (await realFetch(`${base}/api/cloud/cloudflare/status?nonce=${NONCE}`)).json()) as any).signIn;
+const waitFor = async (ok: (s: any) => boolean) => { for (let i = 0; i < 250; i++) { const s = await signInOf(); if (s && ok(s)) return s; await new Promise((r) => setTimeout(r, 20)); } throw new Error("timed out"); };
+
+test("Connect Cloudflare starts without a native approval, shows waiting, then signed in with the sign-in in the Keychain", async () => {
+  const opened: string[] = [];
+  Cl.testHooks.authDeps = { cli: () => fakeWrangler("allow"), open: (u) => { opened.push(u); } };
+  try {
+    const r = await post("/api/cloud/cloudflare/connect", { nonce: NONCE });
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as any).state, "waiting");
+    await waitFor((s) => s.state === "signed_in");
+    assert.equal(new URL(opened[0]).host, "dash.cloudflare.com");
+    assert.equal(JSON.parse((await Sec.readSecret(`cf-api:pending:${NONCE}`))!).kind, "oauth");
+  } finally { Cl.testHooks.authDeps = undefined; await Sec.deleteSecret(`cf-api:pending:${NONCE}`); }
+});
+
+test("Cancel on the sheet stops a sign-in that waits for the browser", async () => {
+  Cl.testHooks.authDeps = { cli: () => fakeWrangler("hang"), open: () => {} };
+  try {
+    await post("/api/cloud/cloudflare/connect", { nonce: NONCE });
+    await waitFor((s) => s.state === "waiting" && !!s.url);
+    const c = await post("/api/cloud/cloudflare/connect/cancel", { nonce: NONCE });
+    assert.equal(c.status, 200);
+    await waitFor((s) => s.state === "cancelled");
+    assert.equal(await Sec.readSecret(`cf-api:pending:${NONCE}`), null);
+  } finally { Cl.testHooks.authDeps = undefined; }
+});
+
+test("Connect Cloudflare refuses a bad nonce and a request without the app's header", async () => {
+  assert.equal((await post("/api/cloud/cloudflare/connect", { nonce: "bad" })).status, 400);
+  const r = await realFetch(base + "/api/cloud/cloudflare/connect", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nonce: NONCE }) });
+  assert.equal(r.status, 403);
 });

@@ -349,6 +349,9 @@ export interface AppShareFailure { code: AppShareError; message: string }
 
 /** Every POST needs x-canvas: 1; install, update, uninstall and repair-owner pass the native confirm. */
 export const APP_CLOUDFLARE_ROUTES = {
+  /** Connect Cloudflare: starts wrangler's OAuth login (Cloudflare's consent page opens). No approval: it installs nothing. */
+  connect: route("POST", "/api/cloud/cloudflare/connect"),
+  connectCancel: route("POST", "/api/cloud/cloudflare/connect/cancel"),
   verify: route("POST", "/api/cloud/cloudflare/verify"),
   install: route("POST", "/api/cloud/cloudflare/install"),
   update: route("POST", "/api/cloud/cloudflare/update"),
@@ -362,6 +365,16 @@ export const APP_CLOUDFLARE_ROUTES = {
 
 export type CfPlan = "free" | "paid" | "unknown";
 
+/** POST /connect and /connect/cancel. The sign-in lands in cf-api:pending:<nonce>. */
+export interface CfConnectRequest { nonce: string }
+/** GET /status?nonce= answers the install journal and `signIn`, how Connect Cloudflare is going. */
+export interface CfSignIn {
+  state: "waiting" | "signed_in" | "failed" | "cancelled";
+  /** Cloudflare's consent page (https://dash.cloudflare.com/oauth2/auth...), once wrangler named it. */
+  url?: string;
+  code?: "denied" | "timeout" | "port_busy" | "keychain" | "failed";
+  message?: string;
+}
 /** POST /api/cloud/cloudflare/verify. `nonce` names the Keychain item cf-api:pending:<nonce>; the token is never in the body. */
 export interface CfVerifyRequest { nonce: string }
 /** The pending token's items are `cf-api:pending:<nonce>`; the token itself is never sent in a body. */
@@ -463,6 +476,8 @@ export const ROUTE_AUTH: readonly RouteAuth[] = [
   A(APP_SHARE_ROUTES.access, true),
   A(APP_SHARE_ROUTES.stop, false),
   A(APP_SHARE_ROUTES.stopAll, true),
+  A(APP_CLOUDFLARE_ROUTES.connect, false),
+  A(APP_CLOUDFLARE_ROUTES.connectCancel, false),
   A(APP_CLOUDFLARE_ROUTES.verify, false),
   A(APP_CLOUDFLARE_ROUTES.install, true),
   A(APP_CLOUDFLARE_ROUTES.update, true),
@@ -554,10 +569,13 @@ export async function approvalHash(action: ApprovalAction, params: ApprovalParam
 export const KEYCHAIN_ITEMS = {
   /** Device token and pinned origin: { token, origin } (or a Mac Cloud's { token, addr, key, ... }). Written by Node. */
   hosted: { prefix: "hosted:", id: INSTALL_ID, writer: "node" },
-  /** The Cloudflare API token while installing: { token }. Written by the shell only. */
-  cfApiPending: { prefix: "cf-api:pending:", id: GUEST_NONCE, writer: "shell" },
-  /** The API token after install: { token }. The shell promotes pending to this. */
-  cfApi: { prefix: "cf-api:", id: INSTALL_ID, writer: "shell" },
+  /**
+   * The Cloudflare credential while installing: a sign-in from Connect Cloudflare, { kind: "oauth", token, refresh,
+   * expires } (ISO), written and refreshed by Node; or a pasted API token, { token }, written by the shell.
+   */
+  cfApiPending: { prefix: "cf-api:pending:", id: GUEST_NONCE, writer: "node or shell" },
+  /** The same credential after install. The shell promotes pending to this; Node refreshes a sign-in in place. */
+  cfApi: { prefix: "cf-api:", id: INSTALL_ID, writer: "node or shell" },
   /** A link password: { password }. Written by the shell; Node reads it only when it sets access. */
   sharePw: { prefix: "share-pw:", id: SHARE_ID, writer: "shell" },
   /** A link password chosen before the share exists: { password }. */

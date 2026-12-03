@@ -1,8 +1,10 @@
-// Cloud > Cloudflare: a Cloud in the person's own Cloudflare account. The sheet takes an API token (made on Cloudflare
-// from a prefilled page), shows the account and its plan, and installs the Worker through the Node server
-// (src/cloudflare-install.ts, /api/cloud/cloudflare/*). The token is written to the Keychain here, as
-// cf-api:pending:<nonce>, in the format Node reads (Keychain.swift NodeKeychainValue); it is never in a request body.
-// Once installed the shell moves it to cf-api:<install id>. The Cloud's page (people, Worker version, update, remove
+// Cloud > Cloudflare: a Cloud in the person's own Cloudflare account. Connect Cloudflare asks the Node server to sign
+// in (src/cloudflare-auth.ts runs wrangler's OAuth login): Cloudflare's own consent page opens in the browser, the
+// person clicks Allow, and Node keeps the sign-in in the Keychain as cf-api:pending:<nonce>. The sheet then shows the
+// account and its plan and installs the Worker through the Node server (src/cloudflare-install.ts,
+// /api/cloud/cloudflare/*). "Use an API token instead" keeps the older way: a pasted token, written to the same item
+// here in the format Node reads (Keychain.swift NodeKeychainValue). No credential is ever in a request body. Once
+// installed the shell moves the item to cf-api:<install id>. The Cloud's page (people, Worker version, update, remove
 // from Cloudflare) uses the same routes. Rules: CloudflareSetupLogic.swift.
 
 import AppKit
@@ -21,8 +23,16 @@ final class CloudflareSetupModel: ObservableObject {
     @Published private(set) var checking = false
     @Published private(set) var problem: String?
     @Published private(set) var progress: (label: String, fraction: Double)?
+    /// Connect Cloudflare: how the sign-in is going, and Cloudflare's page to open again.
+    @Published private(set) var signIn: CloudflareSignIn.State = .idle
+    @Published private(set) var signInURL: URL?
+    /// The credential came from Connect Cloudflare, not a pasted token.
+    @Published private(set) var signedIn = false
+    @Published var showToken = false
     private var nonce = CloudflareToken.nonce()
     private var installing: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
+    private weak var model: CanvasModel?
     private static let pendingKey = "canvas.cloudflarePendingTokens"
 
     var account: CloudflareAccount? { accounts.first { $0.id == selectedId } ?? accounts.first }
@@ -34,6 +44,67 @@ final class CloudflareSetupModel: ObservableObject {
         if let url = URL(string: CloudflareToken.url()) { NSWorkspace.shared.open(url) }
     }
 
+    var canConnect: Bool { CloudflareSetupLogic.canConnect(signIn: signIn, working: working || checking) && !hasToken }
+
+    /// Connect Cloudflare: the server starts the sign-in and opens Cloudflare's page; the sheet waits for Allow.
+    func connect(_ model: CanvasModel) {
+        guard canConnect else { return }
+        self.model = model
+        problem = nil
+        signIn = .waiting
+        signInURL = nil
+        let nonce = nonce
+        Self.remember(nonce)
+        watching?.cancel()
+        watching = Task {
+            let (status, j) = await CloudAccount.post(model, APP_CF.connect, ["nonce": nonce])
+            guard status == 200 else {
+                signIn = .failed
+                problem = j["message"] as? String ?? j["error"] as? String ?? "Canvas could not start the Cloudflare sign-in."
+                return
+            }
+            var unknown = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                guard !Task.isCancelled else { return }
+                let s = await CloudAccount.get(model, APP_CF.status, query: [URLQueryItem(name: "nonce", value: nonce)])
+                guard let now = (s["signIn"] as? [String: Any]).flatMap(CloudflareSignIn.init) else {
+                    // The server lost the sign-in (it restarted): say so rather than wait forever.
+                    unknown += 1
+                    if unknown >= 15 { signIn = .failed; problem = "Canvas lost track of the Cloudflare sign-in. Click Connect Cloudflare to try again."; return }
+                    continue
+                }
+                unknown = 0
+                if let url = now.url { signInURL = url }
+                switch now.state {
+                case .idle, .waiting: continue
+                case .signedIn:
+                    signIn = .signedIn
+                    signedIn = true
+                    await loadAccounts(model)
+                case .failed:
+                    signIn = .failed
+                    problem = now.problem
+                case .cancelled:
+                    signIn = .idle
+                }
+                return
+            }
+        }
+    }
+
+    func openSignInPage() {
+        if let url = signInURL { NSWorkspace.shared.open(url) }
+    }
+
+    /// Stops a sign-in that waits for the browser.
+    func cancelConnect() {
+        guard signIn == .waiting else { return }
+        watching?.cancel()
+        signIn = .idle
+        signInURL = nil
+        if let model { let nonce = nonce; Task { _ = await CloudAccount.post(model, APP_CF.connectCancel, ["nonce": nonce]) } }
+    }
     /// The pasted token goes to the Keychain at once and out of memory; the server then lists the accounts it reaches.
     func checkToken(_ model: CanvasModel) {
         guard !checking, let token = CloudflareToken.clean(pasted), let account = CloudflareToken.pendingAccount(nonce: nonce) else { return }
@@ -45,24 +116,34 @@ final class CloudflareSetupModel: ObservableObject {
             let saved = await Task.detached { KeychainStore.setJSON(service: CloudAccount.service, account: account, object: ["token": token]) }.value
             guard saved else { checking = false; problem = "Canvas could not save the token in the Keychain"; return }
             Self.remember(nonce)
-            hasToken = true
-            let (status, j) = await CloudAccount.post(model, APP_CF.verify, ["nonce": nonce], timeout: 60)
-            checking = false
-            guard status == 200 else {
-                problem = j["message"] as? String ?? j["error"] as? String ?? "Cloudflare did not accept that token"
-                await forgetToken()
-                return
-            }
-            accounts = (j["accounts"] as? [[String: Any]] ?? []).compactMap(CloudflareAccount.init)
-            if let why = CloudflareSetupLogic.tokenProblem(accounts) { problem = why; await forgetToken(); return }
-            selectedId = accounts.first(where: \.canDeploy)?.id ?? accounts[0].id
-            acknowledged = false
+            signedIn = false
+            await loadAccounts(model)
         }
+    }
+
+    /// The server lists the accounts the credential in cf-api:pending:<nonce> reaches, with each one's plan.
+    private func loadAccounts(_ model: CanvasModel) async {
+        checking = true
+        hasToken = true
+        let (status, j) = await CloudAccount.post(model, APP_CF.verify, ["nonce": nonce], timeout: 60)
+        checking = false
+        guard status == 200 else {
+            problem = j["message"] as? String ?? j["error"] as? String ?? (signedIn ? "Cloudflare did not accept the sign-in" : "Cloudflare did not accept that token")
+            await forgetToken()
+            return
+        }
+        accounts = (j["accounts"] as? [[String: Any]] ?? []).compactMap(CloudflareAccount.init)
+        if let why = CloudflareSetupLogic.accountsProblem(accounts, signedIn: signedIn) { problem = why; await forgetToken(); return }
+        selectedId = accounts.first(where: \.canDeploy)?.id ?? accounts[0].id
+        acknowledged = false
     }
 
     /// A token that did not work is deleted now, not kept for later.
     private func forgetToken() async {
         hasToken = false
+        signedIn = false
+        signIn = .idle
+        signInURL = nil
         accounts = []
         if let account = CloudflareToken.pendingAccount(nonce: nonce) {
             await Task.detached { _ = KeychainStore.delete(service: CloudAccount.service, account: account) }.value
@@ -74,6 +155,7 @@ final class CloudflareSetupModel: ObservableObject {
     /// Leaving the sheet before an install: the pending token is deleted.
     func discard() {
         installing?.cancel()
+        cancelConnect()
         guard !working else { return }
         let n = nonce, had = hasToken
         hasToken = false
@@ -107,6 +189,8 @@ final class CloudflareSetupModel: ObservableObject {
         }
         Self.forget(nonce)
         hasToken = false
+        signedIn = false
+        signIn = .idle
         guard let (list, entry) = CloudList.add(model.prefs.clouds, url: url, name: account.name, kind: .cloudflare) else {
             problem = "Canvas keeps \(SettingsLimits.clouds) Clouds at most. Remove one first."
             return nil
@@ -153,6 +237,8 @@ final class CloudflareSetupModel: ObservableObject {
 
 /// The routes of the Node server's Cloudflare installer (cloud/protocol-share.ts APP_CLOUDFLARE_ROUTES).
 enum APP_CF {
+    static let connect = "api/cloud/cloudflare/connect"
+    static let connectCancel = "api/cloud/cloudflare/connect/cancel"
     static let verify = "api/cloud/cloudflare/verify"
     static let install = "api/cloud/cloudflare/install"
     static let update = "api/cloud/cloudflare/update"
@@ -187,9 +273,8 @@ struct CloudflareStep: View {
             .padding(.leading, -4)
             Text("Canvas sets up a Cloud in your own Cloudflare account, so your files stay with you.")
                 .font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg).fixedSize(horizontal: false, vertical: true)
-            FieldButton(title: "Create a token on Cloudflare", symbol: "arrow.up.right") { setup.openTokenPage() }
-                .qaID("cf-create-token", label: "Create a token on Cloudflare")
-            tokenField
+            connectSection
+            if !setup.hasToken && setup.signIn != .waiting { tokenFallback }
             if let a = setup.account, setup.hasToken { accountSection(a) }
             if let p = setup.problem {
                 Text(p).font(Typography.micro).foregroundStyle(Palette.danger).fixedSize(horizontal: false, vertical: true).qaText(p)
@@ -220,6 +305,56 @@ struct CloudflareStep: View {
             }
         }
         .onDisappear { setup.discard() }
+    }
+
+    /// Connect Cloudflare, the wait for the browser, and the signed-in line.
+    @ViewBuilder private var connectSection: some View {
+        if setup.signedIn && setup.hasToken {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                StatusDot(color: Palette.ok, size: 6, textSize: Typography.microFont.pointSize)
+                Text(CloudflareSetupLogic.signedInLine).font(Typography.micro).foregroundStyle(Palette.fg).qaText(CloudflareSetupLogic.signedInLine)
+            }
+            .qaID("cf-signed-in", label: CloudflareSetupLogic.signedInLine)
+        } else if setup.signIn == .waiting {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(CloudflareSetupLogic.waitingLine).font(Typography.label).fontWeight(.regular).foregroundStyle(Palette.mutedFg)
+                        .fixedSize(horizontal: false, vertical: true).qaText(CloudflareSetupLogic.waitingLine)
+                }
+                HStack(spacing: 8) {
+                    if setup.signInURL != nil {
+                        FieldButton(title: "Open the page again", symbol: "arrow.up.right") { setup.openSignInPage() }
+                            .fixedSize().qaID("cf-open-again", label: "Open the page again")
+                    }
+                    FieldButton(title: "Cancel", symbol: nil) { setup.cancelConnect() }
+                        .fixedSize().qaID("cf-connect-cancel", label: "Cancel sign-in")
+                }
+            }
+            .qaID("cf-waiting", label: CloudflareSetupLogic.connectTitle(.waiting))
+        } else if !setup.hasToken {
+            FieldButton(title: CloudflareSetupLogic.connectTitle(setup.signIn), symbol: "arrow.up.right", style: setup.canConnect ? .prominent : .plain) { setup.connect(model) }
+                .disabled(!setup.canConnect).fixedSize().qaID("cf-connect", label: "Connect Cloudflare")
+        }
+    }
+
+    /// The older way, folded away: a token made on Cloudflare from a prefilled page and pasted here.
+    private var tokenFallback: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { setup.showToken.toggle() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: setup.showToken ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                    Text(CloudflareSetupLogic.tokenFallbackTitle).font(Typography.micro)
+                }
+                .foregroundStyle(Palette.mutedFg).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).qaID("cf-token-toggle", label: CloudflareSetupLogic.tokenFallbackTitle)
+            if setup.showToken {
+                FieldButton(title: "Create a token on Cloudflare", symbol: "arrow.up.right") { setup.openTokenPage() }
+                    .qaID("cf-create-token", label: "Create a token on Cloudflare")
+                tokenField
+            }
+        }
     }
 
     private var tokenField: some View {

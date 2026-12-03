@@ -5,12 +5,34 @@ A Cloud on Cloudflare keeps a team's comments and files in sync from a small pro
 ## Connect
 
 1. In Home, click **+** next to **Clouds**, choose **Cloudflare**.
-2. Click **Create a token on Cloudflare**. The page opens with the permissions filled in. Create the token and copy it.
-3. Paste it into Canvas. Canvas keeps it in your Mac's Keychain and uses it only to talk to `api.cloudflare.com`.
-4. Pick the account. Canvas shows the plan: Free, Paid, or unknown. If the account has no `workers.dev` name yet, choose one.
-5. Click **Install** and allow it in the dialog. Canvas uploads the Worker, turns on its `workers.dev` address (previews off, logs off), and makes this Mac the Cloud's owner. If it stops halfway, click Install again: it picks up where it stopped.
+2. Click **Connect Cloudflare**. Cloudflare's own sign-in page opens in your browser. Sign in if you need to, check the account, and click **Allow**. Then come back to Canvas.
+3. Pick the account. Canvas shows the plan: Free, Paid, or unknown. If the account has no `workers.dev` name yet, choose one.
+4. Click **Install** and allow it in the dialog. Canvas uploads the Worker, turns on its `workers.dev` address (previews off, logs off), and makes this Mac the Cloud's owner. If it stops halfway, click Install again: it picks up where it stopped.
 
-### What the token can do
+While Canvas waits for your browser you can click **Open the page again** or **Cancel**. If you close the page or click Deny, Canvas says so and you can connect again. The page waits 2 minutes for you.
+
+### How the sign-in works
+
+Canvas runs Cloudflare's own open-source command line tool, `wrangler`, which ships inside Canvas.app, and uses its sign-in (OAuth with PKCE, on Cloudflare's consent page). Canvas does not see your Cloudflare password.
+
+- wrangler runs with a private, temporary folder in Canvas's own data, so a wrangler login you have yourself (in `~/.wrangler` or `~/Library/Preferences/.wrangler`) is never read or changed.
+- When you click Allow, Canvas moves the sign-in (an access token, a refresh token and when it runs out) into your Mac's Keychain and deletes wrangler's file and folder. It is used only to talk to `api.cloudflare.com`.
+- The access token is short-lived. Before Update or Remove from Cloudflare, Canvas renews it through wrangler when it runs out within 5 minutes. If Cloudflare refuses the renewal, Canvas asks you to connect again.
+
+### What Canvas asks Cloudflare for
+
+| Permission (wrangler's name) | Why |
+|---|---|
+| `account:read`, `user:read` | List your accounts and check the sign-in |
+| `workers:write`, `workers_scripts:write` | Install, update and remove the Worker and its `workers.dev` address |
+| `challenge-widgets.write` | A bot check (Turnstile) on guest comments. If it is not granted, Canvas installs without it and the app-side caps still apply |
+| `offline_access` | Renew the sign-in without asking you again |
+
+The sign-in cannot read billing, so a Cloud connected this way shows the plan as unknown and Canvas uses the Paid wording. For a guaranteed $0, use a Free account.
+
+### Use an API token instead
+
+Under **Use an API token instead** the older way stays: click **Create a token on Cloudflare** (the page opens with the permissions filled in), create it, copy it and paste it into Canvas. Canvas keeps it in the Keychain.
 
 | Permission | Why | Needed |
 |---|---|---|
@@ -18,7 +40,7 @@ A Cloud on Cloudflare keeps a team's comments and files in sync from a small pro
 | Turnstile: Edit | A bot check on guest comments | no |
 | Billing: Read | Show whether the account is Free or Paid | no |
 
-Without Billing Read, Canvas cannot tell the plan and shows the Paid wording. After the install the token is only needed for Update and Remove from Cloudflare; editing and sharing never use it. You can delete it from the Keychain and paste a new one later.
+After the install the sign-in or token is only needed for Update and Remove from Cloudflare; editing and sharing never use it.
 
 ## Free or Paid
 
