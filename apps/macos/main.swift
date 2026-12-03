@@ -89,6 +89,8 @@ private let serverLock = NSLock()
 private var serverProc: Process?
 private var reusedServer: ServerCode.Health?
 private var stoppingServer = false
+/// The write end of the server's stdin, kept open while it runs (see startServer).
+private var serverSecretPipe: Pipe?
 /// Starts that did not bring the server up, in a row. After a few, the window says why instead of retrying silently.
 var serverFailures = 0
 var serverProblemShown = false
@@ -130,12 +132,20 @@ private func startServer() {
      FileManager.default.isExecutableFile(atPath: helper) { env["CANVAS_TUNNEL_BIN"] = helper }
   if env["CANVAS_IMAGE_PREVIEWS_BIN"] == nil, let helper = Bundle.main.resourceURL?.appendingPathComponent("canvas-image-previews").path,
      FileManager.default.isExecutableFile(atPath: helper) { env["CANVAS_IMAGE_PREVIEWS_BIN"] = helper }
+  // The per-launch approval secret goes to the server as the first line of its stdin, never in the environment or a
+  // file (src/native-confirm.ts reads it when CANVAS_SHELL_SECRET_STDIN is set). The pipe stays open for its life.
+  env["CANVAS_SHELL_SECRET_STDIN"] = "1"
   p.environment = env
+  let secretPipe = Pipe()
+  p.standardInput = secretPipe
   p.standardOutput = FileHandle.nullDevice
   if !FileManager.default.fileExists(atPath: serverLog.path) { FileManager.default.createFile(atPath: serverLog.path, contents: nil) }
   if let log = try? FileHandle(forWritingTo: serverLog) { log.seekToEndOfFile(); p.standardError = log } else { p.standardError = FileHandle.nullDevice }
   do {
     try p.run()
+    signal(SIGPIPE, SIG_IGN)
+    try? secretPipe.fileHandleForWriting.write(contentsOf: Data((ShellSecret.launch + "\n").utf8))
+    serverSecretPipe = secretPipe
     serverProc = p
     reusedServer = nil
   } catch {
@@ -260,7 +270,7 @@ DispatchQueue.global(qos: .userInitiated).async {
     let last = defaults.string(forKey: "canvas.lastFile")
     if FirstRun.marksWelcomed(lastFile: last, openFiles: model.openFiles, env: env) { defaults.set(true, forKey: FirstRun.key) }
     // Hosting was on when Canvas quit: the Cloud starts again.
-    MainActor.assumeIsolated { CloudAccount.shared.resumeHosting(model) }
+    MainActor.assumeIsolated { CloudflareSetupModel.cleanStalePending(); CloudAccount.shared.resumeHosting(model) }
     if let invite = pendingInvite { pendingInvite = nil; MainActor.assumeIsolated { openInvite(invite) } }
     if let l = pendingLink { pendingLink = nil; model.openLink(l) }
     else if let f = pendingFinderFile { pendingFinderFile = nil; model.open(f) }

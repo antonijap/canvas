@@ -229,6 +229,8 @@ final class BridgeClient {
       // block: quitting waits in a nested run loop for main queue callbacks, which never run inside a main queue block.
       Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in MainActor.assumeIsolated { Updater.shared.restartToUpdate() } }
       return ["restarting": true]
+    case "share.confirm":
+      return await confirmShare(args)
     case "activate":
       activate()
       return ["activated": true]
@@ -244,6 +246,32 @@ final class BridgeClient {
       #endif
       throw BridgeError(code: "unsupported", message: "shell has no op \(op)")
     }
+  }
+
+  /// The native approval (cloud/protocol-share.ts ApprovalRequest): Node asks, only this app answers. A request that
+  /// matches what the person just asked for in the Share popover or the Cloudflare sheet (same action and exact
+  /// parameters, under 30 s, used once) is allowed without a dialog; anything else shows Allow and Deny. The answer
+  /// carries the per-launch secret Node handed this process at start, and the hash of the parameters it was shown.
+  /// A hash that does not match the parameters is denied.
+  private func confirmShare(_ args: [String: Any]) async -> [String: Any] {
+    let id = args["id"] as? String ?? "", action = args["action"] as? String ?? ""
+    let params = args["params"] as? [String: Any] ?? [:], sent = args["paramsHash"] as? String ?? ""
+    func answer(_ allow: Bool) -> [String: Any] {
+      ["id": id, "action": action, "paramsHash": sent, "allow": allow, "shellSecret": ShellSecret.launch]
+    }
+    guard !id.isEmpty, !action.isEmpty, sent == ApprovalCanon.hash(action: action, params: params) else { return answer(false) }
+    if ShareIntents.consume(action: action, params: params) { return answer(true) }
+    activate()
+    // Over an open sheet (the Cloudflare setup sheet), the dialog goes on the sheet.
+    var parent: NSWindow = NSApp.keyWindow ?? window
+    while let sheet = parent.attachedSheet { parent = sheet }
+    let alert = NSAlert()
+    alert.messageText = ShareApprovalText.title(action)
+    alert.informativeText = ShareApprovalText.detail(params)
+    alert.addButton(withTitle: "Allow")
+    alert.addButton(withTitle: "Deny")
+    let response = await CloudAlert.response(alert, on: parent)
+    return answer(response == .alertFirstButtonReturn)
   }
 
   private func activate() {
