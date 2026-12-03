@@ -12,8 +12,8 @@ import type { FileRoom } from "./room.ts";
 import { RECEIPT_DAYS, DAY_MS } from "./room.ts";
 import { stateOf, type FileState } from "./state.ts";
 import { MemoryTree } from "./tree-memory.ts";
-import { sha256Hex } from "./sha256.ts";
-import { boardKey, versKey, manifestKey, gzipText, gunzipText, utf8, fromUtf8 } from "./objects.ts";
+import { sha256Hex, sha256HexAsync } from "./sha256.ts";
+import { boardKey, versKey, manifestKey, gzipBytes, gunzipText, utf8, fromUtf8 } from "./objects.ts";
 import { keptVersions } from "./versions.ts";
 import type { BlobRow, DocNode, Json, PageRow } from "./seam.ts";
 import type { FileServerMessage } from "./messages.ts";
@@ -45,9 +45,11 @@ export function buildSnapshot(room: FileRoom, opts: { label?: string; by?: strin
 /**
  * A board's JSON waits in SQL between steps 1 and 2, in pieces under SQLite's row cap, so a build holds one board in
  * memory at a time (actions may land while step 2 waits on the object store, so the text cannot be made again then).
+ * The pieces are UTF-8 bytes stored as BLOBs: a cut through a string could split a surrogate pair and change the text.
  */
-const STAGE_CHARS = 400_000;
+const STAGE_BYTES = 1_000_000;
 const stageTable = "CREATE TABLE IF NOT EXISTS snapshot_stage (seq INTEGER NOT NULL, key TEXT NOT NULL, part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (seq, key, part))";
+const stageView = (v: unknown) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v instanceof Uint8Array ? v : utf8(String(v)));
 
 async function buildLocked(room: FileRoom, opts: { label?: string; by?: string; pinned?: boolean }): Promise<number> {
   const { store, tree, objects, file } = room;
@@ -73,8 +75,9 @@ async function buildLocked(room: FileRoom, opts: { label?: string; by?: string; 
     const stage = (key: string, text: string) => {
       if (keys.includes(key)) return;
       keys.push(key);
-      for (let i = 0, part = 0; i < text.length || part === 0; i += STAGE_CHARS, part++)
-        store.sql.exec("INSERT INTO snapshot_stage (seq, key, part, text) VALUES (?, ?, ?, ?)", m.seq, key, part, text.slice(i, i + STAGE_CHARS));
+      const bytes = utf8(text);
+      for (let i = 0, part = 0; i < bytes.length || part === 0; i += STAGE_BYTES, part++)
+        store.sql.exec("INSERT INTO snapshot_stage (seq, key, part, text) VALUES (?, ?, ?, ?)", m.seq, key, part, bytes.slice(i, i + STAGE_BYTES).buffer);
     };
     // Only boards that changed are read and written again; the rest keep their object.
     const boards = tree.children(null).map((id) => {
@@ -107,9 +110,14 @@ async function buildLocked(room: FileRoom, opts: { label?: string; by?: string; 
   // Step 2: the objects, one at a time: read its staged pieces, compress, store, drop the pieces.
   let bytes = draft.text.length;
   for (const key of draft.keys) {
-    const parts = store.sql.exec<{ text: string }>("SELECT text FROM snapshot_stage WHERE seq = ? AND key = ? ORDER BY part", draft.seq, key).toArray();
-    const gz = await gzipText(parts.map((p) => p.text).join(""));
+    const parts = store.sql.exec<{ text: ArrayBuffer }>("SELECT text FROM snapshot_stage WHERE seq = ? AND key = ? ORDER BY part", draft.seq, key).toArray().map((p) => stageView(p.text));
+    const whole = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    for (let i = 0, at = 0; i < parts.length; at += parts[i].length, i++) whole.set(parts[i], at);
     parts.length = 0;
+    // The object is named by the hash of its text: what was staged must hash the same before it is stored.
+    const named = /\/([0-9a-f]{64})\.json\.gz$/.exec(key)?.[1];
+    if (named && await sha256HexAsync(whole) !== named) throw new Error(`${key} changed while staged`);
+    const gz = await gzipBytes(whole);
     bytes += gz.length;
     await objects.putIfAbsent(key, gz);
     store.sql.exec("DELETE FROM snapshot_stage WHERE seq = ? AND key = ?", draft.seq, key);

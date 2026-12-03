@@ -55,6 +55,7 @@ async function pipe(bytes: Uint8Array, stream: CompressionStream | Decompression
   const out=new Uint8Array(length);let at=0;for(const c of chunks){out.set(c,at);at+=c.length;}return out;
 }
 export const gzipText = (s: string) => pipe(enc.encode(s), new CompressionStream("gzip"));
+export const gzipBytes = (b: Uint8Array) => pipe(b, new CompressionStream("gzip"));
 export const gunzipText = async (b: Uint8Array, limit = 32 * 1024 * 1024) => dec.decode(await pipe(b, new DecompressionStream("gzip"), limit));
 export const utf8 = (s: string) => enc.encode(s);
 export const fromUtf8 = (b: Uint8Array) => dec.decode(b);

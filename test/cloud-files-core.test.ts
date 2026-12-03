@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { memoryRoom } from "../cloud/core/files/memory.ts";
 import { FileRoom, type Conn } from "../cloud/core/files/room.ts";
-import { buildSnapshot, compact, restoreVersion } from "../cloud/core/files/snapshots.ts";
+import { buildSnapshot, compact, restoreVersion, manifestAt, treeFromManifest } from "../cloud/core/files/snapshots.ts";
 import { keyBetween, keyAt, evenKeys, MAX_KEY, isKey } from "../cloud/core/files/positions.ts";
 import { transformSplice } from "../cloud/core/files/text.ts";
 import { sha256Hex } from "../cloud/core/files/sha256.ts";
@@ -507,4 +507,15 @@ test("legacy hello accepts plain files and rejects whiteboard contents or replay
   const afterRemoval = room.hello(anna, { ...hello, pending: [] })[0];
   assert.equal(afterRemoval.type, "welcome");
   if (afterRemoval.type === "welcome") assert.equal(afterRemoval.snapshot?.seq, room.meta().seq);
+});
+
+test("snapshots: a board whose text has an emoji across a staging boundary reads back whole and matches its hash", async () => {
+  const room = seeded();
+  const smiles = "\u{1F600}".repeat(220_000);
+  ok(one(room, anna, [{ k: "insert", parent: null, after: null, node: { id: "u1", type: "frame", name: "U", note: smiles } }]));
+  ok(one(room, anna, [{ k: "insert", parent: null, after: null, node: { id: "u2", type: "frame", name: "U2", note: smiles } }]));
+  const seq = await buildSnapshot(room);
+  const { tree } = await treeFromManifest(room.objects, (await manifestAt(room, seq))!);
+  assert.equal((tree.subtree("u1") as { note: string }).note, smiles);
+  assert.equal((tree.subtree("u2") as { note: string }).note, smiles);
 });
