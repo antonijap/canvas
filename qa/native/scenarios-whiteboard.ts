@@ -47,6 +47,7 @@ sc("vote", "Vote and timer palette controls and panels fit at 720 pt", { covers:
     await t.click(center(timer));
     await panel("[data-timer-sheet]");
     await click('[data-standalone-duration="300000"]');
+    await click("[data-timer-start]");
     await panel("[data-timer-bar]");
     await t.shot(path.resolve("qa/out/native/timer-bar-720.png"));
     await click("[data-timer-stop]");
@@ -291,7 +292,7 @@ sc("vote", "Cloud vote reveals a viewer's ballot only after the owner ends it, a
     await t.key("Escape");
     await t.key("t", ["shift"]);
     await t.waitJs('document.querySelector("[data-timer-sheet]:not([hidden])")', "Shift+T opens the timer sheet");
-    await t.js('document.querySelector(\'[data-standalone-duration="300000"]\').click()');
+    await t.js('document.querySelector(\'[data-standalone-duration="300000"]\').click(); document.querySelector("[data-timer-start]").click()');
     await ben.waitJs('document.querySelector("[data-timer-bar] [data-timer-countdown]")?.textContent', "viewer sees the standalone countdown");
     t.eq(await ben.js(`return document.querySelectorAll(${JSON.stringify(viewerTimerControls)}).length`), 0, "viewer cannot control the timer");
     const beforeJump = await ben.js<string>('return document.querySelector("[data-timer-countdown]").textContent');

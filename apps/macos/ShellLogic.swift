@@ -1500,7 +1500,7 @@ enum DrawTool: String, CaseIterable {
         case .text: return "textformat"
         case .sticky: return "note"
         case .sticker: return "face.smiling"
-        case .vote: return "checkmark.square"
+        case .vote: return "hand.raised"
         case .timer: return "timer"
         }
     }

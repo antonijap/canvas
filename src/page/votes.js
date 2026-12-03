@@ -1,16 +1,21 @@
 import { colorOf } from "./comments-logic.js";
 import { button, el, icon, rememberWhiteboardSetting, whiteboardSetting } from "./whiteboard.js";
 import { timerDial } from "./timer-dial.js";
-import { STICKY_COLORS, WHITEBOARD_PAINT } from "./whiteboard-model.js";
+import { WHITEBOARD_PAINT } from "./whiteboard-model.js";
 
 const NIL_DOC = "00000000-0000-4000-8000-000000000000";
-const VOTE_ICON = icon("M4 21h16M6 21V7h12v14m-9-8 2 2 4-4");
-const FOR_ICON = icon("m5 12 4 4L19 6");
-const AGAINST_ICON = icon("M18 6 6 18M6 6l12 12");
-const HIDE_ICON = icon("m3 3 18 18M10 10a3 3 0 0 0 4 4m-2-5a3 3 0 0 1 3 3M10.6 5.1c.5-.1.9-.1 1.4-.1 5 0 8.3 4.7 10 7a16 16 0 0 1-3.2 3.5M6.2 6.2A21 21 0 0 0 2 12c1.7 2.3 5 7 10 7a9 9 0 0 0 4.2-1.2");
-const ANONYMOUS_ICON = icon("M3 21v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1zM12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm4-1a2.5 2.5 0 1 1 4 2c-1 .6-1.5 1-1.5 2m0 3h.01");
+const VOTE_ICON = icon("M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15");
+const TIMER_ICON = icon("M10 2h4M12 14l3-3M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z");
+const FOR_ICON = icon("M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z");
+const AGAINST_ICON = icon("M17 14V2M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z");
+const CHECK_ICON = icon("m5 12 4 4L19 6");
+const MINUS_ICON = icon("M5 12h14");
+const PLUS_ICON = icon("M5 12h14m-7-7v14");
 const PAUSE_ICON = icon("M9 5v14m6-14v14");
 const RESUME_ICON = icon("M8 5l11 7-11 7Z");
+const STOP_ICON = icon("M18 6 6 18M6 6l12 12");
+const SOUND_ICON = icon("M11 5 6 9H2v6h4l5 4V5ZM15.5 8.5a5 5 0 0 1 0 7");
+const MUTED_ICON = icon("M11 5 6 9H2v6h4l5 4V5ZM22 9l-6 6M16 9l6 6");
 const COMPLETE_ICON = icon("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM8 12l3 3 5-6");
 const DURATIONS = [["0", "Off"], ["180000", "3m"], ["300000", "5m"], ["600000", "10m"]];
 const TIMER_SETTING = "timer-duration";
@@ -57,19 +62,30 @@ function segments(label, options, changed, key) {
   for (const [value, text] of options) {
     const b = control(text, () => select(value));
     b.value = value;
+    b.dataset.timeOption = "";
     if (key) b.dataset[key] = value;
     group.append(b);
   }
   return { group, select };
 }
 
-function toggle(label, key, glyph, changed) {
-  const set = value => b.setAttribute("aria-pressed", String(value));
-  const checked = () => b.getAttribute("aria-pressed") === "true";
-  const b = button(label, "vote-toggle", () => { set(!checked()); changed?.(); });
+// A settings row that turns on and off: its label on the left and a check on the right while it is on.
+function toggle(label, key, changed) {
+  const set = value => b.setAttribute("aria-checked", String(value));
+  const checked = () => b.getAttribute("aria-checked") === "true";
+  const b = button(label, "vote-check", () => { set(!checked()); changed?.(); });
+  b.setAttribute("role", "checkbox");
+  b.removeAttribute("title");
   b.dataset[key] = "";
-  b.innerHTML = glyph;
+  b.append(el("span", "vote-check-label", label));
+  b.insertAdjacentHTML("beforeend", CHECK_ICON);
   return { b, set, checked };
+}
+
+function row(label, control) {
+  const item = el("div", "vote-row");
+  item.append(el("span", "", label), control);
+  return item;
 }
 
 function start(host) {
@@ -84,10 +100,11 @@ function start(host) {
   const castCandidate = against => {
     const b = button(against ? "Vote against" : "Vote for", "vote-choice", () => castAt({ id: hovered, vote: current()?.id }, against));
     b.innerHTML = against ? AGAINST_ICON : FOR_ICON;
+    b.setAttribute("aria-pressed", "false");
     return b;
   };
-  const againstButton = castCandidate(true);
-  candidate.append(castCandidate(false), againstButton);
+  const forButton = castCandidate(false), againstButton = castCandidate(true);
+  candidate.append(forButton, againstButton);
   candidate.hidden = true;
   layer.append(marks, candidate);
 
@@ -97,39 +114,42 @@ function start(host) {
   let draft = null;
   const each = el("output", "vote-each");
   const less = button("Fewer votes", "vote-step", () => step(-1));
-  less.innerHTML = icon("M5 12h14");
+  less.innerHTML = MINUS_ICON;
   const more = button("More votes", "vote-step", () => step(1));
-  more.innerHTML = icon("M5 12h14m-7-7v14");
-  const dots = el("div", "vote-stepper-dots");
-  dots.setAttribute("aria-hidden", "true");
+  more.innerHTML = PLUS_ICON;
   const stepper = el("div", "vote-stepper");
-  stepper.append(less, dots, more);
+  stepper.append(less, each, more);
   const voteDurations = segments("Timer", DURATIONS, value => { draft.timerMs = Number(value); }, "timerDuration");
   const timerNotice = el("p", "vote-muted");
   timerNotice.hidden = true;
-  const hidden = toggle("Hide votes until the end", "voteHidden", HIDE_ICON);
-  const anonymous = toggle("Anonymous results", "voteAnonymous", ANONYMOUS_ICON, paintSheetPeople);
-  const settings = el("div", "vote-settings");
-  const privacy = el("div", "vote-privacy-options");
-  privacy.append(hidden.b, anonymous.b);
-  settings.append(voteDurations.group, privacy);
-  const startVote = control("Start vote", submitStart, "voteStart", true);
+  const hidden = toggle("Hide votes until the end", "voteHidden");
+  const anonymous = toggle("Anonymous", "voteAnonymous", paintSheetPeople);
+  const startVote = control("Start", submitStart, "voteStart", true);
+  const sheetActions = el("div", "vote-actions");
+  sheetActions.append(control("Cancel", () => closeSheet(), "voteCancel"), startVote);
   const sheetPeople = el("div", "vote-sheet-people");
-  sheet.append(stepper, each, settings, timerNotice, startVote, sheetPeople);
+  sheet.append(heading("Start a vote"), row("Votes each", stepper), row("Time", voteDurations.group), el("hr", "vote-divider"),
+    hidden.b, anonymous.b, timerNotice, sheetPeople, sheetActions);
   layer.append(sheet);
 
   const timerSheet = panel("vote-sheet timer-sheet", "Start a timer");
   timerSheet.dataset.timerSheet = "";
   timerSheet.setAttribute("role", "dialog");
-  const dial = timerDial(async (ms) => {
+  async function startTimer(ms) {
     if (await send({ kind: "timer.set", standalone: true, action: "start", vote: crypto.randomUUID(), ms })) {
       rememberWhiteboardSetting(TIMER_SETTING, ms);
       closeTimerSheet();
     }
-  });
-  const timerLayout = el("div", "timer-dial-layout");
-  timerLayout.append(dial.face, ...dial.presets);
-  timerSheet.append(timerLayout);
+  }
+  const dial = timerDial(startTimer);
+  const timerPresets = el("div", "vote-segments timer-presets");
+  timerPresets.setAttribute("role", "group");
+  timerPresets.setAttribute("aria-label", "Duration");
+  timerPresets.append(...dial.presets);
+  const startTimerButton = control("Start", () => startTimer(dial.value()), "timerStart", true);
+  const timerActions = el("div", "vote-actions");
+  timerActions.append(control("Cancel", () => closeTimerSheet(), "timerCancel"), startTimerButton);
+  timerSheet.append(heading("Timer", TIMER_ICON), dial.face, timerPresets, timerActions);
   layer.append(timerSheet);
 
   const bar = panel("vote-bar", "Voting");
@@ -169,9 +189,8 @@ function start(host) {
   function step(delta) {
     if (!draft) return;
     draft.perPerson = Math.max(1, Math.min(10, draft.perPerson + delta));
-    each.value = `${draft.perPerson} ${draft.perPerson === 1 ? "vote" : "votes"} each`;
-    dots.style.setProperty("--vote-allowance", draft.perPerson);
-    dots.replaceChildren(...Array.from({ length: draft.perPerson + 1 }, () => el("span")));
+    each.value = String(draft.perPerson);
+    each.setAttribute("aria-label", `${draft.perPerson} ${draft.perPerson === 1 ? "vote" : "votes"} each`);
     less.disabled = draft.perPerson === 1;
     more.disabled = draft.perPerson === 10;
   }
@@ -311,7 +330,7 @@ function start(host) {
     if (busy) return false;
     busy = true;
     loading++;
-    startVote.disabled = true;
+    startVote.disabled = startTimerButton.disabled = true;
     dial.setDisabled(true);
     try {
       const r = await fetch(path, {
@@ -332,7 +351,7 @@ function start(host) {
       return false;
     } finally {
       busy = false;
-      startVote.disabled = false;
+      startVote.disabled = startTimerButton.disabled = false;
       dial.setDisabled(false);
       void load();
     }
@@ -372,30 +391,36 @@ function start(host) {
     else host.chime?.();
   }
 
+  function iconControl(label, glyph, action, key) {
+    const b = control(label, action, key);
+    b.classList.add("timer-icon-button");
+    b.innerHTML = glyph;
+    return b;
+  }
+
   function muteControl() {
-    const mute = control(muted ? "Unmute" : "Mute", () => {
+    const paintMute = b => {
+      b.innerHTML = muted ? MUTED_ICON : SOUND_ICON;
+      b.setAttribute("aria-label", muted ? "Unmute timer sound" : "Mute timer sound");
+      b.title = muted ? "Unmute" : "Mute";
+    };
+    const mute = iconControl("Mute", SOUND_ICON, () => {
       muted = !muted;
       localStorage.setItem(MUTE_KEY, muted ? "1" : "0");
-      for (const button of layer.querySelectorAll("[data-timer-mute]")) {
-        button.textContent = muted ? "Unmute" : "Mute";
-        button.setAttribute("aria-label", muted ? "Unmute timer sound" : "Mute timer sound");
-      }
+      for (const b of layer.querySelectorAll("[data-timer-mute]")) paintMute(b);
     }, "timerMute");
-    mute.setAttribute("aria-label", muted ? "Unmute timer sound" : "Mute timer sound");
+    paintMute(mute);
     return mute;
   }
 
   function timerControls(timer, vote, standalone) {
     const change = action => send({ kind: "timer.set", vote, ...(standalone && { standalone }), action });
     const paused = !!timer.pausedAt;
-    const pause = control(paused ? "Resume" : "Pause", () => change(paused ? "resume" : "pause"), paused ? "timerResume" : "timerPause");
-    pause.classList.add("timer-icon-button");
-    pause.innerHTML = paused ? RESUME_ICON : PAUSE_ICON;
     const controls = [
-      pause,
+      iconControl(paused ? "Resume" : "Pause", paused ? RESUME_ICON : PAUSE_ICON, () => change(paused ? "resume" : "pause"), paused ? "timerResume" : "timerPause"),
       control("+1 min", () => change("extend"), "timerExtend"),
     ];
-    if (standalone) controls.push(control("Stop", () => change("stop"), "timerStop"));
+    if (standalone) controls.push(iconControl("Stop", STOP_ICON, () => change("stop"), "timerStop"));
     return controls;
   }
 
@@ -486,18 +511,20 @@ function start(host) {
 
   function paintBar(v) {
     bar.replaceChildren();
+    bar.removeAttribute("title");
     bar.hidden = !v;
     if (!v) return;
     if (v.state === "active") {
       const remaining = v.perPerson - v.mine;
-      const dots = el("span", "vote-budget");
-      dots.setAttribute("aria-label", `${remaining} votes left`);
-      for (let i = 0; i < v.perPerson; i++) dots.append(el("span", i < remaining ? "available" : ""));
+      const budget = el("span", "vote-budget", `${remaining} of ${v.perPerson} left`);
+      budget.setAttribute("aria-label", `${remaining} votes left`);
       const status = el("span", "vote-muted");
-      status.dataset.prompt = v.on === "stickies" ? "Click a sticky to vote" : "Click an object to vote";
+      status.dataset.prompt = "";
+      status.hidden = true;
+      bar.title = v.on === "stickies" ? "Click a sticky to vote" : "Click an object to vote";
+      bar.append(heading("Voting"), budget);
       if (v.timer?.endsAt || v.timer?.pausedAt) bar.append(countdown(v.id, v.timer, status, true));
-      else { bar.append(heading("Voting")); status.textContent = status.dataset.prompt; }
-      bar.append(status, dots);
+      bar.append(status);
       if (v.people?.length) bar.append(avatars(v.people, true));
       if (v.done > (v.people?.filter(p => p.done).length ?? 0)) bar.append(el("span", "vote-muted", `${v.done} done`));
       if (!canVote) bar.append(el("span", "vote-muted", message));
@@ -544,15 +571,20 @@ function start(host) {
       el("p", "vote-muted", v.anonymous ? "Anonymous, counts only" : (v.scopeName || (v.voters ? `${voteTotal(v.total)} from ${v.voters} ${v.voters === 1 ? "person" : "people"}` : voteTotal(v.total)))));
     const list = el("ol", "vote-result-list");
     const showAgainst = v.results.some(row => row.against > 0);
+    const top = Math.max(0, ...v.results.map(row => row.count - row.against));
     for (const row of v.results) {
-      const item = el("li", "vote-result-row" + (row.rank === 1 ? " vote-winner" : ""));
+      const net = row.count - row.against;
+      const item = el("li", "vote-result-row" + (row.rank === 1 ? " vote-winner" : "") + (net < 0 ? " vote-result-negative" : ""));
+      // Like a poll: a grey bar behind the row, as long as its net score against the leader's. Net negative rows get none.
+      if (net > 0 && top > 0) {
+        const share = el("span", "vote-result-share");
+        share.style.width = `${net / top * 100}%`;
+        item.append(share);
+      }
       const label = el("span", "vote-result-label", row.name);
       label.title = row.name;
-      const swatch = el("span", "vote-result-swatch");
-      if (Object.hasOwn(STICKY_COLORS, row.color)) swatch.style.setProperty("--vote-swatch", STICKY_COLORS[row.color]);
       const voters = avatars(row.names.map(name => ({ name })));
-      item.append(el("span", "vote-muted", String(row.rank)), swatch, label, voters,
-        el("strong", "", showAgainst ? splitCounts(row) : String(row.count)));
+      item.append(label, voters, el("strong", "", showAgainst ? splitCounts(row) : String(row.count)));
       list.append(item);
     }
     if (list.childElementCount) results.append(list);
@@ -568,48 +600,65 @@ function start(host) {
     marks.replaceChildren();
     anchored = [];
     if (!v) return;
-    const byLayer = new Map();
-    const groupFor = layerId => {
-      if (!byLayer.has(layerId)) {
-        const group = el("div", v.state === "active" ? "vote-dots" : "vote-count");
-        byLayer.set(layerId, group);
-        marks.append(group);
-        anchored.push({ layer: layerId, group, count: v.state === "ended" });
+    // One small white pill per layer at its top right corner: a filled thumb and the votes for, then a muted outline
+    // thumb and the votes against. While a vote runs, the pill holding your votes is a button that takes one back.
+    const fill = (group, count, against, showFor = true) => {
+      if (count || showFor) {
+        group.insertAdjacentHTML("beforeend", FOR_ICON);
+        group.lastElementChild.classList.add("vote-for-icon");
+        group.append(el("span", "", String(count)));
       }
-      return byLayer.get(layerId);
+      if (against) {
+        const part = el("span", "vote-against-count");
+        part.dataset.voteAgainstCount = "";
+        part.innerHTML = AGAINST_ICON;
+        part.append(document.createTextNode(String(against)));
+        group.append(part);
+      }
     };
-    const paintDot = (mark, against) => {
-      mark.classList.toggle("vote-against", !!against);
-      mark.innerHTML = against ? AGAINST_ICON : FOR_ICON;
-      return mark;
+    const place = (layerId, group) => {
+      marks.append(group);
+      anchored.push({ layer: layerId, group });
     };
     if (v.state === "ended") {
       for (const row of v.results) {
-        const group = groupFor(row.layer);
+        const group = el("div", "vote-count");
         group.dataset.voteCount = "";
         group.setAttribute("aria-label", row.against ? splitCounts(row) : voteTotal(row.count));
         if (row.rank === 1) group.classList.add("vote-primary");
-        group.innerHTML = VOTE_ICON;
-        group.append(document.createTextNode(String(row.count)));
-        if (row.against) {
-          const count = el("span", "vote-against-count");
-          count.dataset.voteAgainstCount = "";
-          count.innerHTML = AGAINST_ICON;
-          count.append(document.createTextNode(String(row.against)));
-          group.append(count);
-        }
+        fill(group, row.count, row.against, row.count > 0 || !row.against);
+        place(row.layer, group);
       }
     } else {
+      const tallies = new Map();
+      const tally = layerId => {
+        if (!tallies.has(layerId)) tallies.set(layerId, { count: 0, against: 0, own: [], names: [] });
+        return tallies.get(layerId);
+      };
       for (const { layer, count, against } of v.peerTotals ?? []) {
-        const group = groupFor(layer);
-        for (let i = 0; i < Math.min(count, 10); i++) group.append(paintDot(el("span", "vote-dot vote-peer"), false));
-        for (let i = 0; i < Math.min(against, 10); i++) group.append(paintDot(el("span", "vote-dot vote-peer"), true));
+        const t = tally(layer);
+        t.count += count;
+        t.against += against;
       }
       for (const ballot of v.ballots) {
-        const mark = ballot.own ? button("Remove your vote", "vote-dot", () => send({ kind: "vote.retract", vote: v.id, ballot: ballot.id })) : el("span", "vote-dot vote-peer");
-        mark.dataset.voteMark = "";
-        if (ballot.name && !ballot.own) mark.title = ballot.name;
-        groupFor(ballot.layer).append(paintDot(mark, ballot.against));
+        const t = tally(ballot.layer);
+        if (ballot.against) t.against++;
+        else t.count++;
+        if (ballot.own) t.own.push(ballot);
+        else if (ballot.name) t.names.push(ballot.name);
+      }
+      for (const [layerId, t] of tallies) {
+        const last = t.own.at(-1);
+        const group = last
+          ? button("Remove your vote", "vote-count vote-live", () => send({ kind: "vote.retract", vote: v.id, ballot: last.id }))
+          : el("div", "vote-count vote-live");
+        if (last) {
+          group.dataset.voteMark = "";
+          group.dataset.voteMine = String(t.own.length);
+          group.classList.toggle("vote-against", !!last.against);
+        } else if (t.names.length) group.title = t.names.join(", ");
+        fill(group, t.count, t.against, t.count > 0 || !t.against);
+        place(layerId, group);
       }
     }
     positionMarks();
@@ -621,15 +670,18 @@ function start(host) {
     const v = current();
     const hover = canVote && !host.hand && v?.state === "active" && (v.mine < v.perPerson || v.ballots.some(b => b.own && b.layer === hovered)) && hovered && host.worldRectOf(hovered);
     candidate.hidden = !hover;
-    if (hover) candidate.style.transform = `translate(${x + (hover.x + hover.w) * z - 8}px,${y + hover.y * z}px)`;
+    if (hover) {
+      const own = v.ballots.filter(b => b.own && b.layer === hovered);
+      forButton.setAttribute("aria-pressed", String(own.some(b => !b.against)));
+      againstButton.setAttribute("aria-pressed", String(own.some(b => b.against)));
+      // Hangs from the layer's bottom right edge, overlapping it by 4 px, so it never sits over the layer's middle.
+      candidate.style.transform = `translate(${x + (hover.x + hover.w) * z}px,${y + (hover.y + hover.h) * z - 4}px)`;
+    }
     for (const badge of anchored) {
       const r = host.worldRectOf(badge.layer);
       badge.group.hidden = !r;
       if (!r) continue;
-      const sx = x + r.x * z, sy = y + r.y * z;
-      const left = badge.count ? sx + r.w * z - 8 : sx + 7;
-      const top = badge.count ? sy - 10 : sy + r.h * z - (host.layerInfo(badge.layer)?.type === "sticky" ? 61 : 22);
-      const position = `translate(${left}px,${Math.max(sy + (badge.count ? -10 : 2), top)}px)`;
+      const position = `translate(${x + (r.x + r.w) * z + 6}px,${y + r.y * z - 12}px)`;
       if (badge.group.style.transform !== position) badge.group.style.transform = position;
     }
   }

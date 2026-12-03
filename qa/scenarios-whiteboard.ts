@@ -209,7 +209,10 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
     await t.io.move(at.x, at.y);
     await t.io.click(at.x, at.y);
   };
-  t.eq(await t.ev('document.querySelector(".vote-sheet output").textContent'), "3 votes each", "default vote allowance");
+  t.eq(await t.ev('document.querySelector(".vote-sheet output").textContent'), "3", "default vote allowance");
+  t.eq(await t.ev('[...document.querySelectorAll("[data-time-option]")].map(b => b.textContent).join(" ")'), "Off 3m 5m 10m", "the time segments");
+  t.eq(await t.ev('document.querySelector("[data-vote-hidden]").getAttribute("aria-checked")'), "true", "votes stay hidden until the end by default");
+  t.ok(await t.ev('!!document.querySelector("[data-vote-cancel]")?.offsetWidth'), "the sheet has Cancel");
   fs.writeFileSync("qa/out/vote-start.png", await t.shot());
   await click("[data-vote-start]");
   await t.waitFor('document.querySelector("[data-vote-end]")?.offsetWidth', "vote started");
@@ -227,10 +230,12 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
   await t.waitFor('!document.querySelector("[data-vote-mark]")', "my dot removed");
   await t.io.move(target.x, target.y);
   await click('[aria-label="Vote for"]');
-  await t.waitFor('document.querySelector("[data-vote-mark]:not(.vote-against) svg")', "the check button casts a check dot");
+  await t.waitFor('document.querySelector("[data-vote-mark]:not(.vote-against) svg")', "the for button marks the layer");
+  await t.io.move(target.x, target.y);
+  await t.waitFor('document.querySelector(\'[aria-label="Vote for"]\')?.getAttribute("aria-pressed") === "true"', "the pressed choice turns grey");
   await t.io.move(target.x, target.y);
   await click('[aria-label="Vote against"]');
-  await t.waitFor('document.querySelector("[data-vote-mark].vote-against svg")', "the X button casts an X dot");
+  await t.waitFor('document.querySelector("[data-vote-mark].vote-against svg")', "the against button marks the layer");
   t.eq(await t.ev('document.querySelectorAll("[data-vote-mark]").length'), 1, "the X replaces my check on the same object");
   t.eq(await t.ev('document.querySelector(".vote-budget").getAttribute("aria-label")'), "2 votes left", "switching a vote costs no extra vote");
   fs.writeFileSync("qa/out/vote-active.png", await t.shot());
@@ -247,6 +252,7 @@ sc("vote", "Vote on objects, reveal results and undo the conclusion", { covers: 
   t.eq(badge.border, "0px", "the result badge has no border");
   await t.waitFor('document.querySelector("[data-vote-results]:not([hidden])")?.textContent.includes("Results")', "results panel");
   t.eq(await t.ev('document.querySelector(".vote-result-row strong")?.textContent'), "0 for, 1 against", "the result row shows both counts");
+  t.ok(await t.ev('document.querySelector(".vote-result-row").classList.contains("vote-result-negative") && !document.querySelector(".vote-result-row .vote-result-share")'), "a net negative row is muted with no bar");
   t.eq(await t.ev('document.querySelectorAll(".vote-winner, [data-vote-count].vote-primary").length'), 0, "a negative score has no winner");
   await t.waitFor('document.querySelector(".vote-avatar")?.title === "Anna"', "the name from Settings");
   fs.writeFileSync("qa/out/vote-reveal.png", await t.shot());
@@ -292,13 +298,13 @@ sc("vote", "Layers still move by dragging while a vote is running, before and af
   c = await t.center("r_free");
   for (let i = 1; i <= 3; i++) {
     await t.io.click(c.x, c.y);
-    await t.waitFor(`document.querySelectorAll("[data-vote-mark]").length === ${i}`, `vote ${i}`);
+    await t.waitFor(`document.querySelector("[data-vote-mark]")?.dataset.voteMine === "${i}"`, `vote ${i}`);
   }
   const x1 = t.node("r_free")!.x;
   await t.io.drag(c.x, c.y, c.x - 50, c.y + 30);
   await t.flush();
   t.ok(t.node("r_free")!.x !== x1, "with every vote used, a drag still moves the layer");
-  t.eq(await t.ev('document.querySelectorAll("[data-vote-mark]").length'), 3, "the drag leaves the votes as they were");
+  t.eq(await t.ev('document.querySelector("[data-vote-mark]")?.dataset.voteMine'), "3", "the drag leaves the votes as they were");
 });
 
 sc("sticky", "Sticky click, live edit, Tab and undo", { covers: ["sticky:create", "sticky:edit", "sticky:next", "sticky:undo"], skip: { visual: "Checks the drawn text and note bounds with the engine." } }, async (t: T) => {
@@ -496,19 +502,15 @@ sc("timer", "Standalone timer pauses, extends, resumes and ends", {
   await t.io.click(30, 200);
   t.ok(await t.ev(`!${open} && ${stopped}`), "click outside dismisses without starting");
   await t.io.key("t", { shift: true });
-  const r = await t.ev<{ x: number; y: number; width: number; height: number }>(
-    `document.querySelector(${JSON.stringify(dial)}).getBoundingClientRect().toJSON()`);
-  await t.io.move(r.x + r.width * .9, r.y + r.height / 2);
-  await t.io.down();
-  await t.io.move(r.x + r.width / 2, r.y + r.height * .9, 4, 1);
-  t.eq(await t.ev(value), "5:00", "drag previews the snapped duration");
-  t.ok(await t.ev(stopped), "drag waits for release");
-  await t.io.up();
-  await t.waitFor('document.querySelector("[data-timer-pause]")', "drag starts a timer on release");
-  await t.ev('document.querySelector("[data-timer-stop]").click()');
-  await t.waitFor(stopped, "drag timer stops");
+  await t.ev('document.querySelector(\'[data-standalone-duration="180000"]\').click()');
+  t.eq(await t.ev(value), "3:00", "a preset picks the duration");
+  t.ok(await t.ev(stopped), "a preset waits for Start");
+  t.eq(await t.ev('document.querySelector(\'[data-standalone-duration="180000"]\').getAttribute("aria-pressed")'), "true", "the picked preset is pressed");
+  await t.ev('document.querySelector("[data-timer-cancel]").click()');
+  t.ok(await t.ev(`!${open} && ${stopped}`), "Cancel closes without starting");
   await t.io.key("t", { shift: true });
   await t.ev('document.querySelector(\'[data-standalone-duration="180000"]\').click()');
+  await t.ev('document.querySelector("[data-timer-start]").click()');
   await t.waitFor('document.querySelector("[data-timer-pause]")', "running timer");
   await t.ev('window.qaRealNow = Date.now; Date.now = () => window.qaRealNow() + 3600000');
   try {
