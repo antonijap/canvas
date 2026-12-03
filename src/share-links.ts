@@ -161,12 +161,19 @@ export async function publish(body: Record<string, any>, d: ShareDeps) {
     const { v } = await d.call(c.cloud, "POST", `/v1/shares/${share.id}/versions`, { boards: rendered.manifest });
     for (const [n, png] of rendered.pngs.entries()) await d.call(c.cloud, "PUT", `/v1/shares/${share.id}/versions/${v}/boards/${n}`, new Uint8Array(png));
     await d.call(c.cloud, "PUT", `/v1/shares/${share.id}/versions/${v}/layers`, rendered.layers);
+    // What narrows a live link (a password, a narrower mode, comments off) lands before the new boards go live, so a
+    // link holder never sees them under the old access, and a failure leaves the previous version and access as they were.
+    const live = share.liveVersion != null;
+    const early = live && (password || rank[want.mode] < rank[share.mode] || (share.comments && !comments));
+    if (early) await d.call(c.cloud, "PATCH", `/v1/shares/${share.id}`, { mode: want.mode, ...(password ? { password } : {}), comments });
     const done = await d.call(c.cloud, "POST", `/v1/shares/${share.id}/versions/${v}/commit`, { expect: share.liveVersion ?? null });
     const info = (done?.share ?? done ?? share) as ShareInfo;
-    if (info.mode !== want.mode || (password && pwAccount) || info.comments !== comments || want.expiresDays !== undefined) {
-      await d.call(c.cloud, "PATCH", `/v1/shares/${share.id}`, { mode: want.mode, ...(password ? { password } : {}), comments, ...(want.expiresDays !== undefined ? { expiresDays: want.expiresDays } : {}) });
-      if (password && pwAccount?.startsWith("share-pw:pending:")) await d.dropPassword(pwAccount);
+    if (!early && (info.mode !== want.mode || (password && pwAccount) || info.comments !== comments) || want.expiresDays !== undefined) {
+      await d.call(c.cloud, "PATCH", `/v1/shares/${share.id}`, {
+        ...(early ? {} : { mode: want.mode, ...(password ? { password } : {}), comments }), ...(want.expiresDays !== undefined ? { expiresDays: want.expiresDays } : {}),
+      });
     }
+    if (password && pwAccount?.startsWith("share-pw:pending:")) await d.dropPassword(pwAccount);
     return { url: urlOf(c, share), mode: want.mode, version: v as number, ...(rendered.warnings.length ? { warnings: rendered.warnings } : {}) };
   } catch (e) { return refusal(e); }
 }
@@ -187,8 +194,10 @@ export async function access(body: Record<string, any>, d: ShareDeps) {
     password = account ? await d.password(account) : null;
     if (!password) throw new ShareError(400, "invalid", "Type a password in the app first.");
   }
+  // Any expiry past the stored one is an extension and asks, so renewals cannot keep a link alive without the app.
+  const until = share.expiresAt === null ? null : Date.parse(share.expiresAt);
   const widens = rank[mode] > rank[share.mode] || (comments && !share.comments)
-    || (want.expiresDays !== undefined && share.expiresAt !== null && (expiresDays === null || expiresDays === 30));
+    || (want.expiresDays !== undefined && until !== null && (expiresDays === null || Date.now() + expiresDays * 86_400_000 > until));
   if (widens || password) {
     const boards = d.boards(c.docFile).map((b) => b.id);
     await approve(password ? "set-password" : "access-widen", paramsFor(c, mode, boards, expiresDays, comments), d);

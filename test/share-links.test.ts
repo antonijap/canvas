@@ -176,3 +176,34 @@ test("POSTs need x-canvas and JSON; GET state works without", async () => {
     assert.equal(bad.status, 400);
   } finally { s.close(); }
 });
+
+test("access: any later expiry than the stored one asks the app, even a 7-day renewal of a link ending tomorrow", async () => {
+  const f = fake({ shares: [existing({ expiresAt: new Date(Date.now() + 86_400_000).toISOString() })] });
+  await access({ file: FILE, expiresDays: 7 }, f.deps);
+  assert.deepEqual(f.confirms.map((c) => c.action), ["access-widen"]);
+});
+
+test("access: an earlier expiry than the stored one needs no approval", async () => {
+  const f = fake({ shares: [existing({ expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() })] });
+  await access({ file: FILE, expiresDays: 7 }, f.deps);
+  assert.equal(f.confirms.length, 0);
+});
+
+test("an update that adds a password sets it before the new boards go live", async () => {
+  const f = fake({ shares: [existing()], passwords: { [`share-pw:${SID}`]: PW } });
+  await publish({ file: FILE, mode: "password" }, f.deps);
+  const order = f.calls.map((c) => `${c.method} ${c.path.replace(SID, "S")}`);
+  assert.ok(order.indexOf("PATCH /v1/shares/S") >= 0 && order.indexOf("PATCH /v1/shares/S") < order.indexOf("POST /v1/shares/S/versions/3/commit"), order.join(", "));
+  assert.equal(f.calls.find((c) => c.method === "PATCH")!.body.password, PW);
+});
+
+test("an update whose password cannot be set never commits its boards", async () => {
+  const f = fake({ shares: [existing()], passwords: { [`share-pw:${SID}`]: PW } });
+  const call = f.deps.call;
+  f.deps.call = async (cloud, method, path, body) => {
+    if (method === "PATCH") throw Object.assign(new Error("down"), { status: 503 });
+    return call(cloud, method, path, body);
+  };
+  await assert.rejects(publish({ file: FILE, mode: "password" }, f.deps), (e: any) => e.code === "down");
+  assert.ok(!f.calls.some((c) => c.path.endsWith("/commit")), "no commit");
+});
