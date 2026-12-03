@@ -4,6 +4,7 @@ import type { Room } from "../src/room.ts";
 import type { Team } from "../src/team.ts";
 import { bindings, call, connect, envelope, member, owner } from "./helpers.ts";
 import { action, board, newFile } from "./files-helpers.ts";
+import { newShareId } from "../../../protocol-share.ts";
 
 const hello = (file: string, since = 0) => JSON.stringify({ type: "hello", file, protocol: 3, since, epoch: 1, capabilities: ["whiteboard"] });
 const team = () => bindings.TEAM.getByName("team");
@@ -126,6 +127,31 @@ describe("file sockets", () => {
     const applied = await b.until("comments.applied");
     expect(applied.entries[0].opId).toBe(op.opId);
     a.socket.close(); b.socket.close();
+  });
+});
+
+describe("guest comments", () => {
+  it("sends a guest's thread to member sockets as comments.applied, marked guest, once per nonce", async () => {
+    await owner();
+    const file = await newFile();
+    const a = await joined(file);
+    const room = bindings.ROOM.getByName(file);
+    const shareId = newShareId();
+    await room.setShare({ id: shareId, gen: 1, active: true, comments: true });
+    const input = { shareId, nonce: "nonce-0123456789ab", name: "Anna Guest", body: "Looks good", anchor: { x: 10, y: 20 } };
+    const out = await room.guestComment(1, input);
+    expect(out).toHaveProperty("receipt");
+    const applied = await a.until("comments.applied");
+    expect(applied.entries[0].by).toMatchObject({ guest: true, name: "Anna Guest" });
+    expect(applied.entries[0].op.kind).toBe("thread.create");
+    // The same nonce again: the first receipt, nothing broadcast.
+    const again = await room.guestComment(1, input);
+    expect(again).toMatchObject({ receipt: (out as { receipt: unknown }).receipt, entries: [] });
+    // A stale generation or a disabled share is refused.
+    expect(await room.guestComment(2, { ...input, nonce: "nonce-other-0123456" })).toMatchObject({ status: 404 });
+    await room.disableShare(shareId, 1);
+    expect(await room.guestComment(1, { ...input, nonce: "nonce-later-0123456" })).toMatchObject({ status: 404 });
+    a.socket.close();
   });
 });
 

@@ -347,6 +347,7 @@ export class Team extends DurableObject<Env> implements TeamPort {
     });
   }
   async leasePublic(day: string, want: number): Promise<{ granted: number; day: string }> {
+    if (this.isLocked()) return { granted: 0, day };
     const n = Math.max(0, Math.min(Math.floor(want) || 0, this.caps.publicLeaseBlock));
     return this.db.transactionSync(() => {
       this.db.sql.exec("DELETE FROM public_budget WHERE day < ?", day);
@@ -365,6 +366,9 @@ export class Team extends DurableObject<Env> implements TeamPort {
   async locked(): Promise<boolean> { return this.isLocked(); }
   async lock(): Promise<void> {
     this.db.sql.exec("INSERT INTO install (id, locked_at) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET locked_at = excluded.locked_at", this.iso());
+    // Public links stop at once: every share in the index is revoked (uninstall deletes the rest afterwards).
+    const shares = this.db.sql.exec<{ id: string }>("SELECT id FROM shares").toArray().map(r => r.id);
+    await Promise.allSettled(shares.map(id => this.env.SHARE.getByName(id).revoke()));
     const rooms = this.roomNames("", 10_000);
     await Promise.allSettled(rooms.map(name => this.env.ROOM.getByName(name).closeAll()));
   }
