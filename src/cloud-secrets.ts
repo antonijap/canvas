@@ -7,6 +7,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import { cleanCfOrigin } from "../cloud/protocol-share.ts";
 
 const SERVICE = () => process.env.CANVAS_CLOUD_KEYCHAIN_SERVICE || "cc.getcanvas.canvas.cloud";
 const ACCOUNT = /^[A-Za-z0-9._@:-]{1,80}$/;
@@ -109,14 +110,17 @@ export async function deleteSecret(account: string): Promise<void> {
  * keys of the Cloud's two tunnels pinned at join time (hostKey: the enrolment tunnel the Cloud's id comes from;
  * memberKey: the tunnel used from then on).
  */
-export interface JoinedSecrets { token: string; addr: string; key: unknown; hostKey?: string; memberKey?: string }
+export interface JoinedSecrets { token: string; addr?: string; key?: unknown; hostKey?: string; memberKey?: string; origin?: string }
 
 export async function readJoined(hostId: string): Promise<JoinedSecrets | null> {
   const raw = await readSecret(`hosted:${hostId}`);
   if (!raw) return null;
   try {
     const j = JSON.parse(raw);
-    return typeof j.token === "string" && typeof j.addr === "string" ? j : null;
+    if (!j || typeof j !== "object" || typeof j.token !== "string") return null;
+    // A Mac Cloud: the token and its tunnel address. A Cloudflare Cloud: the token and the Worker's pinned origin.
+    if (typeof j.addr === "string") return j;
+    return typeof j.origin === "string" && cleanCfOrigin(j.origin) === j.origin ? j : null;
   } catch { return null; }
 }
 export const writeJoined = (hostId: string, s: JoinedSecrets) => writeSecret(`hosted:${hostId}`, JSON.stringify(s));
@@ -131,5 +135,8 @@ export function scrubSecrets(text: string): string {
     .replace(/canvas:\/\/cloud\/join\?\S*/gi, "canvas://cloud/join?•••")
     .replace(/\bcc[dj]_[0-9a-f]{16}\.[A-Za-z0-9_-]{43}/g, "•••")
     .replace(/(?<![A-Za-z0-9_-])tc[A-Za-z0-9_-]{20,}/g, "tc•••")
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer •••");
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer •••")
+    // A Cloudflare API token (new-style prefixes) and any JSON field that holds a token or a link password.
+    .replace(/\bcf[a-z]t_[A-Za-z0-9_-]{20,}/g, "cf•••")
+    .replace(/("(?:token|password|shellSecret)"\s*:\s*)"[^"]*"/gi, '$1"•••"');
 }

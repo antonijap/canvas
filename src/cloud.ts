@@ -37,6 +37,7 @@ import { readBodyText } from "./body.ts";
 import { addCloud, bump, cleanServerUrl, cloudConfigs, devEmailFor, generation, hostedId, hostedUrl, hostOf, isConfigured, isLocalDev, onCloudsChanged, parseInvite, removeCloud } from "./cloud-config.ts";
 import { hostsHere, hostStatus, hostStatusAll, invite, localHost, removePerson, startHosting, stopHosting, wipeHosting } from "./cloud-host.ts";
 import { deleteJoined, readJoined, writeJoined, type JoinedSecrets } from "./cloud-secrets.ts";
+import { parseInviteV2, type InviteV2 } from "../cloud/protocol-share.ts";
 import { forward, genkey, helperPath, hostIdFor, type Helper } from "./cloud-tunnel.ts";
 import { newSecret } from "../cloud/adapters/mac/host.ts";
 import { currentDoc } from "./docwriter.ts";
@@ -84,7 +85,7 @@ async function tunnelOrigin(id: string, s: JoinedSecrets, url: string, g: number
     return f.origin;
   }
   const bin = helperPath();
-  if (!bin) throw Object.assign(new Error("no helper"), { status: "unavailable" });
+  if (!bin || !s.addr) throw Object.assign(new Error("no helper"), { status: "unavailable" });
   const p = forward(bin, s.key, s.addr).then((f) => {
     // Removed while the helper started (closeTunnel found only this promise): the helper goes now, unused.
     if (generation(url) !== g) { f.helper.stop(); throw outdated(); }
@@ -111,7 +112,7 @@ async function tunnelOrigin(id: string, s: JoinedSecrets, url: string, g: number
  * Clouds: anything else (an address a file names but the person removed, http to another host) is refused before
  * any Keychain read. For a hosted Cloud this starts its tunnel if needed.
  */
-export async function target(url: string): Promise<{ base: string; headers: Record<string, string>; hosted: boolean } | { fail: Status }> {
+export async function target(url: string): Promise<{ base: string; headers: Record<string, string>; hosted: boolean; direct?: true } | { fail: Status }> {
   if (!isConfigured(url)) return { fail: "notAdded" };
   const g = generation(url);
   const id = hostedId(url);
@@ -125,6 +126,8 @@ export async function target(url: string): Promise<{ base: string; headers: Reco
   try {
     const s = await joinedSecrets(id, url, g);
     if (!s) return { fail: "signedOut" };
+    // A Cloud on Cloudflare: HTTPS to the origin pinned at join or install, no tunnel. readJoined already checked the origin.
+    if (s.origin) return { base: s.origin, headers: { authorization: `Bearer ${s.token}` }, hosted: true, direct: true };
     const base = await tunnelOrigin(id, s, url, g);
     if (generation(url) !== g || !isConfigured(url)) return { fail: "notAdded" };
     return { base, headers: { authorization: `Bearer ${s.token}` }, hosted: true };
@@ -134,8 +137,9 @@ export async function target(url: string): Promise<{ base: string; headers: Reco
 }
 
 /** How a joined Cloud's traffic goes now: "direct" between the two Macs, "relay", or null (unknown, or not a tunnel). */
-export function tunnelPath(url: string): "direct" | "relay" | null {
+export function tunnelPath(url: string): "direct" | "relay" | "https" | null {
   const id = hostedId(url);
+  if (id && joinedCache.get(id)?.origin) return "https";
   const f = id ? forwards.get(id) : undefined;
   const e = f && !(f instanceof Promise) && f.helper.alive ? f.helper.last.get("path") : undefined;
   return e ? (e.direct ? "direct" : "relay") : null;
@@ -252,6 +256,8 @@ async function request(origin: string, path: string, init: { method?: string; bo
   const contentType = res.headers.get("content-type");
   let json: any = null;
   if (/json/i.test(contentType ?? "")) json = await res.json().catch(() => null);
+  // A Cloud on Cloudflare never redirects: a 3xx would send the bearer elsewhere or hide a changed Worker.
+  if (t.direct && (res.status >= 300 && res.status < 400 || res.type === "opaqueredirect")) { void res.body?.cancel().catch(() => {}); return { fail: "down" }; }
   if (t.hosted) {
     // The tunnel pins the host's key, so this answer is the host's own. A 401 means this device was removed; the
     // Keychain item stays until the person leaves the Cloud (Settings > Cloud), so nothing is lost by a mistake.
@@ -294,11 +300,15 @@ export async function checkServer(origin: string, force = false, fresh = false):
   if (info.fail) return set({ status: info.fail });
   const protocol = Number(info.json?.protocol);
   if (!(info.res.ok && Number.isFinite(protocol))) return set({ status: "offline" });
+  // A Cloud on Cloudflare is pinned to its origin: the installation id it answers with must be the one in its address.
+  const pinned = cloudflareOrigin(origin) ? hostedId(origin) : null;
+  if (pinned && info.json?.hostId !== pinned) return set({ status: "down", protocol });
   if (protocol < PROTOCOL_VERSION) return set({ status: "tooOld", protocol, server: info.json?.server });
   if (protocol > PROTOCOL_VERSION) return set({ status: "tooNew", protocol, server: info.json?.server });
   const me = await request(origin, "/v1/me");
   if (me.fail) return set({ status: me.fail, protocol });
   if (!me.res.ok) return set({ status: "offline", protocol });
+  if (pinned && me.json?.hostId !== undefined && me.json.hostId !== pinned) return set({ status: "down", protocol });
   return set({ status: "connected", id: me.json?.id, email: me.json?.email, name: me.json?.name, role: me.json?.role, protocol, server: info.json?.server, voting: supportsCloudVotes(info.json?.capabilities), timerCapable: supportsCloudTimers(info.json?.capabilities), voteAgainstCapable: supportsVoteAgainst(info.json?.capabilities) });
 }
 
@@ -891,11 +901,19 @@ async function shareOnce(pkg: string, display: string | null, to?: string | null
   return { doc: fresh.doc, url, already: false, ops: ops.length };
 }
 
+/** The pinned Worker origin of a Cloud on Cloudflare once its secrets were read, else null. */
+function cloudflareOrigin(url: string): string | null {
+  const id = hostedId(url);
+  return (id && joinedCache.get(id)?.origin) || null;
+}
+
 /** What Settings and Home show for one Cloud. */
-async function cloudStatus(origin: string, fresh: boolean): Promise<Record<string, unknown>> {
+export async function cloudStatus(origin: string, fresh: boolean): Promise<Record<string, unknown>> {
   const st = await checkServer(origin, false, fresh);
   const id = hostedId(origin);
+  const cf = id ? ((await readJoined(id))?.origin ?? null) : null;
   return {
+    kind: cf ? "cloudflare" : id ? "hosted" : "access", ...(cf ? { workerHost: new URL(cf).host } : {}),
     url: origin, host: hostOf(origin), dev: isLocalDev(origin), hosted: !!id, hostedHere: !!id && !!localHost(id),
     via: tunnelPath(origin), status: st.status, email: st.email ?? null, name: st.name ?? null, role: st.role ?? null, server: st.server ?? null,
   };
@@ -1053,7 +1071,7 @@ async function hostRoute(p: string, body: Record<string, unknown>): Promise<[num
 export function join(link: unknown, device: string): Promise<{ url: string; hostId: string; name: string; me: unknown }> {
   // One join at a time: two at once into the same Cloud would both redeem a code and the second Keychain write would
   // orphan the first device token.
-  const inv = parseInvite(link);
+  const inv = parseInviteV2(link) ?? parseInvite(link);
   const g = inv ? generation(hostedUrl(inv.hostId)) : 0;
   const run = joining.catch(() => {}).then(() => joinOnce(link, device, g));
   joining = run;
@@ -1061,7 +1079,53 @@ export function join(link: unknown, device: string): Promise<{ url: string; host
 }
 let joining: Promise<unknown> = Promise.resolve();
 
-async function joinOnce(link: unknown, device: string, g: number): Promise<{ url: string; hostId: string; name: string; me: unknown }> {
+type Joined = { url: string; hostId: string; name: string; me: unknown };
+
+/**
+ * Joins a Cloud on Cloudflare (invite v2). No helper, no tunnel: the code goes to the Worker's pinned workers.dev
+ * origin. An id this Mac already knows at another origin is refused before the code leaves; the answer must name the
+ * Cloud the invite names; redirects are refused.
+ */
+async function joinCloudflare(inv: InviteV2, device: string, g: number): Promise<Joined> {
+  const url = hostedUrl(inv.hostId);
+  const check = () => { if (generation(url) !== g) throw new CloudError(409, "conflict", "That Cloud was removed while joining. Nothing was saved."); };
+  check();
+  if (isConfigured(url)) throw new CloudError(409, "conflict", "This Mac is already in that Cloud.");
+  const existing = await readJoined(inv.hostId);
+  check();
+  if (existing && existing.origin !== inv.origin) throw new CloudError(409, "conflict", "This Mac already knows a Cloud with that id at another address. Leave it first.");
+  await testHooks.beforeJoinRequest?.(url);
+  check();
+  const token = newSecret("ccd");
+  let res: Response;
+  try {
+    res = await fetch(`${inv.origin}/v1/join`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${inv.code}`, "content-type": "application/json" },
+      body: JSON.stringify({ token, device: { name: device } }),
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new CloudError(502, "down", "The Cloud did not answer. Try again in a moment.");
+  }
+  const j = await res.json().catch(() => null) as any;
+  await testHooks.afterJoinAnswer?.(url);
+  check();
+  if (res.status === 401) throw new CloudError(401, "unauthenticated", "This invite was already used or has expired. Ask for a new one.");
+  if (!res.ok || !j) throw new CloudError(502, "server", "The Cloud refused the invite.");
+  if (j.hostId !== inv.hostId) throw new CloudError(409, "conflict", "The Cloud that answered is not the one in the invite.");
+  if (!(await writeJoined(inv.hostId, { token, origin: inv.origin }))) throw new CloudError(500, "server", "Could not save the invite to the Keychain.");
+  if (generation(url) !== g) { await deleteJoined(inv.hostId); throw new CloudError(409, "conflict", "That Cloud was removed while joining. Nothing was saved."); }
+  joinedCache.delete(inv.hostId);
+  addCloud(url);
+  servers.delete(url);
+  return { url, hostId: inv.hostId, name: inv.name, me: j };
+}
+
+async function joinOnce(link: unknown, device: string, g: number): Promise<Joined> {
+  const v2 = parseInviteV2(link);
+  if (v2) return joinCloudflare(v2, device, g);
   const inv = parseInvite(link);
   if (!inv) throw new CloudError(400, "invalid", "That is not a Canvas invite link");
   // Removed while this join waited for the Cloud: nothing is saved, and the removal stands.
