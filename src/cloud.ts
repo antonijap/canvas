@@ -1074,7 +1074,7 @@ async function cloudflarePost(p: string, body: Record<string, unknown>): Promise
         const rec = Cfi.installedRecord(hostId);
         const ok = await (testHooks.confirm ?? confirmInApp)("remove-member", { host: rec ? new URL(rec.origin).host : hostId, personId });
         if (!ok.ok) return [ok.code === "needs_app" ? 409 : 403, { error: ok.message, code: ok.code, message: ok.message }];
-        const r = await request(hostedUrl(hostId), `/v1/admin/people/${encodeURIComponent(personId)}`, { method: "DELETE" });
+        const r = await request(hostedUrl(hostId), `/v1/admin/people/${encodeURIComponent(personId)}`, { method: "DELETE", body: {} });
         if (r.fail) return [failStatus(r.fail), { error: WHY[r.fail] ?? "Could not reach the Cloud.", code: r.fail }];
         return r.res.ok ? [200, { ok: true }] : [r.res.status === 403 ? 403 : 502, { error: String(r.json?.message ?? "The Cloud refused.") }];
       }

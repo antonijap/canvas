@@ -216,6 +216,16 @@ test("an approved invite answers the v2 link to the caller and removal asks the 
   } finally { Cl.testHooks.confirm = undefined; }
 });
 
+test("removing a member sends a JSON body with its content type, which the Worker requires", async () => {
+  await addCf();
+  Cl.testHooks.confirm = async () => ({ ok: true });
+  try {
+    answer = (c) => c.headers["content-type"] === "application/json" ? json({ ok: true }) : json({ code: "invalid", message: "JSON required" }, 415);
+    const d = await post("/api/cloud/cloudflare/remove", { hostId: HOST, personId: "p2" });
+    assert.equal(d.status, 200);
+  } finally { Cl.testHooks.confirm = undefined; }
+});
+
 // ---- moving a file in ----
 
 const INFO = (limits: object) => ({ protocol: 1, filesProtocol: 4, server: "1.0.0", hostId: HOST, capabilities: ["comments", "hosted", "files", "file-transfer-v1", "file-transfer-parts", "extended-blob-paths", "whiteboard"], limits });
