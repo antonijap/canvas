@@ -22,8 +22,8 @@
 .whiteboard-panel.sticker-tray,.vote-layer .vote-sheet{border:0;background:var(--c-popover);
   box-shadow:0 12px 30px color-mix(in srgb,var(--wb-shadow),transparent 20%)}
 .whiteboard-layer :is(.sticker-tray,.vote-sheet) button:focus-visible{outline-color:var(--c-fg)}
-.sticker-tray{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));width:404px;height:72px;padding:14px;
-  border-radius:36px;column-gap:calc(100% * 8 / 376);
+.sticker-tray{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));width:452px;height:72px;padding:14px;
+  border-radius:36px;column-gap:calc(100% * 8 / 424);
   bottom:max(var(--wb-bottom),var(--native-bottom,72px))}
 .whiteboard-layer .sticker-choice{position:relative;aspect-ratio:1;min-width:0;border-radius:50%;background:transparent;display:grid;place-items:center}
 .whiteboard-layer .sticker-seal{display:grid;place-items:center;box-sizing:border-box;width:var(--wb-seal-size);height:var(--wb-seal-size);border:2px solid var(--wb-white);border-radius:50%;background:var(--wb-sticker);color:var(--wb-white);box-shadow:0 3px 8px var(--wb-shadow)}

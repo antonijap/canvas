@@ -64,7 +64,7 @@ sc("sticker", "Sticker strip and toolbar popovers stay clear of comments and pla
           const seals = await t.ev<{ rect: DOMRect; pressed: boolean }[]>(`[...document.querySelectorAll("${tray} .sticker-choice")].map(b => ({
             rect: b.querySelector(".sticker-seal").getBoundingClientRect().toJSON(), pressed: b.getAttribute("aria-pressed") === "true",
           }))`);
-          t.eq(seals.length, 8, "eight sticker choices");
+          t.eq(seals.length, 9, "nine sticker choices");
           t.eq(seals.filter(s => s.pressed).length, 1, "one chosen sticker");
           const label = `${width}px ${state}`, base = seals.find(s => !s.pressed)!.rect.width;
           for (const [i, { rect: r, pressed }] of seals.entries()) {
@@ -74,7 +74,7 @@ sc("sticker", "Sticker strip and toolbar popovers stay clear of comments and pla
             if (pressed) report(r.width <= base * 1.1 + 0.02, `${label}: chosen seal is ${r.width}px against ${base}px`);
           }
           if (width === 1560) {
-            report(popRect.width === 404 && popRect.height === 72, `${label}: strip is ${popRect.width} × ${popRect.height}px`);
+            report(popRect.width === 452 && popRect.height === 72, `${label}: strip is ${popRect.width} × ${popRect.height}px`);
             report(base === 40, `${label}: base seal is ${base}px`);
             report(seals[4].rect.left - seals[3].rect.right === 8, `${label}: base seal gap differs from 8px`);
           } else {
@@ -84,11 +84,11 @@ sc("sticker", "Sticker strip and toolbar popovers stay clear of comments and pla
           return seals;
         };
         await inspect("default");
-        await t.io.key("2");
+        await t.io.key("3");
         t.ok(await t.ev(`document.querySelector('${tray} [data-kind="love"]').getAttribute("aria-pressed") === "true"`), "shortcut chooses Love");
         const chosen = await inspect("chosen");
         await shot("sticker-chosen");
-        const { x, y, width: w, height: h } = chosen[1].rect;
+        const { x, y, width: w, height: h } = chosen[2].rect;
         await t.io.move(x + w / 2, y + h / 2);
         await t.waitFor(visible('[data-kind="love"] .sticker-choice-tip'), "hover tooltip");
         const tip = await t.ev<{ padding: number; gap: number; line: number; cap: number; border: string; shadow: string }>(`(() => {
@@ -345,7 +345,7 @@ sc("sticker", "Sticker placement stacks and follows the target", { covers: ["sti
   for (let i = 0; i < 2; i++) {
     await t.ev('window.canvasHost.emit("cmd", { cmd: "draw", type: "sticker" })');
     await t.waitFor('document.querySelector("[data-sticker-tray]")?.offsetWidth', "sticker tray");
-    await t.io.key(i ? "l" : "2");
+    await t.io.key(i ? "l" : "3");
     await t.io.click(p.x, p.y);
     await t.flush();
   }
