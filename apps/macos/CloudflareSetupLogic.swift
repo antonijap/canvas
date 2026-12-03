@@ -115,15 +115,16 @@ enum CloudflareSetupLogic {
 
     // MARK: Progress
 
-    /// The install's steps in order (spec 5.1), each with the words shown and the words its journal entry holds.
+    /// The install's steps in order, each with the words shown and the journal step names it covers (src/cloudflare-install.ts
+    /// writes "<step>:begin" before a step and "<step>" after it).
     static let stages: [(label: String, words: [String])] = [
         ("Checking your workers.dev address", ["subdomain"]),
-        ("Choosing a name", ["name"]),
-        ("Uploading the Worker", ["upload", "put"]),
-        ("Turning it on", ["enable", "record"]),
+        ("Choosing a name", ["name", "keychain"]),
+        ("Uploading the Worker", ["upload"]),
+        ("Turning it on", ["workersdev"]),
         ("Setting up spam protection", ["turnstile"]),
-        ("Waiting for it to start", ["info", "poll", "ready", "bootstrap", "me"]),
-        ("Saving your sign-in", ["keychain", "token", "move", "done", "promote"]),
+        ("Waiting for it to start", ["ready"]),
+        ("Making you the owner", ["bootstrap", "done"]),
     ]
 
     /// How far the install got, from the journal's step names: the label of the furthest stage, and 0...1.

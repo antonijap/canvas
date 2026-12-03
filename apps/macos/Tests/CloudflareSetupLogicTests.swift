@@ -97,8 +97,10 @@ struct CloudflareSetupLogicTests {
         let up = L.progress(journal: ["subdomain", "name", "upload"])
         check(up.label == "Uploading the Worker", "the furthest step shows")
         check(L.progress(journal: ["upload", "subdomain"]).label == "Uploading the Worker", "an earlier step after a later one does not move it back")
-        check(L.progress(journal: ["poll_info"]).fraction > up.fraction, "later steps are further along")
-        check(L.progress(journal: ["bootstrap", "keychain"]).fraction < 1, "never full before it is done")
+        check(L.progress(journal: ["ready:begin"]).fraction > up.fraction, "later steps are further along")
+        check(L.progress(journal: ["subdomain", "name", "keychain", "upload", "workersdev", "ready", "bootstrap:begin"]).label == "Making you the owner", "the real journal's steps")
+        check(L.progress(journal: ["subdomain", "name", "keychain", "upload", "workersdev", "ready", "bootstrap", "done"]).fraction < 1, "never full before it is done")
+        check(L.progress(journal: ["keychain"]).label == "Choosing a name" && L.progress(journal: ["workersdev"]).label == "Turning it on", "keychain and workersdev steps")
     }
 
     static func keychain() {

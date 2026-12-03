@@ -196,7 +196,8 @@ struct CloudflareStep: View {
             }
             if let progress = setup.progress {
                 VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: progress.fraction).progressViewStyle(.linear)
+                    // Until the journal says a step, the bar is the plain moving kind.
+                    if progress.fraction > 0.05 { ProgressView(value: progress.fraction).progressViewStyle(.linear) } else { ProgressView().progressViewStyle(.linear) }
                     Text(progress.label + "\u{2026}").font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(progress.label)
                 }
                 .qaID("cf-progress", label: progress.label)
@@ -323,7 +324,7 @@ final class CloudflareHosts: ObservableObject {
     /// Update the Worker; the person approves it in the dialog or by pressing the button (an intent for it).
     func update(_ model: CanvasModel, _ e: CloudEntry) {
         guard let id = e.hostId, working.insert(id).inserted else { return }
-        ShareIntents.record(action: "update", params: ["host": e.url])
+        ShareIntents.record(action: "update", params: ["host": e.url, "plan": info(e).plan.rawValue])
         Task {
             let (status, j) = await CloudAccount.post(model, APP_CF.update, ["hostId": id], timeout: 600)
             working.remove(id)
