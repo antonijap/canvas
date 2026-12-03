@@ -308,6 +308,11 @@ async function requestOnce(cloud: string, p: string, method = 'GET', body?: unkn
     }
     return r;
 }
+/** The Cloud HTTP request for the share routes (src/share-links.ts): same target, bearer, redirect refusal and error mapping. Throws CloudHttpError. */
+export const cloudRequest = request;
+export { CloudHttpError };
+/** Where this Mac keeps the cached package of a Cloud file. */
+export const cloudPackagePath = (cloud: string, id: string) => path.join(root(), cloudKey(cloud), `${id}.canvas`);
 export async function cloudMembers(cloud: string): Promise<unknown[]> {
     try { const data = await cloudJson(await request(cloud, '/v1/members')); return Array.isArray(data) ? data : []; } catch { return []; }
 }

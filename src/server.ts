@@ -47,6 +47,7 @@ import { shutdownCloudHosts } from "./cloud-host.ts";
 import { shutdownHelpers } from "./cloud-tunnel.ts";
 import { scrubSecrets } from "./cloud-secrets.ts";
 import { readShellSecretFrom } from "./native-confirm.ts";
+import { defaultDeps as defaultShareDeps, handleShareRoute } from "./share-links.ts";
 import { handlePagesRoute, listPages, readPagePattern, resolvePages } from "./pages.ts";
 import { pageStyles, replacePageColor } from "./page-styles.ts";
 import { handleShaderRoute, settleShaderSources } from "./shaders.ts";
@@ -365,6 +366,24 @@ function expandedNodeAt(s: Snapshot, id: string) {
 }
 
 const bridgeCtx: BridgeCtx = { snapOf: (file) => watched(resolveDocPath(file)), nodeAt, prime };
+
+/** The boards a share link publishes: the named boards, else a page's (the first when none is named), each with its page. */
+function shareBoards(file: string, scope?: { page?: string; boards?: string[] }): { id: string; page: string; pageLabel: string }[] {
+  const docFile = resolveDocPath(file);
+  const snap = watched(docFile);
+  const all = snap.boards.map((b) => b.id);
+  const view = listPages(docFile, () => all);
+  const pages = view.pages.map((p) => ({ id: p.id, label: p.name, boards: view.implicit ? all : p.boards.filter((b) => all.includes(b)) }));
+  if (Array.isArray(scope?.boards) && scope!.boards!.length) {
+    return scope!.boards!.filter((b) => typeof b === "string" && all.includes(b)).map((b) => {
+      const pg = pages.find((p) => p.boards.includes(b)) ?? pages[0];
+      return { id: b, page: pg?.id ?? "page-1", pageLabel: pg?.label ?? "Page 1" };
+    });
+  }
+  const pg = pages.find((p) => p.id === scope?.page) ?? pages[0];
+  return (pg?.boards ?? all).map((b) => ({ id: b, page: pg?.id ?? "page-1", pageLabel: pg?.label ?? "Page 1" }));
+}
+const shareDeps = (port: () => number) => defaultShareDeps(shareBoards, port);
 
 function boardsOnPage(snap: Snapshot, id: string): string[] | undefined {
   return listPages(snap.path, () => snap.boards.map((board) => board.id)).pages.find((page) => page.id === id)?.boards;
@@ -688,6 +707,7 @@ try {
       if (await handleWidgetRoute(req, res, url, (f, id) => trackChange(f, "widget:" + id))) return;
       if (await handleVotesRoute(req, res, url, voteDeps)) return;
       if (await handleCommentsRoute(req, res, url, tellCommentPages)) return;
+      if (await handleShareRoute(req, res, url, shareDeps(() => (server.address() as { port: number }).port))) return;
       if (await handleCloudRoute(req, res, url, tellCommentPages)) return;
       if (await handleAgentRoute(req, res, url, agentCtx)) return;
       if (await handleOnboardingRoute(req, res, url, json, mcpVersion)) return;
