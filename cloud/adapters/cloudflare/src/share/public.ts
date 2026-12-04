@@ -13,6 +13,7 @@ import { busyPage, NOT_FOUND_PAGE, passwordPage, viewerPage } from "./page.ts";
 import type { PasswordState } from "./page.ts";
 import viewerJs from "./viewer.client.js";
 import viewerCss from "./viewer.css";
+import { verifyTurnstile } from "./turnstile.ts";
 
 const UNLOCK_BODY = 1024;
 const COMMENT_BODY = 16 * 1024;
@@ -129,6 +130,14 @@ async function route(req: Request, env: WorkerEnv, path: string): Promise<Respon
   if (type !== "application/json") return problem(env, 415, "invalid", "JSON body required");
   const body = await readJsonAtMost(req, COMMENT_BODY) as GuestCommentRequest | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) return problem(env, 400, "invalid", "JSON body required");
+  // The human check first: a failed check costs no Durable Object call and never counts toward the rate limit.
+  if (env.TURNSTILE_SECRET) {
+    const check = await verifyTurnstile(env.TURNSTILE_SECRET, body.turnstile);
+    if (!check.ok) {
+      console.warn(`turnstile failed: ${check.codes.join(",")}`);
+      return problem(env, 403, "forbidden", `The check did not pass (${check.codes.join(", ")}). Try again.`);
+    }
+  }
   if (!await allowed(env.RL_COMMENT, req)) return limited(env);
   const access = await share.access(cookie);
   if (!access.ok) return access.reason === "busy" ? busy(env) : notFound(env);

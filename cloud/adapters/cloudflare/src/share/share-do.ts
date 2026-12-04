@@ -17,7 +17,6 @@ import { checkCookie, makeCookie } from "./cookies.ts";
 import { csrfToken } from "./csrf.ts";
 import { hashPassword, PASSWORD_MAX_CHARS, verifyPassword } from "./password.ts";
 import type { StoredPassword } from "./password.ts";
-import { verifyTurnstile } from "./turnstile.ts";
 
 const PART = 1024 * 1024;
 const DAY = 86400_000;
@@ -533,14 +532,13 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
     const caps = this.caps(), day = utcDay(Date.now());
     if (m.guest_threads >= caps.guestThreadsPerShare) return fail("quota", 429, "This link takes no more comments");
     if (this.count(day, "threads") >= caps.guestThreadsPerShareDay) return fail("busy", 429, "This link is busy until 00:00 UTC");
-    if (this.env.TURNSTILE_SECRET && !await verifyTurnstile(this.env.TURNSTILE_SECRET, req.turnstile, ip))
-      return fail("forbidden", 403, "The check did not pass; try again");
+    // Turnstile was checked by the Worker before the rate limit (public.ts).
     const key = guestLookupKey({ share: m.id, version: a.version, n: req.n, layer: req.layer });
     const spot = key && this.sql.exec<{ page: string; board: string; node: string }>(
       "SELECT page, board, node FROM private_map WHERE v = ? AND n = ? AND l = ?", a.version, req.n, req.layer).toArray()[0];
     if (!spot) return fail("invalid", 400, "No such layer on this board");
     // Reserve the nonce and the caps before the Room call, so a parallel duplicate or a flood cannot pass them.
-    // The caps are checked again here: other comments may have taken the last slots while Turnstile answered.
+    // The caps are checked again here: other comments may have taken the last slots meanwhile.
     const reserved = this.ctx.storage.transactionSync((): Port<true> => {
       if (this.sql.exec("SELECT 1 FROM nonces WHERE nonce = ?", req.nonce).toArray().length) return fail("conflict", 409, "This comment is still being sent");
       const now = this.live();

@@ -173,23 +173,35 @@ describe("refusals", () => {
 });
 
 describe("Turnstile", () => {
-  it("checks the token with siteverify when a secret is configured, passing the guest's IP", async () => {
+  it("checks the token with siteverify in the Worker, without the guest's IP", async () => {
     const { id, file, csrf } = await live();
     const calls: { url: string; body: FormData }[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       calls.push({ url: String(input), body: init!.body as FormData });
-      return Response.json({ success: (init!.body as FormData).get("response") === "good-token" });
+      const good = (init!.body as FormData).get("response") === "good-token";
+      return Response.json(good ? { success: true } : { success: false, "error-codes": ["invalid-input-response"] });
     });
-    const withSecret = { ...E, TURNSTILE_SECRET: "secret-test" };
-    const call = (extra: Record<string, unknown>) => runInDurableObject(shareStub(id), (_i, state) =>
-      new Share(state, withSecret).guestComment(null, req(csrf, extra) as never, "203.0.113.7"));
-    expect(await call({})).toMatchObject({ status: 403 });
-    expect(await call({ turnstile: "bad-token" })).toMatchObject({ status: 403 });
-    expect(await call({ turnstile: "good-token" })).toMatchObject({ version: 1, layer: "l2" });
+    const secret = { TURNSTILE_SECRET: "secret-test" };
+    expect((await comment(id, req(csrf), {}, secret)).status).toBe(403);
+    const bad = await comment(id, req(csrf, { turnstile: "bad-token" }), {}, secret);
+    expect(bad.status).toBe(403);
+    // The reason Cloudflare gave is in the answer, so a failure on a real phone can be told apart from a wrong secret.
+    expect(((await bad.json()) as { message: string }).message).toContain("invalid-input-response");
+    expect((await comment(id, req(csrf, { turnstile: "good-token" }), {}, secret)).status).toBe(200);
     expect(calls.map(c => c.url)).toEqual(Array(2).fill("https://challenges.cloudflare.com/turnstile/v0/siteverify"));
-    expect(calls[1].body.get("remoteip")).toBe("203.0.113.7");
+    // A phone's address can change between the check and the comment (mobile networks, relays): not sent.
+    expect(calls[1].body.get("remoteip")).toBeNull();
     expect(calls[1].body.get("secret")).toBe("secret-test");
     expect(await room(file).threads()).toHaveLength(1);
+  });
+
+  it("does not count a failed human check toward the comment rate limit", async () => {
+    const { id, csrf } = await live();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: false, "error-codes": ["timeout-or-duplicate"] }));
+    const rl = limiter(true);
+    for (let i = 0; i < 8; i++) expect((await comment(id, req(csrf, { turnstile: "used-token" }), {}, { TURNSTILE_SECRET: "secret-test", RL_COMMENT: rl })).status).toBe(403);
+    expect(rl.calls).toBe(0);
+    expect(await shareStub(id).guestCounts()).toEqual({ today: 0, total: 0 });
   });
 
   it("names the site key in the data only when comments are on", async () => {
