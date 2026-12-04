@@ -2373,3 +2373,14 @@ enum TabSizing {
         return natural.map { min(cap, max(floor, $0)) }
     }
 }
+
+/// The hover text of a person in the top bar's people strip: "Anna (you), Owner", "Ben, Editor". The role reads as a
+/// word, never repeated as the name ("Owner, owner" when a Cloud only knows its owner by role).
+enum PersonLabel {
+    static func text(name: String, role: String, me: Bool) -> String {
+        let r = role.prefix(1).uppercased() + role.dropFirst()
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if n.isEmpty || n.caseInsensitiveCompare(role) == .orderedSame { return me ? "You, \(r)" : r }
+        return me ? "\(n) (you), \(r)" : "\(n), \(r)"
+    }
+}

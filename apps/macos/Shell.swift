@@ -1490,9 +1490,9 @@ struct LivePeopleStrip: View {
                         Text(String(person.name.prefix(1)).uppercased()).font(Typography.section)
                     }
                     .buttonStyle(ToolbarButtonStyle(tint: Color(light: rgb, dark: rgb)))
-                    .chromeHelp(person.name + ", " + person.role)
-                    .accessibilityLabel(person.name + ", " + person.role)
-                    .qaID("live-person-" + person.id, label: person.name + ", " + person.role)
+                    .chromeHelp(PersonLabel.text(name: person.name, role: person.role, me: person.id == "self"))
+                    .accessibilityLabel(PersonLabel.text(name: person.name, role: person.role, me: person.id == "self"))
+                    .qaID("live-person-" + person.id, label: PersonLabel.text(name: person.name, role: person.role, me: person.id == "self"))
                     .topBarChip()
                 }
                 if model.livePeople.count > 4 {

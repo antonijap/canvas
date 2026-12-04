@@ -21,9 +21,15 @@ struct ShellLogicTests {
         numericExpr(); mixedKeys(); snapLimits(); secrets(); undoRouting(); throttle(); availableWeights(); overrideLabels(); pageDrag()
         fieldMath(); mixedEach(); menuSpec(); drawToolPalette(); panelMemory(); tabPool(); sidebarPeek(); repeatHint(); exportNaming(); pasteImage(); canvasLink(); toastActions(); firstRun(); exportSettings(); copyAsAndZoom()
         bottomBars(); sidebarResize(); powerScrubAspect(); layoutGuides(); timelineMenu(); typeDetails(); fieldResets(); aboutInfo(); arrangeActions(); finderImageDrop()
-        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); tabRenameKeys(); recentlyClosedTabs(); pillPadding()
+        updateManifest(); updateVerdict(); updateInstall(); updateHelper(); tabOrder(); fileTabs(); tabSizing(); tabPress(); tabRenameFocus(); tabRenameKeys(); recentlyClosedTabs(); pillPadding(); personLabel()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    static func personLabel() {
+        check(PersonLabel.text(name: "Owner", role: "owner", me: true) == "You, Owner", "a Cloud that knows its owner only by role: not Owner, owner")
+        check(PersonLabel.text(name: "Anna", role: "owner", me: true) == "Anna (you), Owner", "you, named")
+        check(PersonLabel.text(name: "Ben", role: "editor", me: false) == "Ben, Editor", "someone else")
     }
 
     static func pillPadding() {

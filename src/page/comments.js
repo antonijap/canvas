@@ -1179,7 +1179,7 @@ function start(host) {
     shared.classList.toggle("on", !!state);
     if (!state) { shared.replaceChildren(); if (host.native && peopleSig !== "") host.post({peopleStrip:{people:[],status:"connected"}}); peopleSig = ""; return; }
     const me = fileState?.author || sync?.me || { name: st.me || "Me" };
-    const own = { by:me, name:me.name || st.me || "Me", role:state.role || "editor", color:L.colorOf(me.name || st.me), self:true };
+    const own = { by:me, name:(me.name && !/^owner( \d+)?$/i.test(me.name) ? me.name : st.me) || "Me", role:state.role || "editor", color:L.colorOf(me.name || st.me), self:true };
     const seen = new Set([me.id || me.email || me.name]);
     const people = [own];
     for (const p of host.presence?.people || []) {

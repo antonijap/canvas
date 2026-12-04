@@ -223,19 +223,22 @@ struct SharePopover: View {
         }
     }
 
+    /// The main action on its own full-width row, the others under it at half width each, so no title is ever cut
+    /// short in the popover's 300 pt.
     @ViewBuilder private func actions(_ b: ShareLogic.Buttons, _ d: ShareDraft) -> some View {
-        HStack(spacing: 8) {
-            if share.state.shared {
-                FieldButton(title: "Stop sharing", symbol: nil, style: .destructive) { share.stop(model) }
-                    .disabled(!b.stop).qaID("share-stop", label: "Stop sharing")
-            }
-            Spacer(minLength: 0)
-            if b.update { FieldButton(title: "Update link", symbol: nil) { share.update(model) }.qaID("share-update", label: "Update link") }
-            if b.save { FieldButton(title: "Save changes", symbol: nil, style: .prominent) { share.save(model) }.qaID("share-save", label: "Save changes") }
-            if b.copy { FieldButton(title: "Copy link", symbol: "doc.on.doc", style: .prominent) { share.copy(model) }.qaID("share-copy", label: "Copy link") }
+        VStack(spacing: 8) {
             if !share.state.shared {
-                FieldButton(title: share.busy ? "Creating\u{2026}" : "Create link", symbol: nil, style: b.create ? .prominent : .plain) { share.create(model) }
+                FieldButton(title: share.busy ? "Creating\u{2026}" : "Create link", symbol: nil, style: b.create ? .prominent : .plain, wide: true) { share.create(model) }
                     .disabled(!b.create).qaID("share-create", label: "Create link")
+            }
+            if b.save { FieldButton(title: "Save changes", symbol: nil, style: .prominent, wide: true) { share.save(model) }.qaID("share-save", label: "Save changes") }
+            if b.copy { FieldButton(title: "Copy link", symbol: "doc.on.doc", style: .prominent, wide: true) { share.copy(model) }.qaID("share-copy", label: "Copy link") }
+            if share.state.shared {
+                HStack(spacing: 8) {
+                    if b.update { FieldButton(title: "Update link", symbol: nil, wide: true) { share.update(model) }.qaID("share-update", label: "Update link") }
+                    FieldButton(title: "Stop sharing", symbol: nil, style: .destructive, wide: true) { share.stop(model) }
+                        .disabled(!b.stop).qaID("share-stop", label: "Stop sharing")
+                }
             }
         }
     }
