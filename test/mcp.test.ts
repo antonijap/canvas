@@ -92,7 +92,7 @@ after(async () => {
 });
 
 const TOOLS = [
-  "get_recipe", "insert_component", "add_image", "check_design", "set_motion", "get_motion", "render_motion",
+  "get_recipe", "insert_component", "add_image", "check_design", "set_motion", "get_motion", "render_motion", "add_sound", "set_sound",
   "list_clouds", "list_cloud_files", "create_cloud_file", "move_to_cloud", "move_to_local", "cloudflare_status", "set_cloud_domain", "cloud_usage", "share_file", "unshare_file", "get_share",
   "canvas_status", "launch_canvas", "list_tabs", "open_file", "close_tab", "get_current_file", "get_theme", "set_theme",
   "get_document_summary", "set_variables", "get_fonts", "list_installed_fonts", "lookup_nodes", "inspect_node",
@@ -1183,6 +1183,65 @@ test("motion tools replace, stagger, warn and render through the shared edit pat
   const undone = await call("undo", { file: motionFile });
   assert.equal(undone.isError, false, undone.text);
   assert.equal((await call("get_motion", { file: motionFile, nodeId: "motion-board" })).json.count, 2);
+});
+
+test("sound tools copy a sound in, time it free or with a layer's animation, list it, mix it and remove it", async () => {
+  const soundFile = path.join(dir, "sound.canvas.json");
+  fs.writeFileSync(soundFile, JSON.stringify({ version: "2.23", children: [{
+    id: "sound-board", type: "frame", name: "Sound", layout: "none", width: 200, height: 120, fill: "#111827",
+    children: [{ id: "chip", type: "rectangle", name: "Chip", x: 20, y: 20, width: 24, height: 24, fill: "#34D399",
+      motion: [{ id: "rise", on: "boardHover", tracks: [{ prop: "translateY", to: -12, delay: 200, duration: 300 }] }] }],
+  }] }));
+  // A 500 ms tone, 1 kHz, 8 kHz mono.
+  const { writeWav } = await import("../src/sound-mix.ts");
+  const tone = new Float32Array(4000).map((_, i) => Math.sin(i / 8000 * 2 * Math.PI * 1000) * 0.5);
+  const wav = path.join(dir, "Pop.wav");
+  fs.writeFileSync(wav, writeWav({ rate: 8000, channels: [tone] }));
+
+  const free = await call("add_sound", { file: soundFile, nodeId: "sound-board", path: wav, start: 100, id: "pop", fadeOut: 100 });
+  assert.equal(free.isError, false, free.text);
+  assert.equal(free.json.duration, 500);
+  assert.ok(fs.existsSync(path.join(dir, "sound.media", "Pop.wav")), "copied beside the file");
+  const tied = await call("add_sound", { file: soundFile, nodeId: "chip", path: wav, start: 50, id: "whoosh", volume: 0.5, trimStart: 100 });
+  assert.equal(tied.isError, false, tied.text);
+  const byId = (list: any[]) => Object.fromEntries(list.map(c => [c.id, c]));
+  let clips = byId(tied.json.sounds);
+  assert.deepEqual([clips.pop.at, clips.pop.end, clips.pop.src], [100, 600, "sound.media/Pop.wav"]);
+  assert.deepEqual([clips.whoosh.at, clips.whoosh.length, clips.whoosh.nodeId, clips.whoosh.volume], [250, 400, "chip", 0.5], "starts 50 ms after the animation's 200 ms delay");
+
+  // The clip follows its layer: a later animation moves it.
+  assert.equal((await call("set_motion", { file: soundFile, nodeIds: ["chip"], animations: [{ id: "rise", on: "boardHover", tracks: [{ prop: "translateY", to: -12, delay: 400, duration: 300 }] }] })).isError, false);
+  const board = await call("get_motion", { file: soundFile, nodeId: "sound-board" });
+  clips = byId(board.json.sounds);
+  assert.equal(clips.whoosh.at, 450);
+  assert.deepEqual((await call("get_motion", { file: soundFile, nodeId: "chip" })).json.sounds.map((c: any) => c.id), ["whoosh"], "a layer lists its own clips");
+
+  const moved = await call("set_sound", { file: soundFile, boardId: "chip", id: "whoosh", nodeId: null });
+  assert.equal(moved.isError, false, moved.text);
+  clips = byId(moved.json.sounds);
+  assert.deepEqual([clips.whoosh.at, clips.whoosh.nodeId], [450, undefined], "freed where it played");
+  assert.equal(byId((await call("set_sound", { file: soundFile, boardId: "sound-board", id: "whoosh", at: 0 })).json.sounds).whoosh.at, 0);
+  assert.equal((await call("set_sound", { file: soundFile, boardId: "sound-board", id: "nope", volume: 1 })).isError, true);
+  assert.equal((await call("add_sound", { file: soundFile, nodeId: "sound-board", path: path.join(dir, "notes.txt") })).isError, true);
+
+  const hasChrome = (() => { try { chromePath(); return true; } catch { return false; } })();
+  if (hasChrome) {
+    const out = path.join(dir, "mix.wav");
+    const film = await call("render_motion", { file: soundFile, nodeId: "sound-board", frames: [0, 150], audio: true, audioPath: out });
+    assert.equal(film.isError, false, film.text);
+    const meta = JSON.parse(film.content.find((c: any) => c.type === "text").text);
+    assert.equal(meta.audioFile, out);
+    assert.deepEqual(meta.soundsAt, [{ t: 0, clips: ["whoosh"] }, { t: 150, clips: ["pop", "whoosh"] }]);
+    const { readWav } = await import("../src/sound-mix.ts");
+    const mixed = readWav(fs.readFileSync(out))!;
+    assert.equal(mixed.channels[0].length, 600 / 1000 * mixed.rate);
+  }
+
+  const removed = await call("set_sound", { file: soundFile, boardId: "sound-board", id: "pop", remove: true });
+  assert.deepEqual(removed.json.sounds.map((c: any) => c.id), ["whoosh"]);
+  await call("set_sound", { file: soundFile, boardId: "sound-board", id: "whoosh", remove: true });
+  const saved = JSON.parse(fs.readFileSync(soundFile, "utf8"));
+  assert.equal(saved.children[0].sounds, undefined, "the last clip removed leaves no sounds key");
 });
 
 test("motion tools say what the app plays: a stacked board redraws, a layer that can't move is named with its reason", async () => {

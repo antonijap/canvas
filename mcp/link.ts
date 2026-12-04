@@ -18,6 +18,7 @@ export const LINK_TARGETS: Record<string, LinkTarget> = {
   inspect_node: "id", render_node: "id", set_node_props: "id", check_variation: "id",
   swap_instance: "ids", reset_overrides: "id", push_overrides: "id",
   set_motion: "nodeIds", get_motion: "nodeId", render_motion: "nodeId",
+  add_sound: "nodeId", set_sound: "file",
   pan_view: "nodeId",
   lookup_nodes: "within",
   set_active_page: "page",

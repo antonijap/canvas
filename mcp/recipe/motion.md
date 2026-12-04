@@ -37,3 +37,13 @@ Skip reasons and fixes:
 - `motion bounds exceed the renderer range`: a track value is too large to draw. Use smaller values.
 
 For the cheapest playback, keep each animated layer clear of later layers along its whole path, keep blend modes, masks and background blur out of animated layers and their parents, and don't animate opacity on a parent of another animated layer. A normal stack (photo, card, highlight, caption) plays either way. Use `render_motion` for a timestamped PNG of what the app plays.
+
+### Sound
+
+`add_sound` puts a sound file (.mp3, .m4a, .aac, .wav, .aif, .aiff, .caf) on a board's motion timeline. The file is copied into the package. Give `nodeId` the board to play the clip free on the timeline, with `start` in ms from the trigger. Give it a layer to tie the clip to that layer's animation: `start` then counts from the animation's first key (negative starts before it), and the clip moves when the animation is retimed. `animationId` follows one of the layer's animations. `trimStart` and `trimEnd` pick the part of the file, `volume` is 0 to 1, `fadeIn` and `fadeOut` are in ms.
+
+`set_sound` changes a clip by id: `at` moves it to a time on the board's timeline, `nodeId` ties it to another layer (or `null` frees it) without moving it, `remove: true` deletes it. Each call is one undo step.
+
+`get_motion` lists a board's clips (a layer's: the clips tied to it) with `at` and `end` on the timeline. `render_motion` lists the clips and which ones sound at each frame; `audio: true` mixes them into a WAV file and returns `audioFile`. Hover, the motion preview and timeline playback play the sounds in sync; scrubbing silences them.
+
+Time sounds to the motion the eye follows: a hit lands on the frame an element arrives or settles (a spring's first peak, not its start), a whoosh starts 50 to 100 ms before the move it carries and peaks with its fastest part, and a short fade (10 to 30 ms) on each clip avoids clicks.

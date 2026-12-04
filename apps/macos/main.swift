@@ -283,6 +283,8 @@ DispatchQueue.global(qos: .userInitiated).async {
 
 let config = WKWebViewConfiguration()
 config.websiteDataStore = .default() // the camera position per file lives in localStorage
+// Board motion plays its sounds on hover (src/page/sound.js), without a click first.
+config.mediaTypesRequiringUserActionForPlayback = []
 
 let model = CanvasModel(configuration: config, base: base)
 // Updates: the release manifest at launch and every 6 hours, release builds only (Updater.swift).

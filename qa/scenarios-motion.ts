@@ -1101,3 +1101,68 @@ sc("motion-timeline", "timeline marks a layer whose hover motion stays still, wi
     if (original) fs.writeFileSync(file, original);
   }
 });
+
+sc("motion-timeline", "sound clips show on the timeline, play with it and with the preview, and stop when scrubbed", {
+  covers: ["motion-timeline:sound"], skip: { visual: "Reads the timeline's clip rows and the page's sound calls." },
+}, async (t: T) => {
+  const { writeWav } = await import("../src/sound-mix.ts");
+  fs.mkdirSync(path.join(t.file, "media"), { recursive: true });
+  const tone = new Float32Array(3200).map((_, i) => Math.sin(i / 8000 * 2 * Math.PI * 440) * 0.4);
+  fs.writeFileSync(path.join(t.file, "media", "tone.wav"), writeWav({ rate: 8000, channels: [tone] }));
+  await openTimeline(t);
+  const sounds = [
+    { id: "s1", src: "media/tone.wav", name: "Tone", duration: 400, start: 100 },
+    { id: "s2", src: "media/tone.wav", name: "Tied", duration: 400, start: 50, nodeId: "tl_marker", volume: 0.5 },
+  ];
+  t.eq((await t.a.post("/api/update", { file: t.file, id: "tl_board", props: { sounds } })).revision !== undefined, true, "the board takes sounds");
+  await t.waitFor("document.querySelectorAll('.mt-clip').length === 2", "the clips on the timeline");
+  t.eq(await t.ev("Array.from(document.querySelectorAll('.mt-clip'), c => c.getAttribute('aria-label'))"),
+    ["Tone sound, 100 ms", "Tied sound, 50 ms"], "each clip sits at its time; a tied clip counts from its layer's animation");
+  t.eq(await t.ev("document.querySelector('.mt-total').textContent"), " / 0.50 s", "the timeline is as long as the last clip");
+  const stream = await t.ev(`(async () => {
+    const h = window.canvasHost, get = src => fetch(h.api("/api/sounds/stream") + "&src=" + encodeURIComponent(src));
+    const ok = await get("media/tone.wav"), outside = await get("../document.json"), other = await get("document.json");
+    return [ok.status, ok.headers.get("content-type"), outside.status, other.status];
+  })()`);
+  t.eq(stream, [200, "audio/wav", 404, 404], "the stream serves sound files in the package only");
+
+  await t.ev(`(() => {
+    const s = window.canvasHost.sound, play = s.play, stop = s.stop;
+    window.soundLog = [];
+    s.play = (who, clips, from) => { window.soundLog.push(["play", who, clips.map(c => c.id), Math.round(from)]); return play(who, clips, from); };
+    s.stop = (who, fade) => { window.soundLog.push(["stop", who ?? null]); return stop(who, fade); };
+  })()`);
+  const play = await timelinePoint(t, ".mt-play");
+  await t.io.click(play.x, play.y);
+  await t.waitFor("window.soundLog.some(e => e[0] === 'play' && e[1] === 'timeline')", "the timeline to play its sounds");
+  t.eq(await t.ev("window.soundLog.find(e => e[0] === 'play')"), ["play", "timeline", ["s1", "s2"], 0], "play starts every clip from the playhead");
+  const ruler = await timelinePoint(t, ".mt-ruler", 0.3);
+  await t.io.click(ruler.x, ruler.y);
+  await t.waitFor("window.canvasHost.sound.owner === null && window.__sound.voices === 0", "scrubbing to silence the sound");
+  t.eq(await t.ev("window.soundLog.some(e => e[0] === 'stop' && e[1] === 'timeline')"), true, "the scrub stops the timeline's sound");
+
+  const bar = await timelinePoint(t, ".mt-clip[data-clip=s1]", 0.5);
+  const scale = await t.ev<number>("(() => { const c = document.querySelector('.mt-clip[data-clip=s1]'); return c.getBoundingClientRect().width / 400; })()");
+  await t.io.drag(bar.x, bar.y, bar.x + 60 * scale, bar.y, { steps: 6 });
+  await t.flush();
+  const saved = async () => (await t.a.get("/api/node?id=tl_board&depth=0")).node.sounds;
+  t.eq((await saved()).find((c: { id: string }) => c.id === "s1").start, 160, "dragging a clip moves it");
+  await t.a.post("/api/history/undo");
+  t.eq((await saved()).find((c: { id: string }) => c.id === "s1").start, 100, "one Undo puts it back");
+
+  await t.waitFor("document.querySelector('.mt-clip[data-clip=s1]')?.getAttribute('aria-label') === 'Tone sound, 100 ms'", "the undone clip");
+  const clip = await timelinePoint(t, ".mt-clip[data-clip=s2]", 0.5);
+  await t.io.click(clip.x, clip.y);
+  await t.waitFor("document.querySelector('.mt-inspector-heading strong')?.textContent === 'Tied'", "the clip inspector");
+  t.eq(await t.ev("Array.from(document.querySelectorAll('.mt-inspector .mt-field'), f => f.firstChild.textContent + ' ' + f.querySelector('input').value)"),
+    ["Start 50 ms", "Volume 50 %", "Trim in 0 ms", "Trim out 400 ms", "Fade in 0 ms", "Fade out 0 ms"], "the inspector shows the clip's timing");
+  await t.ev(`(() => { const s = document.querySelector('.mt-tie select'); s.value = ""; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await t.flush();
+  const freed = (await saved()).find((c: { id: string }) => c.id === "s2");
+  t.eq([freed.start, freed.nodeId], [50, undefined], "untying keeps the clip where it plays");
+
+  await t.ev("window.soundLog = []; window.canvasCmd({cmd:'motionPreview', id:'tl_board'})");
+  await t.waitFor("window.soundLog.some(e => e[0] === 'play' && e[1] === 'hover')", "the motion preview to play the sounds");
+  await t.ev("window.canvasHost.motion.cancel()");
+  await t.waitFor("window.canvasHost.sound.owner === null", "the cancelled preview to stop its sound");
+});

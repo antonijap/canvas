@@ -23,6 +23,7 @@ if (host) {
     if (!active) return false;
     const { board, source, scene, ev, sprites, redraw } = active;
     active = null;
+    host.sound?.stop("hover", 0.08);
     playing = false;
     stats.sprites = 0;
     stats.redrawn = 0;
@@ -70,6 +71,7 @@ if (host) {
       const made = plan.layers.map(l => ({ ...l, id: l.node.id, rest: poseAffine({ opacity: 1 }, l.pivot), last: null, pose: null, presentedPose: null, basis: null }));
       active = { board, source, scene, ev, sprites: made, redraw: { through: posePaths(scene.root, ids) }, phase: "enter", at: performance.now(), preview };
       stats.redrawn = made.length;
+      playSound(scene);
       host.emit("motionSprites");
       return;
     }
@@ -99,6 +101,7 @@ if (host) {
       ev.motionBoard(board, source.x, source.y, { ...scene, root: hideMotionRoots(scene.root, promoted) });
       e.drawNow(board);
       active.at = performance.now();
+      playSound(scene);
       stats.sprites = made.length;
       host.emit("motionSprites");
     } catch (err) {
@@ -108,7 +111,15 @@ if (host) {
     }
   }
 
+  // The board's sounds play with its hover motion and its preview, never with a timeline seek (the timeline plays them).
+  function playSound(scene) {
+    const clips = seek ? [] : host.sound?.clips(scene.root) ?? [];
+    if (clips.length) host.sound.play("hover", clips, 0);
+  }
+
   function phase(name, now) {
+    if (name === "leave") host.sound?.stop("hover", 0.12);
+    else if (name === "enter" && active.phase !== "enter") playSound(active.scene);
     active.phase = name;
     active.at = now;
     for (const s of active.sprites) s.basis = s.presentedPose;

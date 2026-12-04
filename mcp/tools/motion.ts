@@ -7,6 +7,11 @@ import { api, ensureServer, resolveFile, ToolError } from "../client.ts";
 import { renderNode } from "../render.ts";
 import * as S from "../schemas.ts";
 import { Raw, tool } from "../tool.ts";
+import { boardSounds, soundList } from "./sounds.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { mixBoardSounds } from "../../src/sounds.ts";
 
 type Animation = { id: string; tracks: { delay?: number; keys?: { t: number; v: number }[] }[] };
 const enc = encodeURIComponent;
@@ -129,21 +134,41 @@ export function register(server: McpServer) {
     const cloudRefusals = info?.refused.filter(r => r.message === UPDATE_MOTION_HOST);
     const plays = nodes.length ? boardsMotion(doc, loaded.path, [id]) : {};
     if (Array.isArray(plays.skipped) && !board) plays.skipped = plays.skipped.filter(s => nodes.some(n => n.id === s.id));
-    return { nodeId: id, revision: fileRevision, nodes, count: nodes.reduce((n, r) => n + r.animations.length, 0), ...plays, ...(warnings.length ? { warnings } : {}),
+    // A board lists all its sound clips; a layer the clips tied to its animation.
+    const clips = soundList(boardSounds(doc, id).clips).filter(c => board || c.nodeId === id);
+    return { nodeId: id, revision: fileRevision, nodes, count: nodes.reduce((n, r) => n + r.animations.length, 0), ...plays, ...(clips.length ? { sounds: clips } : {}), ...(warnings.length ? { warnings } : {}),
       ...(cloudRefusals?.length ? { cloudRefusals } : {}) };
   }, { readOnlyHint: true });
-  tool(server, "render_motion", "Render a motion filmstrip as PNG using explicit times in milliseconds. Fits layout once and then poses each frame. Uses the selected node's resting box as the crop. Shows only what the app plays: skipped layers stay at rest and are listed with the reason.", {
+  tool(server, "render_motion", "Render a motion filmstrip as PNG using explicit times in milliseconds. Fits layout once and then poses each frame. Uses the selected node's resting box as the crop. Shows only what the app plays: skipped layers stay at rest and are listed with the reason. The answer lists the board's sound clips with their times and, per frame, the clips sounding then; audio: true also mixes the clips (volume, trims, fades) into a stereo WAV file from 0 ms to the last frame or the last clip's end, whichever is later, and returns its path.", {
     file: S.file,
     nodeId: z.string().min(1),
     t: z.number().min(0).max(3600000).optional(),
     frames: z.array(z.number().min(0).max(3600000)).min(1).max(12).optional(),
+    audio: z.boolean().optional().describe("Mix the board's sound clips into a WAV file"),
+    audioPath: z.string().min(1).max(4096).optional().describe("Absolute .wav path for the mix (default: a file in the temporary folder)"),
   }, async a => {
     if (a.t !== undefined && a.frames) throw new ToolError("invalid", "Pass t or frames.");
     await ensureServer();
     const file = await resolveFile(a.file);
     const times = a.frames ?? (a.t === undefined ? [0, 60, 120, 180, 240, 300] : [a.t]);
     const r = await renderNode({ file, id: a.nodeId, motionTimes: times, settle: async () => (await flush(file)).fileRevision });
+    const loaded = loadDoc(resolveDocPath(file));
+    const found = boardSounds(loaded.doc, a.nodeId);
+    const sound: Record<string, unknown> = {};
+    if (found.clips.length) {
+      sound.sounds = soundList(found.clips);
+      sound.soundsAt = times.map((t: number) => ({ t, clips: found.clips.filter(c => t >= c.at && t < c.end).map(c => c.id) }));
+    }
+    if (a.audio) {
+      if (!found.clips.length) throw new ToolError("invalid", "The board has no sound clips to mix.", "Add one with add_sound.");
+      const out = a.audioPath ? path.resolve(a.audioPath.replace(/^~(?=\/)/, os.homedir())) : path.join(os.tmpdir(), "canvas-motion-audio", `${found.board.replace(/[^\w-]/g, "_")}.wav`);
+      if (!out.endsWith(".wav")) throw new ToolError("invalid", "audioPath must end in .wav");
+      const mix = await mixBoardSounds(loaded.path, found.root, Math.max(...times, ...found.clips.map(c => c.end)));
+      await fs.promises.mkdir(path.dirname(out), { recursive: true });
+      await fs.promises.writeFile(out, mix.wav);
+      Object.assign(sound, { audioFile: out, audioMs: Math.round(mix.end), ...(mix.missing.length ? { missingSounds: mix.missing } : {}) });
+    }
     return new Raw([{ type: "image", data: r.image.toString("base64"), mimeType: r.mime },
-      { type: "text", text: JSON.stringify({ nodeId: r.id, frames: times, ...(r.motion ? motionFields(r.motion) : {}), warnings: r.warnings.slice(0, 10) }) }]);
+      { type: "text", text: JSON.stringify({ nodeId: r.id, frames: times, ...(r.motion ? motionFields(r.motion) : {}), ...sound, warnings: r.warnings.slice(0, 10) }) }]);
   }, { readOnlyHint: true });
 }

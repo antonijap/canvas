@@ -1,6 +1,9 @@
 import { isCubicEase, segmentEase, springParams } from "./motion-logic.js";
 import { addKey, addTimelineProperty, availableTimelineProperties, axisInset, editTrack, keyValue, moveKeys, removeKey, rulerStep, timelineLayers, timelineProperties, trackValue, zoomAtTime } from "./timeline-logic.js";
 import { disableTextSuggestions } from "./text-suggestions.js";
+import { editClip, placeClip, resolveSounds, SOUND_TYPES, soundsEnd, tieClip } from "./sound-logic.js";
+
+const isSoundFile = f => Object.keys(SOUND_TYPES).some(ext => (f?.name ?? "").toLowerCase().endsWith(ext));
 
 const paths = {
   play: "M3 2.3c0-.6.7-.9 1.2-.6l7.3 4.7c.4.3.4.9 0 1.2l-7.3 4.7c-.5.3-1.2 0-1.2-.6z",
@@ -113,7 +116,7 @@ function numberField(label, value, commit, disabled, suffix = "") {
   reset(value);
   input.onfocus = () => input.select();
   input.onchange = () => {
-    const raw = input.value.replace(/−/g, "-").trim().replace(/\s*ms$/i, "");
+    const raw = input.value.replace(/−/g, "-").trim().replace(/\s*(ms|%)$/i, "");
     const next = raw && Number(raw);
     reset(Number.isFinite(next) ? commit(next) : value);
   };
@@ -158,6 +161,7 @@ function installTimeline(host) {
   let layers = [], byId = new Map(), rowId, keyIndex = 0, collapsed = new Set(), readouts = [];
   let scale = 1, length = 0, time = 0, loopPreview = false, frame = 0, started = 0, drag = null, pinchScale = 1;
   let controls = null, resize = null, curl = null, reportedHeight = 0;
+  let sounds = [], clipId = null, cycle = 0;
   const axisX = t => axisInset + t * scale;
   const selectedRow = () => byId.get(rowId);
   const seek = t => { time = clamp(t, 0, length); updateTime(); if (model) host.motion?.seek(model.board, time); };
@@ -218,7 +222,7 @@ function installTimeline(host) {
     dismissed = manual = false;
     request?.abort(); request = null;
     show(false);
-    model = null; rowId = undefined; keyIndex = 0; collapsed = new Set(); time = 0; scale = 1;
+    model = null; rowId = undefined; keyIndex = 0; collapsed = new Set(); time = 0; scale = 1; clipId = null;
     tracks.scrollLeft = tracks.scrollTop = 0;
     watch(!!id && shown);
     refresh();
@@ -294,9 +298,12 @@ function installTimeline(host) {
     const row = selectedRow() ?? layers.find(l => l.id === selected)?.rows[0] ?? (manual ? undefined : byId.values().next().value);
     if (row?.id !== rowId) { rowId = row?.id; keyIndex = row ? row.keys.length - 1 : 0; }
     if (row) keyIndex = Math.min(keyIndex, row.keys.length - 1);
-    length = Math.max(0, ...layers.map(layer => layer.end));
+    sounds = resolveSounds(model?.root);
+    if (clipId && !sounds.some(c => c.id === clipId)) clipId = null;
+    length = Math.max(0, ...layers.map(layer => layer.end), soundsEnd(sounds));
     time = Math.min(time, length);
-    if (!byId.size && !(manual && layers.length)) { show(false); return; }
+    if (!byId.size && !sounds.length && !(manual && layers.length)) { show(false); return; }
+    host.sound?.preload(sounds);
     show(true);
     draw();
   }
@@ -406,16 +413,45 @@ function installTimeline(host) {
         });
       }
     }
+    if (sounds.length) {
+      const group = element("div", "mt-line mt-sound-group"), cell = element("div", "mt-label"), axis = element("div", "mt-axis");
+      cell.append(element("span", "mt-group-label", "Sound"));
+      group.append(cell, axis); lines.push(group);
+      const names = new Map(layers.map(layer => [layer.id, layer.name]));
+      for (const clip of sounds) {
+        const line = element("div", "mt-line"), cell = element("div", "mt-label"), axis = element("div", "mt-axis");
+        axis.dataset.clip = clip.id;
+        const label = button("mt-row-label", "", clip.name);
+        label.dataset.clip = clip.id;
+        label.append(element("span", "mt-row-name", clip.name), element("span", "mt-row-value", Math.round(clip.volume * 100) + "%"));
+        const bar_ = button("mt-clip", "", clip.name + " sound, " + digits(clip.at, 6) + " ms");
+        bar_.dataset.clip = clip.id;
+        bar_.setAttribute("aria-disabled", String(!writable()));
+        if (clip.nodeId) bar_.title = "Plays with " + (names.get(clip.nodeId) ?? clip.nodeId) + (clip.unanchored ? " (its animation is gone)" : "");
+        const fades = [clip.fadeIn, clip.fadeOut].map(f => clip.length ? f / clip.length * 100 : 0);
+        bar_.style.setProperty("--mt-fade-in", fades[0] + "%");
+        bar_.style.setProperty("--mt-fade-out", fades[1] + "%");
+        bar_.append(element("span", "", clip.name));
+        bar(bar_, clip.at, clip.end);
+        axis.append(bar_);
+        cell.append(label); line.append(cell, axis); lines.push(line);
+      }
+    }
     if (rows.contains(document.activeElement)) panel.focus({ preventScroll: true });
     rows.replaceChildren(...lines);
     drawSelection();
   }
   function drawSelection() {
     for (const group of rows.querySelectorAll("[data-layer-id]")) {
-      group.toggleAttribute("data-selected", !rowId && group.dataset.layerId === selected);
+      group.toggleAttribute("data-selected", !rowId && !clipId && group.dataset.layerId === selected);
+    }
+    for (const axis of rows.querySelectorAll(".mt-axis[data-clip]")) {
+      const on = axis.dataset.clip === clipId;
+      axis.toggleAttribute("data-selected", on);
+      axis.parentElement.toggleAttribute("data-selected", on);
     }
     for (const axis of rows.querySelectorAll(".mt-axis[data-row]")) {
-      const selected = axis.dataset.row === rowId;
+      const selected = !clipId && axis.dataset.row === rowId;
       axis.toggleAttribute("data-selected", selected);
       axis.parentElement.toggleAttribute("data-selected", selected);
       for (const dot of axis.querySelectorAll(".mt-key")) {
@@ -435,9 +471,43 @@ function installTimeline(host) {
     for (const { row, value } of readouts) value.textContent = display(digits(trackValue(row.compiled, time), row.track.prop.startsWith("scale") ? 3 : 2));
   }
 
+  function drawClipInspector(clip) {
+    const raw = model.root.sounds.find(c => c.id === clip.id);
+    const title = element("div", "mt-inspector-heading");
+    title.append(element("strong", "", clip.name), element("span", "", "Sound"));
+    const disabled = !writable();
+    const edit = changes => { changeClip(clip.id, c => editClip(c, changes)); };
+    const ms = (label, value, commit) => numberField(label, value, v => commit(Math.max(0, Math.round(v))), disabled, " ms");
+    const timing = element("div", "mt-fields"), trims = element("div", "mt-fields"), fades = element("div", "mt-fields");
+    timing.append(
+      ms("Start", clip.at, at => { changeClip(clip.id, c => placeClip(model.root, c, at)); return at; }),
+      numberField("Volume", clip.volume * 100, v => { v = clamp(Math.round(v), 0, 100); edit({ volume: v / 100 }); return v; }, disabled, " %"),
+    );
+    trims.append(
+      ms("Trim in", clip.from, v => { v = Math.min(v, clip.from + clip.length - 10); edit({ trimStart: v || null }); return v; }),
+      ms("Trim out", clip.from + clip.length, v => { v = Math.max(v, clip.from + 10); edit({ trimEnd: raw.duration !== undefined && v >= raw.duration ? null : v }); return v; }),
+    );
+    fades.append(
+      ms("Fade in", clip.fadeIn, v => { v = Math.min(v, clip.length); edit({ fadeIn: v || null }); return v; }),
+      ms("Fade out", clip.fadeOut, v => { v = Math.min(v, clip.length); edit({ fadeOut: v || null }); return v; }),
+    );
+    const animated = layers.filter(layer => layer.rows.length);
+    const tie = picker("Plays with", [["", "Plays on its own"], ...animated.map(layer => [layer.id, "With " + layer.name])]);
+    tie.box.classList.add("mt-tie");
+    pickValue(tie.select, clip.nodeId ?? "", [["", ""], ...animated.map(layer => [layer.id])]);
+    tie.select.disabled = disabled;
+    tie.select.onchange = () => changeClip(clip.id, c => tieClip(model.root, c, tie.select.value || null));
+    const remove = button("mt-remove", "Remove sound");
+    remove.disabled = disabled;
+    remove.onclick = () => removeClip(clip.id);
+    inspector.replaceChildren(title, timing, trims, fades, tie.box, remove);
+  }
+
   function drawInspector() {
     const row = selectedRow(), index = keyIndex, key = row?.keys[index];
     curl = null;
+    const clip = clipId && sounds.find(c => c.id === clipId);
+    if (clip) { drawClipInspector(clip); return; }
     if (!key) { inspector.replaceChildren(element("div", "mt-empty", "No keyframes")); return; }
     const title = element("div", "mt-inspector-heading");
     title.append(element("strong", "", props[row.track.prop]), element("span", "", `Keyframe ${index + 1} of ${row.keys.length}`));
@@ -488,9 +558,78 @@ function installTimeline(host) {
     drawPickers(); drawRuler(); drawTracks(); drawInspector(); updateTime();
   }
   function choose(row, i = row.keys.length - 1) {
-    if (row.id === rowId && i === keyIndex) return;
-    rowId = row.id; keyIndex = i;
+    if (row.id === rowId && i === keyIndex && !clipId) return;
+    rowId = row.id; keyIndex = i; clipId = null;
     drawSelection(); drawPickers(); drawInspector();
+  }
+  function chooseClip(id) {
+    if (clipId === id) return;
+    clipId = id;
+    drawSelection(); drawInspector();
+  }
+
+  // Sounds live on the board (`sounds`): every edit writes the whole list, one undo step each.
+  function saveSounds(next, gesture = crypto.randomUUID()) {
+    const target = model;
+    if (!target?.board || !writable()) return;
+    const previous = target.root.sounds ?? [];
+    target.root.sounds = next;
+    target.pending++;
+    target.queue = (target.queue ?? Promise.resolve()).then(async () => {
+      if (target.failed) return;
+      const write = expectedRevision => fetch("/api/update", {
+        method: "POST", headers: { "x-canvas": "1", "content-type": "application/json" },
+        body: JSON.stringify({ file: host.file, id: target.board, ...(next.length ? { props: { sounds: next } } : { props: {}, remove: ["sounds"] }), expectedRevision, gesture }),
+      });
+      let response = await write(target.revision);
+      let result = await response.json();
+      if (response.status === 409 && result.code === "stale_revision") {
+        const current = await readTimeline(target.board);
+        if (current.board === target.board && JSON.stringify(current.root?.sounds ?? []) === JSON.stringify(previous)) {
+          response = await write(current.revision);
+          result = await response.json();
+        }
+      }
+      if (!response.ok) throw new Error(result.error || "Could not save the sound");
+      target.revision = result.revision;
+    }).catch(err => {
+      target.failed = true;
+      host.toast(err.message);
+    }).finally(() => {
+      target.pending--;
+      if (target === model && !target.pending) refresh(true);
+    });
+    rebuild();
+  }
+  function changeClip(id, change, gesture) {
+    const list = model?.root?.sounds ?? [];
+    const next = list.map(c => c.id === id ? change(c) : c);
+    if (JSON.stringify(next) !== JSON.stringify(list)) saveSounds(next, gesture);
+  }
+  function removeClip(id) {
+    const list = model?.root?.sounds ?? [];
+    clipId = null;
+    saveSounds(list.filter(c => c.id !== id));
+  }
+  /** Sound files dropped on the timeline (or on the canvas with a board's layer selected): clips at the playhead. */
+  async function addSoundFiles(files) {
+    if (!writable()) { host.toast("This file can't be edited"); return; }
+    const target = model, at = time, added = [];
+    try {
+      for (const file of files.slice(0, 8)) {
+        const response = await fetch(host.api("/api/sounds/import") + "&name=" + encodeURIComponent(file.name), {
+          method: "POST", headers: { "x-canvas": "1", "content-type": file.type || "application/octet-stream" }, body: file,
+        });
+        const made = await response.json();
+        if (!response.ok) throw new Error(made.error || "Could not add the sound");
+        added.push({ id: crypto.randomUUID().slice(0, 8), src: made.src, name: made.name, hash: made.hash, duration: made.duration, start: Math.round(at) });
+      }
+    } catch (err) {
+      host.toast(err.message);
+    }
+    if (!added.length || target !== model) return;
+    clipId = added.at(-1).id;
+    saveSounds([...(model.root.sounds ?? []), ...added]);
   }
   function editAnimation(row, animation, gesture) {
     const motion = row.layer.motion.map(a => a === row.animation ? animation : a);
@@ -544,6 +683,7 @@ function installTimeline(host) {
     play.replaceChildren(icon(frame ? "pause" : "play"));
   }
   function pause() {
+    host.sound?.stop("timeline");
     if (!frame) return;
     cancelAnimationFrame(frame); frame = 0; activePlayback();
   }
@@ -551,6 +691,9 @@ function installTimeline(host) {
     const elapsed = Math.max(0, ms - started);
     if (!open || !shown || document.hidden || !length) { pause(); return; }
     if (elapsed >= length && !loopPreview) { seek(length); pause(); return; }
+    // Each loop of the preview plays the sounds again from the start.
+    const lap = Math.floor(elapsed / length);
+    if (lap !== cycle) { cycle = lap; host.sound?.play("timeline", sounds, elapsed % length); }
     seek(elapsed % length);
     frame = requestAnimationFrame(advance);
   }
@@ -559,7 +702,9 @@ function installTimeline(host) {
     if (!length) return;
     if (time >= length) time = 0;
     started = performance.now() - time;
+    cycle = 0;
     seek(time);
+    host.sound?.play("timeline", sounds, time);
     frame = requestAnimationFrame(advance);
     activePlayback();
   }
@@ -570,7 +715,8 @@ function installTimeline(host) {
     if (drag) return;
     pause();
     drag = { ...state, x: e.clientX, y: e.clientY, pointer: e.pointerId };
-    if (state.kind !== "keys") capture(e);
+    // Keys and clips capture once they move, so a plain click still selects them.
+    if (state.kind !== "keys" && state.kind !== "clip") capture(e);
   }
   function capture(e) {
     panel.focus({ preventScroll: true });
@@ -607,6 +753,8 @@ function installTimeline(host) {
       rows.querySelectorAll("[data-layer]").forEach(el => { if (el.dataset.layer === id) el.focus({ preventScroll: true }); });
       return;
     }
+    const clip = e.target.closest("[data-clip]");
+    if (clip) { chooseClip(clip.dataset.clip); return; }
     const axis = e.target.closest(".mt-axis[data-row]");
     const row = byId.get(axis?.dataset.row ?? e.target.closest(".mt-row-label")?.dataset.row);
     if (row) {
@@ -627,6 +775,12 @@ function installTimeline(host) {
       begin(e, { kind: "curve", row, index: keyIndex, handle: Number(curveHandle.dataset.handle), rect: graph.getBoundingClientRect(), low, high, original: row.keys, gesture: crypto.randomUUID() });
       return;
     }
+    const clipBar = e.target.closest(".mt-clip");
+    if (clipBar) {
+      const clip = sounds.find(c => c.id === clipBar.dataset.clip);
+      if (clip && writable()) begin(e, { kind: "clip", clip, original: model.root.sounds, gesture: crypto.randomUUID() });
+      return;
+    }
     const key = e.target.closest("[data-key]"), segment = e.target.closest("[data-segment]");
     if (!key && !segment) return;
     const row = byId.get(e.target.closest(".mt-axis")?.dataset.row), i = Number(key?.dataset.key ?? segment.dataset.segment);
@@ -636,7 +790,21 @@ function installTimeline(host) {
   panel.addEventListener("pointermove", e => {
     if (drag?.pointer !== e.pointerId) return;
     if (drag.kind === "playhead") { seek(timeAt(e.clientX)); return; }
-    if (!drag.keys && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 2) return;
+    if (!drag.keys && !drag.sounds && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 2) return;
+    if (drag.kind === "clip") {
+      const { clip, original } = drag;
+      if (!panel.hasPointerCapture(e.pointerId)) { capture(e); chooseClip(clip.id); }
+      let at = clip.at + (e.clientX - drag.x) / scale;
+      if (e.shiftKey) at = Math.round(at / 10) * 10;
+      drag.sounds = original.map(c => c.id === clip.id ? placeClip(model.root, c, at) : c);
+      // Preview the move; the release writes once.
+      model.root.sounds = drag.sounds;
+      sounds = resolveSounds(model.root);
+      drawTracks(); updateTime();
+      model.root.sounds = original;
+      sounds = resolveSounds(model.root);
+      return;
+    }
     if (drag.kind === "curve") {
       const { rect, low, high, original, index, handle } = drag;
       const x = clamp(((e.clientX - rect.left) / rect.width * 256 - 8) / 240, 0, 1);
@@ -654,6 +822,10 @@ function installTimeline(host) {
   function finishDrag(e) {
     if (drag?.pointer !== e.pointerId) return;
     const last = drag; drag = null;
+    if (last.sounds) {
+      if (e.type === "pointerup") saveSounds(last.sounds, last.gesture);
+      else draw();
+    }
     if (last.keys) {
       if (e.type === "pointerup") changeKeys(last.row, last.keys, keyIndex, last.gesture);
       draw();
@@ -699,9 +871,15 @@ function installTimeline(host) {
 
   panel.addEventListener("keydown", e => {
     if (e.target.closest("input,select") || e.metaKey || e.ctrlKey || e.altKey) return;
-    const row = selectedRow();
+    const row = selectedRow(), clip = clipId && sounds.find(c => c.id === clipId);
     const direction = e.code === "ArrowLeft" || e.code === "ArrowDown" ? -1 : e.code === "ArrowRight" || e.code === "ArrowUp" ? 1 : 0;
     if (e.code === "Space") { if (!e.repeat) playPause(); }
+    else if (clip && e.target !== handle && (direction || ["Delete", "Backspace"].includes(e.code))) {
+      if (writable()) {
+        if (direction) changeClip(clip.id, c => placeClip(model.root, c, clip.at + direction * (e.shiftKey ? 10 : 1)));
+        else removeClip(clip.id);
+      }
+    }
     else if (e.target === handle && direction) { pause(); seek(time + direction * (e.shiftKey ? 10 : 1)); }
     else if (["Delete", "Backspace"].includes(e.code)) {
       if (row && writable()) {
@@ -720,6 +898,24 @@ function installTimeline(host) {
     if (e.code !== "KeyT" || !e.metaKey || !e.altKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (!e.repeat) toggle();
+  }, true);
+  // Sound files: dropped on the open timeline, or on the canvas while a board or one of its layers is selected.
+  const soundFiles = e => [...(e.dataTransfer?.files ?? [])].filter(isSoundFile);
+  const carriesFiles = e => [...(e.dataTransfer?.types ?? [])].includes("Files");
+  addEventListener("dragover", e => {
+    if (carriesFiles(e) && e.target.closest?.(".motion-timeline")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }
+  }, true);
+  addEventListener("drop", async e => {
+    const files = soundFiles(e);
+    if (!files.length) return;
+    // Taken here, before the canvas's image drop, which turns other files away.
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!selected) { host.toast("Select a board, then drop the sound to add it to its motion"); return; }
+    if (!open) {
+      openSelected(selected);
+      for (let i = 0; i < 50 && (!model || request); i++) await new Promise(r => setTimeout(r, 40));
+    }
+    if (model?.board) addSoundFiles(files);
   }, true);
   host.on("select", selection);
   host.on("deselect", () => selection(null));

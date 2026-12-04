@@ -24,6 +24,7 @@ import { register as variations } from "./tools/variations.ts";
 import { register as links } from "./tools/links.ts";
 import { register as design } from "./tools/design.ts";
 import { register as motion } from "./tools/motion.ts";
+import { register as sounds } from "./tools/sounds.ts";
 import { register as comments } from "./tools/comments.ts";
 import { register as share } from "./tools/share.ts";
 
@@ -62,7 +63,7 @@ const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS });
 // "Connected" on the Welcome card and in Settings > Agents.
 server.server.oninitialized = () => { setAgentName(server.server.getClientVersion()?.name); sayHello(); };
 
-for (const r of [app, document, selection, camera, visuals, edits, structure, layout, widgets, shaders, videos, pages, ux, variations, links, comments, design, motion, share]) r(server);
+for (const r of [app, document, selection, camera, visuals, edits, structure, layout, widgets, shaders, videos, pages, ux, variations, links, comments, design, motion, sounds, share]) r(server);
 
 server.registerResource("state", "canvas://state", { title: "Canvas state", description: "Server, app, open pages and the current selection", mimeType: "application/json" }, async (uri) => {
   if (background()) {

@@ -54,6 +54,7 @@ import { handleShaderRoute, settleShaderSources } from "./shaders.ts";
 import { handleImageRoute } from "./images.ts";
 import { assetTag, jpegPreviews, packPreviews, PREVIEW_BATCH } from "./image-previews.ts";
 import { handleVideoRoute } from "./videos.ts";
+import { handleSoundRoute } from "./sounds.ts";
 import { loadBox } from "./boardbox.ts";
 import { fitCam, keepLabels, overlayNode, pickPage, retryDelay, unionRect, wheelAction, zoomAt } from "./pagelogic.ts";
 import { handleHistoryRoute, historyState, nodeDiff, nodeLabel, onAgentEdit, onHistory, resetHistory, propsOf, record, type NodeOp } from "./history.ts";
@@ -705,6 +706,7 @@ try {
       if (await handleShaderRoute(req, res, url, (f, id) => trackChange(f, "widget:" + id))) return;
       if (await handleImageRoute(req, res, url)) return;
       if (await handleVideoRoute(req, res, url, (f, id) => trackChange(f, "widget:" + id))) return;
+      if (await handleSoundRoute(req, res, url)) return;
       if (await handleWidgetRoute(req, res, url, (f, id) => trackChange(f, "widget:" + id))) return;
       if (await handleVotesRoute(req, res, url, voteDeps)) return;
       if (await handleCommentsRoute(req, res, url, tellCommentPages)) return;
@@ -1227,7 +1229,7 @@ try {
           n.children?.forEach(c => visit(c, active));
         };
         visit(root ?? expand(buildIndex(snap.doc), top, []), defaultTheme(snap.doc));
-        return json(res, selected ? { board: board.id, key: board.key, revision: snap.revision, root: { children } } : { board: null });
+        return json(res, selected ? { board: board.id, key: board.key, revision: snap.revision, root: { children, sounds: Array.isArray(top.sounds) ? top.sounds : [] } } : { board: null });
       }
       if (url.pathname === "/api/node") {
         const hit = nodeAt(snap, url.searchParams.get("id") ?? "", nodeDepth(url.searchParams.get("depth")));
@@ -4476,6 +4478,7 @@ function historyStep(dir, plain) {
 <script type="module" src="/page/widgets.js"></script>
 <script type="module" src="/page/drops.js"></script>
 <script type="module" src="/page/shaders.js"></script>
+<script type="module" src="/page/sound.js"></script>
 <script type="module" src="/page/motion.js"></script>
 <script type="module" src="/page/timeline.js"></script>
 <script type="module" src="/page/videos.js"></script>

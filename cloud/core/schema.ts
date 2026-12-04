@@ -4,6 +4,7 @@
 // (cloud/core/files/apply.ts) use the same rules. The span and list checks are the page's own pure modules.
 
 import { checkMotion, checkMotionOverride, checkMotionOverrides } from "./motion.ts";
+import { checkSounds } from "./sounds.ts";
 import { spanErrors } from "../../src/page/text-spans.js";
 import { listErrors, paragraphCount } from "../../src/page/text-paras.js";
 
@@ -20,7 +21,7 @@ const LAYOUT = ["layout", "gap", "layoutIncludeStroke", "padding", "justifyConte
 const TEXT_STYLE = ["fontFamily", "fontSize", "fontWeight", "letterSpacing", "fontStyle", "underline", "lineHeight", "textAlign", "textAlignVertical", "strikethrough", "href"];
 
 export const NODE_KEYS: Record<string, Set<string>> = {
-  frame: new Set([...ENTITY, ...SIZE, ...GRAPHICS, "cornerRadius", "cornerSmoothing", "children", ...LAYOUT, "clip", "placeholder", "slot"]),
+  frame: new Set([...ENTITY, ...SIZE, ...GRAPHICS, "cornerRadius", "cornerSmoothing", "children", ...LAYOUT, "clip", "placeholder", "slot", "sounds"]),
   group: new Set([...ENTITY, "children", "effect"]),
   rectangle: new Set([...ENTITY, ...SIZE, ...GRAPHICS, "cornerRadius", "cornerSmoothing"]),
   ellipse: new Set([...ENTITY, ...SIZE, ...GRAPHICS, "innerRadius", "startAngle", "sweepAngle"]),
@@ -165,6 +166,7 @@ export function validateNode(node: DocNode, opts: { keys?: string[]; path?: stri
     }
     if (!opts.replay) {
       if (k === "motion") checkMotion(v, where, errs);
+      if (k === "sounds") checkSounds(v, where, errs);
       if (type === "ref") {
         if (k === "descendants") checkMotionOverrides(v, where, errs);
         else if (k.startsWith("descendants/")) checkMotionOverride(v, `${where}.${k}`, errs);
@@ -231,6 +233,7 @@ export function unknownKeys(node: DocNode, deep = true, path?: string): string[]
     for (const k of Object.keys(node)) if (node[k] !== undefined && !allowed.has(k) && !KNOWN_KEYS.has(k)) out.push(`${where}: "${k}" is a property this version of Canvas does not know; kept as it is`);
   }
   if (node.motion !== undefined) checkMotion(node.motion, where, [], out);
+  if (node.sounds !== undefined) checkSounds(node.sounds, where, [], out);
   if (type === "ref") checkMotionOverrides(node.descendants, where, [], out);
   if (deep && Array.isArray(node.children)) node.children.forEach((c, i) => out.push(...unknownKeys(c, true, path ? `${where}.children[${i}]` : undefined)));
   return out;
