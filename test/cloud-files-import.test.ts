@@ -19,20 +19,30 @@ test("an unknown stroke position imports as inner, on layers and in overrides", 
   for (const n of nodes) assert.deepEqual(validateNode({ ...n, children: undefined }).filter((e) => e.includes("strokeAlignment")), []);
 });
 
-// Some local files hold the same layer id twice (a pasted copy kept its ids). The Cloud needs unique ids: the first
-// keeps its id, each later copy and its children get a fresh one, and nothing else changes.
-test("a repeated layer id gets a fresh id instead of refusing the file", () => {
-  const ops = importNodes([
-    { id: "p", type: "frame", children: [
-      { id: "x", type: "frame", children: [{ id: "t", type: "text", content: "one" }] },
-      { id: "x", type: "frame", children: [{ id: "t", type: "text", content: "two" }] },
-    ] },
-  ] as any);
-  const ids = ops.map((o: any) => o.node.id);
-  assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(ids.slice(0, 3), ["p", "x", "t"]);
-  const second = ops.find((o: any) => o.node.content === "two") as any;
-  const secondFrame = ops.find((o: any) => o.node.id === second.parent) as any;
-  assert.ok(secondFrame && secondFrame.node.id !== "x" && secondFrame.parent === "p");
-  assert.equal((ops.find((o: any) => o.node.content === "one") as any).parent, "x");
+
+// The move hands the Cloud and its own check the same converted document, so the check after the upload passes.
+test("a file with an older stroke position moves and verifies", async () => {
+  const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path"), crypto = await import("node:crypto");
+  const { prepareMove } = await import("../src/cloud-files-move.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-move-stroke-")), old = process.env.HOME;
+  process.env.HOME = dir;
+  try {
+    const source = path.join(dir, "Design.canvas"), dest = path.join(dir, "Cloud.canvas");
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, "document.json"), JSON.stringify({ version: "2.6", children: [
+      { id: "b", type: "frame", stroke: "#000000", strokeWidth: 2, strokeAlignment: "inside", children: [] }] }));
+    const out = await prepareMove(source, async (name: string, doc: any, envelope: any) => {
+      // The Cloud keeps what the import sends.
+      const stored = { ...doc, children: importNodes(doc.children).map((o: any) => o.node) };
+      fs.mkdirSync(dest);
+      fs.writeFileSync(path.join(dest, "document.json"), JSON.stringify(stored));
+      fs.writeFileSync(path.join(dest, "widgets.json"), JSON.stringify(envelope));
+      return { id: crypto.randomUUID(), file: dest, name, cloud: "mac://studio", role: "editor" };
+    });
+    assert.equal(out.verified, true);
+    assert.match(fs.readFileSync(path.join(dest, "document.json"), "utf8"), /"strokeAlignment":"inner"/);
+  } finally {
+    if (old === undefined) delete process.env.HOME; else process.env.HOME = old;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

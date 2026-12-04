@@ -13,6 +13,7 @@ import { sniffType, UPLOAD_LIMITS } from '../cloud/core/files/uploads.ts';
 import { stripPagePattern } from '../cloud/core/files/state.ts';
 import { trashPackage } from './cloud-files-trash.ts';
 import { readMoveAsset, readPackageFile, withPackageFile } from './cloud-files-assets.ts';
+import { knownStroke } from './cloud-files-import.ts';
 export class MovePendingError extends Error {
     readonly status = 409;
     readonly code = 'move_pending';
@@ -308,6 +309,8 @@ export async function prepareMove(source: string, publish: (name: string, doc: R
     if(Array.isArray(doc.fonts))for(const f of doc.fonts)for(const key of ["url","file","src"])if(typeof f[key]==='string')f[key]=assetRef(f[key], 'fonts');
     walk(doc);
     const renamed = renamedLine(renameDuplicateIds(doc));
+    // What the Cloud's schema refuses but the engine draws the same (src/cloud-files-import.ts knownStroke).
+    Object.assign(doc, knownStroke(doc));
     const note = (notice?: string) => [renamed, notice].filter(Boolean).join(' ') || undefined;
     walk(env);
     const commentStat = fs.lstatSync(path.join(pkg, 'comments.json'), { throwIfNoEntry: false });
