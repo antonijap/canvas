@@ -92,8 +92,8 @@ function world(o: { shared?: boolean; liveBoards?: { n: number; page: string; bo
 
 const store = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "share-auto-")), "share-auto.json");
 
-function setup(w: ReturnType<typeof world>, o: { delayMs?: number; file?: string } = {}) {
-  const auto = createAutoShare({ deps: () => w.deps, file: o.file ?? store(), delayMs: o.delayMs ?? 40, retryMs: 40, watch: false });
+function setup(w: ReturnType<typeof world>, o: { delayMs?: number; file?: string; adoptRetryMs?: number } = {}) {
+  const auto = createAutoShare({ deps: () => w.deps, file: o.file ?? store(), delayMs: o.delayMs ?? 40, retryMs: 40, watch: false, adoptRetryMs: o.adoptRetryMs });
   w.deps.auto = auto;
   return auto;
 }
@@ -299,4 +299,18 @@ test("a publish the person makes while an update waits for the lock wins: the up
   auto.changed(DOC);
   await auto.idle();
   assert.ok(w.rendered.slice(1).every((r) => r.length === 1 && r[0] === "B1"), JSON.stringify(w.rendered));
+});
+
+test("a link whose boards could not be read yet (an older Worker) is adopted on a later edit once they can", async () => {
+  const opts: { shared: boolean; liveBoards: { n: number; page: string; board: string }[] | null } = { shared: true, liveBoards: null };
+  const w = world(opts);
+  const auto = setup(w, { adoptRetryMs: 0 });
+  auto.changed(DOC);
+  await auto.idle();
+  assert.equal(auto.status(FILE), null);
+  opts.liveBoards = [{ n: 0, page: "p1", board: "B1" }, { n: 1, page: "p1", board: "B2" }];
+  auto.changed(DOC);
+  await auto.idle();
+  assert.deepEqual(auto.status(FILE)?.scope, { page: "p1" });
+  assert.equal(w.commits().length, 1);
 });

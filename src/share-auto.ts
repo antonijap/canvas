@@ -61,6 +61,8 @@ export interface AutoOptions {
   file?: string;
   delayMs?: number;
   retryMs?: number;
+  /** How long to wait before looking up an unadopted link again after a lookup could not finish (default 10 minutes). */
+  adoptRetryMs?: number;
   /** Watch each shared file on disk too, for edits written by another process (default true). */
   watch?: boolean;
   /** Edits of this file not yet accepted by the Cloud. */
@@ -84,6 +86,9 @@ export function createAutoShare(o: AutoOptions): AutoShare {
   const docToFile = new Map<string, string | null>();
   /** Files looked up once this run and found with no link to adopt. */
   const checked = new Set<string>();
+  /** Files whose lookup could not finish, and when to try again. */
+  const lookAgainAt = new Map<string, number>();
+  const adoptRetryMs = o.adoptRetryMs ?? 10 * 60_000;
   const watched = new Map<string, string>();
   /** Links whose scope this run allowed or checked against the Worker; one read from disk is checked first. */
   const trusted = new Set<string>();
@@ -145,14 +150,18 @@ export function createAutoShare(o: AutoOptions): AutoShare {
   };
 
   async function adopt(file: string): Promise<AutoLink | null> {
-    if (checked.has(file)) return null;
-    checked.add(file);
+    if (checked.has(file) || (lookAgainAt.get(file) ?? 0) > Date.now()) return null;
+    // A lookup that could not finish (the Cloud down, a Worker without the boards route yet) is tried again later,
+    // never given up on for the rest of the run.
+    const later = () => { lookAgainAt.set(file, Date.now() + adoptRetryMs); return null; };
     const d = o.deps();
-    const share = await shareOf(file, d).catch(() => null);
-    if (!share || share.mode === "private" || share.liveVersion == null) return null;
+    const share = await shareOf(file, d).catch(() => undefined);
+    if (share === undefined) return later();
+    if (!share || share.mode === "private" || share.liveVersion == null) { checked.add(file); return null; }
     const live = await liveBoards({ file, shareId: share.id }, d).catch(() => null);
     const docFile = d.fileOf(file)?.docFile;
-    if (!live || !docFile) return null;
+    if (!live || !docFile) return later();
+    checked.add(file);
     const order = [...live.boards].sort((a, b) => a.n - b.n);
     const ids = [...new Set(order.map((b) => b.board))];
     // Every board of the version must be named, or the link cannot say what it shows.
