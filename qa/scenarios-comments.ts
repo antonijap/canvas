@@ -465,6 +465,9 @@ sc("comments", "Unread comments and the pin menu", { covers: ["comments:unread",
     t.ok(await t.ev(`!document.querySelector('.cm-pin[data-thread="${own}"]').classList.contains('unread')`), "Anna's pin stays read");
     const badge = `document.querySelector('.cv-btn').getAttribute('aria-label') === 'Comments, 1 unread'`;
     await t.waitFor(badge, "the Comments button shows one unread thread");
+    t.eq(await t.ev(`getComputedStyle(document.querySelector('${pin}'), '::after').content`), "none", "an unread pin has no dot: its blue fill is the signal");
+    t.ok(await t.ev(`!document.querySelector('.cv-btn .cm-unread-dot, .cm-sidebar .cm-unread-dot')`), "no unread dots on the button or rows");
+    t.ok(await t.ev(`document.querySelector('.cv-btn').classList.contains('unread')`), "the Comments button turns blue instead");
     await t.ev(`document.querySelector('.cv-btn').click()`);
     await t.waitFor(`document.querySelector('.cm-sidebar .cm-thread-row.unread')?.dataset.thread === "${id}"`, "the unread row sorts first");
     t.eq(await t.ev(`document.querySelector('.cm-thread-row.unread').closest('section').querySelector('h3').textContent`), "Unread", "the unread section");

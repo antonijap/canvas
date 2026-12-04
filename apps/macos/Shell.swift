@@ -584,15 +584,9 @@ struct TopBar: View {
                     .popover(isPresented: $share.open, arrowEdge: .bottom) { SharePopover(model: model, share: share) }
                     .onChange(of: model.currentFile) { share.close() }
                     .qaID("share-toggle")
-                    TopBarIconButton(symbol: "bubble.left", active: model.commentsSidebarOpen, help: "Comments") {
+                    TopBarIconButton(symbol: "bubble.left", active: model.commentsSidebarOpen, help: "Comments",
+                                     tint: model.unreadComments > 0 ? Palette.sel : nil) {
                         model.run("{cmd:\"commentsSidebar\"}")
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if model.unreadComments > 0 {
-                            Circle().fill(Palette.sel).frame(width: 6, height: 6).padding(3)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
                     }
                     .accessibilityValue(model.unreadComments > 0 ? "\(model.unreadComments) unread" : "")
                     .qaID("comments-toggle")

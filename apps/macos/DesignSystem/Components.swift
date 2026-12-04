@@ -172,6 +172,8 @@ struct TopBarIconButton: View {
     let help: String
     var shortcut: String? = nil
     var width = Metric.toolbarControl
+    /// The icon's colour when idle, e.g. the selection blue while something unread waits behind the button.
+    var tint: Color? = nil
     let action: () -> Void
 
     var body: some View {
@@ -180,7 +182,7 @@ struct TopBarIconButton: View {
                 .glyph(Metric.icon)
                 .qaID("top-bar-icon", label: symbol)
         }
-        .buttonStyle(ToolbarButtonStyle(active: active, width: width, topBarSymbol: symbol))
+        .buttonStyle(ToolbarButtonStyle(active: active, width: width, tint: tint, topBarSymbol: symbol))
         .chromeHelp(help, shortcut: shortcut)
         .accessibilityLabel(help)
         .accessibilityAddTraits(active ? .isSelected : [])

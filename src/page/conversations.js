@@ -30,21 +30,18 @@ export function installConversations(host, section, toggle) {
 .cv-btn{position:fixed;top:8px;right:8px;z-index:13;width:28px;height:28px;border:0;border-radius:8px;display:flex;align-items:center;justify-content:center;padding:0;background:var(--c-popover);color:var(--c-fg);cursor:pointer;box-shadow:0 0 0 .5px #0000000f,0 1px 3px #00000014}
 .cv-btn[aria-expanded=true]{top:2px;right:calc(var(--c-sidebar-inset) + var(--c-sidebar-row) + 4px);z-index:15;background:var(--c-sidebar-selected);box-shadow:none}
 .cv-btn:hover{background:var(--c-hover)}
-.cv-btn .cm-unread-dot{position:absolute;top:3px;right:3px}
+.cv-btn.unread,.cv-btn.unread:hover{color:var(--c-sel)}
 body.cm-sidebar-open:not(.native) .cm-sidebar-head .right-sidebar-close{margin-inline-start:32px}
 @keyframes cv-pulse{50%{opacity:.35}}
 `;
   document.head.appendChild(css);
 
   const btn = host.native ? null : h("button", "cv-btn");
-  const dot = h("span", "cm-unread-dot");
-  dot.hidden = true;
   if (btn) {
     btn.type = "button";
     btn.title = "Comments";
     btn.setAttribute("aria-controls", "comments-sidebar");
     btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M9 18H6l-3 3V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2z"/></svg>`;
-    btn.append(dot);
     btn.onclick = () => toggle();
     document.body.append(btn);
   }
@@ -124,7 +121,7 @@ body.cm-sidebar-open:not(.native) .cm-sidebar-head .right-sidebar-close{margin-i
       }
     },
     setUnread(unread) {
-      dot.hidden = !unread;
+      btn?.classList.toggle("unread", !!unread);
       btn?.setAttribute("aria-label", unread ? `Comments, ${unread} unread` : "Comments");
     },
   };

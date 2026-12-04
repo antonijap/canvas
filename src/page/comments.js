@@ -99,7 +99,6 @@ function start(host) {
 .cm-pin.unread{background:var(--cm-unread-fill);color:white;opacity:1}
 .cm-pin.unread :is(.cm-av,.cm-agent){box-shadow:0 0 0 1px white}
 .cm-pin.unread .cm-agent{background:var(--cm-unread-fill);color:white}
-.cm-pin.unread::after{content:"";position:absolute;top:-2px;right:-2px;width:7px;height:7px;border-radius:50%;background:var(--cm-unread-fill);box-shadow:0 0 0 1.5px white}
 .cm-av{display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:11px;color:#fff;font:600 11px/100% var(--c-font-sans);flex:none;transition:scale .12s ease-out}
 .cm-agent{display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:7px;background:var(--cm-chip);color:var(--c-fg);flex:none;transition:scale .12s ease-out}
 .cm-ui{pointer-events:auto}
@@ -127,7 +126,7 @@ function start(host) {
 .cm-guest{flex:none;font-size:var(--c-size-2xs);font-weight:500;line-height:1;padding:2px 6px;border-radius:999px;background:var(--c-hover);color:var(--c-muted-fg)}
 .cm-thread-author time,.cm-thread-meta{font-size:var(--c-size-2xs);color:var(--c-muted-fg)}
 .cm-thread-author time{margin-inline-start:auto;flex:none}
-.cm-unread-dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--c-sel)}
+.cm-thread-row.unread .cm-thread-author strong{color:var(--c-sel)}
 .cm-thread-body{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}
 .cm-chip{display:inline-flex;align-items:center;gap:5px;height:22px;min-width:0;padding:0 7px 0 6px;border-radius:7px;background:var(--cm-chip);color:color-mix(in srgb,var(--c-fg) 75%,transparent);font:500 12px/100% var(--c-font-sans)}
 .cm-chip svg{flex:none;color:var(--c-muted-fg)}
@@ -353,11 +352,6 @@ function start(host) {
       av.setAttribute("aria-hidden", "true");
       const name = first.author?.name || "Someone";
       who.append(av, h("strong", "", name), ...guestChip(first.author), h("time", "", L.ago(first.createdAt)));
-      if (unread) {
-        const dot = h("span", "cm-unread-dot");
-        dot.setAttribute("aria-hidden", "true");
-        who.append(dot);
-      }
       const replies = comments.length - 1;
       const anchor = thread.anchor || {};
       const target = anchor.nodeId ? host.layerInfo?.(anchor.nodeId)?.name || anchor.preview?.name
