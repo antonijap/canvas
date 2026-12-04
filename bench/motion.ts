@@ -64,12 +64,14 @@ export async function hoverMotion(tab: Tab): Promise<Hover> {
   await tab.ev("window.__motion.record()");
   await tab.move({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
   await sleep(2000);
-  const { frames, firstMs, sprites, skipped, errors } = await tab.ev(`(() => {
+  const { frames, firstMs, sprites, redrawn, skipped, errors } = await tab.ev(`(() => {
     const m = window.__motion, e = window.canvasHost.engineView.engine;
-    return { frames: m.recorded(), firstMs: m.hoverToFirstPoseMs, sprites: m.sprites, skipped: m.skipped.length, errors: e.stats().errors };
+    return { frames: m.recorded(), firstMs: m.hoverToFirstPoseMs, sprites: m.sprites, redrawn: m.redrawn, skipped: m.skipped.length, errors: e.stats().errors };
   })()`);
-  if (frames.length < 10 || sprites !== 256 || skipped !== 44) {
-    throw new Error(`Hover presented ${frames.length} poses with ${sprites} sprites and ${skipped} skipped. Engine errors ${JSON.stringify(errors)}`);
+  // 44 tiles have a later tile over their path, so they can't be lifted into sprites: the hero board is drawn again
+  // each frame with all 300 tiles posed in place, and none stays still.
+  if (frames.length < 10 || sprites !== 0 || redrawn !== 300 || skipped !== 0) {
+    throw new Error(`Hover presented ${frames.length} poses with ${sprites} sprites, ${redrawn} redrawn and ${skipped} skipped. Engine errors ${JSON.stringify(errors)}`);
   }
   if (!Number.isFinite(firstMs) || firstMs > 100) {
     throw new Error(`Hover to first presented pose was ${firstMs ?? "unmeasured"} ms (limit 100 ms)`);
