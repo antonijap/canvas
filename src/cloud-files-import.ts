@@ -19,7 +19,44 @@ export function importDocument(document: Record<string, Json>): FileOp[] {
     return [...importNodes(state.children), ...values];
 }
 
+const STROKE_ALIGN = new Set(['inner', 'center', 'outer']);
+/**
+ * A stroke position the Cloud's schema does not know (older files say "inside") becomes "inner", which is how the
+ * engine draws any unknown value (engine/src/scene.rs), so the file moves in looking the same. Also inside overrides.
+ */
+function knownStroke<T>(v: T): T {
+    if (Array.isArray(v)) return v.map(knownStroke) as T;
+    if (!v || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k,
+        k === 'strokeAlignment' && typeof x === 'string' && !x.startsWith('$') && !STROKE_ALIGN.has(x) ? 'inner' : knownStroke(x)])) as T;
+}
+
+/**
+ * Some local files hold the same layer id twice (a pasted copy kept its ids); the Cloud needs unique ids. The first
+ * keeps its id; each later one gets a fresh id. Copies only: the document itself is not changed.
+ */
+function uniqueIds(list: DocNode[]): DocNode[] {
+    const seen = new Set<string>();
+    const all = new Set<string>();
+    const collect = (l: DocNode[]) => { for (const n of l) { all.add(String(n.id)); if (Array.isArray(n.children)) collect(n.children as DocNode[]); } };
+    collect(list);
+    let dup = false;
+    const check = (l: DocNode[]) => { for (const n of l) { const id = String(n.id); if (seen.has(id)) dup = true; seen.add(id); if (Array.isArray(n.children)) check(n.children as DocNode[]); } };
+    check(list);
+    if (!dup) return list;
+    seen.clear();
+    const fresh = (id: string) => { let k = 2; while (all.has(`${id}-${k}`)) k++; all.add(`${id}-${k}`); return `${id}-${k}`; };
+    const walk = (l: DocNode[]): DocNode[] => l.map((n) => {
+        let id = String(n.id);
+        if (seen.has(id)) id = fresh(id);
+        seen.add(id);
+        return { ...n, id, ...(Array.isArray(n.children) ? { children: walk(n.children as DocNode[]) } : {}) } as DocNode;
+    });
+    return walk(list);
+}
+
 export function importNodes(children: DocNode[]): FileOp[] {
+    children = uniqueIds(children);
     const entries = new Map<string, {
         node: DocNode;
         parent: string | null;
@@ -55,7 +92,7 @@ export function importNodes(children: DocNode[]): FileOp[] {
                 after = String(e.siblings[i].id);
                 break;
             }
-        const node = Object.fromEntries(Object.entries(e.node).map(([key, value]) => [key, key === 'children' ? [] : value])) as DocNode;
+        const node = knownStroke(Object.fromEntries(Object.entries(e.node).map(([key, value]) => [key, key === 'children' ? [] : value]))) as DocNode;
         ops.push({ k: 'insert', parent: e.parent, after, node });
         added.add(id);
         adding.delete(id);
