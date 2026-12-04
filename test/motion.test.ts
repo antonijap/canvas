@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { planMotion } from "../src/page/motion-lift.js";
+import { planMotion, posePaths, poseScene } from "../src/page/motion-lift.js";
 import { composeAffine, compileMotion, hasHoverMotion, motionPose, poseAffine, springCurve, easeCurve } from "../src/page/motion-logic.js";
 import { NODE_TYPES, NODE_KEYS, unknownKeys, validateNode, type Json } from "../cloud/core/schema.ts";
 
@@ -116,14 +116,14 @@ test("nested sprites can move together within the outer painted bounds", () => {
   assert.equal(sprites[1].parent, sprites[0]);
   const [outer, inner] = sprites.map(s => poseAffine(motionPose(s.compiled, 300).values, s.pivot, s.compiled.origins));
   composeAffine(outer, inner).forEach((v, i) => near(v, [1, 0, 0, 1, 12, 8, 1][i]));
-  assert.deepEqual(planMotion({ ...root, motion: animation("opacity", 0.5) }, box).skipped, [{ id: "child", reason: "ancestor animates opacity as a group" }]);
+  assert.deepEqual(planMotion({ ...root, motion: animation("opacity", 0.5) }, box).fallback, [{ id: "child", reason: "ancestor animates opacity as a group" }]);
 });
 
 test("a large individual corner radius protects paint outside its clip", () => {
   const child = { id: "child", motion: [{ id: "fade", on: "boardHover", tracks: [{ prop: "opacity", to: 0.5 }] }] };
   const root = { id: "root", clip: true, cornerRadius: [80, 0, 0, 0], children: [child] };
   const box = (n: { id: string }) => ({ box: n.id === "root" ? { x: 0, y: 0, w: 100, h: 100 } : { x: 46, y: 3, w: 6, h: 6 } });
-  assert.deepEqual(planMotion(root, box).skipped, [{ id: "child", reason: "crosses a rounded clip" }]);
+  assert.deepEqual(planMotion(root, box).fallback, [{ id: "child", reason: "crosses a rounded clip" }]);
 });
 
 test("first on top reverses the flow and keeps absolute children in order above it", () => {
@@ -149,7 +149,7 @@ test("later backdrop blur samples outside its painted bounds, including in a nes
     const box = { x: n.id === "moving" ? 0 : x, y: 0, w: 10, h: 10 };
     return { box, ink: box };
   });
-  assert.deepEqual(plan(24).skipped, [{ id: "moving", reason: "overlaps later paint" }]);
+  assert.deepEqual(plan(24).fallback, [{ id: "moving", reason: "overlaps later paint" }]);
   assert.equal(plan(25).sprites.length, 1);
   assert.equal(plan(24, false).sprites.length, 1);
 });
@@ -236,5 +236,61 @@ test("sprite lift bounds include a keyframe that goes past both ends", () => {
       : { x: n.id === "later" ? 95 : 10, y: 0, w: 20, h: 20 };
     return { box, ink: box };
   });
-  assert.deepEqual(plan.skipped, [{ id: "moving", reason: "overlaps later paint" }]);
+  assert.deepEqual(plan.fallback, [{ id: "moving", reason: "overlaps later paint" }]);
+  assert.equal(plan.mode, "redraw");
+  assert.deepEqual(plan.skipped, []);
+});
+
+// The reported board: a photo, a card that rises and fades in, a caption drawn over the card's path and a
+// multiply highlight that stretches. Lifting can play none of it, so the board is drawn again each frame.
+export const reproBoard = () => ({
+  id: "board", type: "frame", width: 360, height: 640, layout: "none", children: [
+    { id: "photo", type: "rectangle", x: 0, y: 0, width: 360, height: 640, fill: "#8090A0" },
+    { id: "card", type: "rectangle", x: 24, y: 400, width: 312, height: 180, fill: "#FFFFFF", opacity: 0.9,
+      motion: [{ id: "rise", on: "boardHover", tracks: [{ prop: "translateY", from: 40, to: 0, duration: 300 }, { prop: "opacity", from: 0, to: 1, duration: 300 }] }] },
+    { id: "caption", type: "text", x: 40, y: 420, width: 280, height: 40, content: "Caption" },
+    { id: "highlight", type: "rectangle", x: 40, y: 470, width: 200, height: 24, fill: "#FFE000", blendMode: "multiply",
+      motion: [{ id: "grow", on: "boardHover", tracks: [{ prop: "scaleX", from: 0, to: 1, duration: 300 }], origin: [0, 0.5] }] },
+  ],
+});
+const reproBox = (n: { id: string; x?: number; y?: number; width?: number; height?: number }) => {
+  const box = n.id === "board" ? { x: 0, y: 0, w: 360, h: 640 } : { x: n.x!, y: n.y!, w: n.width!, h: n.height! };
+  return { box, ink: box };
+};
+
+test("a board whose layers can't be lifted plays by drawing again, and says why", () => {
+  const plan = planMotion(reproBoard(), reproBox);
+  assert.equal(plan.mode, "redraw");
+  assert.deepEqual(plan.skipped, []);
+  assert.deepEqual(plan.fallback, [{ id: "card", reason: "overlaps later paint" }, { id: "highlight", reason: "depends on surrounding paint" }]);
+  assert.deepEqual(plan.layers.map(l => [l.node.id, l.pivot]), [["card", { x: 0, y: 0, w: 312, h: 180 }], ["highlight", { x: 0, y: 0, w: 200, h: 24 }]]);
+  assert.equal(plan.sprites.length, 0, "one mode per board: no sprites beside a redrawn board");
+});
+
+test("redraw poses each layer in its own space and keeps the rest of the scene", () => {
+  const root = reproBoard();
+  const plan = planMotion(root, reproBox);
+  const poses = new Map(plan.layers.map(l => {
+    const { values } = motionPose(l.compiled, 0);
+    const [a, b, c, d, e, f] = poseAffine(values, l.pivot, l.compiled.origins);
+    return [l.node.id, { matrix: [a, b, c, d, e, f], ...(values.opacity !== undefined && { opacity: values.opacity }) }];
+  }));
+  const posed = poseScene(root, poses, posePaths(root, new Set(poses.keys())));
+  const [photo, card, caption, highlight] = posed.children as any[];
+  assert.equal(photo, root.children[0], "untouched layers are shared, not copied");
+  assert.equal(caption, root.children[2]);
+  assert.deepEqual(card.motionMatrix.map((v: number) => v + 0), [1, 0, 0, 1, 0, 40]);
+  assert.equal(card.opacity, 0);
+  assert.deepEqual(highlight.motionMatrix.map((v: number) => v + 0), [0, 0, 0, 1, 0, 0]);
+  assert.equal(highlight.opacity, undefined, "no opacity track keeps the layer's own opacity");
+  assert.equal((root.children[1] as any).motionMatrix, undefined, "the source scene is not changed");
+});
+
+test("only layers that can't move at all are skipped, each with a reason", () => {
+  const root = reproBoard();
+  root.children.push({ id: "web", type: "browser", x: 0, y: 0, width: 100, height: 100, motion: root.children[1].motion } as any);
+  root.children.push({ id: "empty", type: "group", motion: root.children[1].motion } as any);
+  const plan = planMotion(root, n => n.id === "empty" ? undefined : reproBox(n));
+  assert.deepEqual(plan.skipped, [{ id: "web", reason: "live web content stays in place" }, { id: "empty", reason: "no layout box" }]);
+  assert.deepEqual(plan.layers.map(l => l.node.id), ["card", "highlight"]);
 });

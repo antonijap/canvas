@@ -351,6 +351,7 @@ function installTimeline(host) {
   function drawTracks() {
     readouts = [];
     const lines = [];
+    const still = new Map((model?.board ? host.motion?.plan?.(model.board)?.skipped ?? [] : []).map(s => [s.id, s.reason]));
     for (const layer of layers) {
       const group = element("div", "mt-line"), cell = element("div", "mt-label"), axis = element("div", "mt-axis");
       group.dataset.layerId = layer.id;
@@ -365,6 +366,13 @@ function installTimeline(host) {
         axis.append(range);
       }
       disclosure.append(name);
+      if (still.has(layer.id)) {
+        // The app can't play this layer's hover motion: say so where it is edited.
+        const note = element("span", "mt-still", "Stays still");
+        note.title = "Hover motion won't play in the app: " + still.get(layer.id);
+        group.dataset.still = still.get(layer.id);
+        disclosure.append(note);
+      }
       cell.append(disclosure, propertyPicker(layer)); group.append(cell, axis); lines.push(group);
       if (collapsed.has(layer.id)) continue;
       for (const row of layer.rows) {

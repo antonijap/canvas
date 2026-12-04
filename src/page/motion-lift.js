@@ -78,11 +78,20 @@ export function motionEnvelope(compiled, pivot, ink) {
   return { x: bounds.x + tx, y: bounds.y + ty, w: bounds.w + dx, h: bounds.h + dy };
 }
 
+const live = n => n.type === "browser" || n.type === "script" || kids(n).some(live);
+
+/**
+ * How a board's hover motion plays in the app.
+ * - "lift": every animated layer moves in a sprite of its own (cheap: the board is not drawn again).
+ * - "redraw": some layer can't be lifted (a later layer paints over its path, a blend mode, a clip...), so the
+ *   board is drawn again every frame with each layer posed in place (`layers`). `fallback` says why.
+ * `skipped` lists the layers that don't move in either mode, with the reason. Nothing is left out silently.
+ */
 export function planMotion(root, geometry, { scale = 1, budget = Infinity } = {}) {
-  const sprites = [], skipped = [];
+  const sprites = [], skipped = [], animated = [];
   const hasMotion = n => parts(n.motion).some(a => a?.on === "boardHover");
   const inTree = n => hasMotion(n) || kids(n).some(inTree);
-  if (!inTree(root)) return { sprites, skipped };
+  if (!inTree(root)) return { mode: null, sprites, layers: [], skipped, fallback: [] };
   let bytes = 0;
   const boxes = new Map();
   const rect = n => {
@@ -112,6 +121,7 @@ export function planMotion(root, geometry, { scale = 1, budget = Infinity } = {}
     let promoted = null;
     if (compiled?.tracks.length) {
       const { box, ink, placement = box } = rect(n) ?? {};
+      animated.push({ node: n, compiled, box, placement, ink });
       let reason = null, clip = null;
       const scaled = r => Math.ceil(r * scale) + 8;
       const size = positive(ink ?? box) ? scaled((ink ?? box).w) * scaled((ink ?? box).h) * 4 : 0;
@@ -161,7 +171,52 @@ export function planMotion(root, geometry, { scale = 1, budget = Infinity } = {}
     });
   };
   walk(root, [], [], false, null);
-  return { sprites, skipped };
+  const stuck = new Map();
+  for (const { node, compiled, box, placement, ink } of animated) {
+    let reason = null;
+    if (!positive(box) || !positive(placement)) reason = "no layout box";
+    else if (live(node)) reason = "live web content stays in place";
+    else {
+      const e = motionEnvelope(compiled, box, positive(ink) ? ink : box);
+      if (![e.x, e.y, e.w, e.h].every(Number.isFinite)) reason = "motion bounds exceed the renderer range";
+    }
+    if (reason) stuck.set(node.id, reason);
+  }
+  const out = [...stuck].map(([id, reason]) => ({ id, reason }));
+  const fallback = skipped.filter(s => !stuck.has(s.id));
+  if (!fallback.length) return { mode: sprites.length ? "lift" : null, sprites, layers: [], skipped: out, fallback };
+  const layers = animated.filter(a => !stuck.has(a.node.id)).map(({ node, compiled, box, placement }) => ({
+    node, compiled, placement,
+    // The pose is applied in the layer's own space, whose origin is where layout puts it (a group's box can start elsewhere).
+    pivot: { x: box.x - placement.x, y: box.y - placement.y, w: box.w, h: box.h },
+  }));
+  return { mode: layers.length ? "redraw" : null, sprites: [], layers, skipped: out, fallback };
+}
+
+/** The board's scene with each layer posed: `poses` maps an id to { matrix: [a..f], opacity? }. */
+export function poseScene(n, poses, through) {
+  if (!through.has(n.id)) return n;
+  const pose = poses.get(n.id);
+  const out = { ...n };
+  if (pose) {
+    out.motionMatrix = pose.matrix;
+    if (pose.opacity !== undefined) out.opacity = pose.opacity;
+  }
+  if (n.children?.length) out.children = n.children.map(k => poseScene(k, poses, through));
+  return out;
+}
+
+/** Ids of the posed layers and every layer above them, for poseScene. */
+export function posePaths(root, ids) {
+  const through = new Set();
+  const visit = n => {
+    let hit = ids.has(n.id);
+    for (const k of kids(n)) hit = visit(k) || hit;
+    if (hit) through.add(n.id);
+    return hit;
+  };
+  visit(root);
+  return through;
 }
 
 export function hideMotionRoots(n, ids) {

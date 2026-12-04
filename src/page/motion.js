@@ -1,22 +1,31 @@
 import { composeAffine, motionPose, poseAffine } from "./motion-logic.js";
-import { hideMotionRoots, planMotion } from "./motion-lift.js";
+import { hideMotionRoots, planMotion, posePaths, poseScene } from "./motion-lift.js";
 
 const host = window.canvasHost;
 if (host) {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  const stats = { evaluations: 0, wakes: 0, sprites: 0, skipped: [], hoverToFirstPoseMs: null, poses: 0 };
+  const stats = { evaluations: 0, wakes: 0, sprites: 0, redrawn: 0, mode: null, skipped: [], fallback: [], redraws: 0, hoverToFirstPoseMs: null, poses: 0 };
   let desired = null, entered = 0, active = null, preview = false, playing = false, trace = null;
-  let rejected = null;
+  let rejected = null, planned = null;
   let wasReduced = reduce.matches;
   let seek = null;
   const wake = () => { stats.wakes++; host.requestFrame(); };
 
+  function planBoard(e, board, scene, limits) {
+    return planMotion(scene.root, n => {
+      const placement = e.nodeMotionRect(board, n.id);
+      const box = n.type === "group" ? e.nodeRectIn(board, n.id) : placement;
+      return { box, placement, ink: e.nodeInkIn(board, n.id), get bounds() { return e.nodeRectIn(board, n.id); } };
+    }, limits);
+  }
+
   function stop() {
     if (!active) return false;
-    const { board, source, scene, ev, sprites } = active;
+    const { board, source, scene, ev, sprites, redraw } = active;
     active = null;
     playing = false;
     stats.sprites = 0;
+    stats.redrawn = 0;
     if (host.engineView === ev) {
       const current = ev.motionSource(board);
       if (current?.content === source.content) {
@@ -26,7 +35,7 @@ if (host) {
         ev.motionBoard(board, source.x, source.y, scene, source.text);
         ev.engine.setBoardHidden(board, true);
       }
-      for (const sprite of sprites) ev.engine.removeBoard(sprite.id);
+      if (!redraw) for (const sprite of sprites) ev.engine.removeBoard(sprite.id);
     }
     host.emit("motionSprites");
     return true;
@@ -46,15 +55,22 @@ if (host) {
         rejected.scale === scale && rejected.budget === budget) return;
     rejected = null;
     const scene = JSON.parse(source.text);
-    const { sprites, skipped } = planMotion(scene.root, n => {
-      const placement = e.nodeMotionRect(board, n.id);
-      const box = n.type === "group" ? e.nodeRectIn(board, n.id) : placement;
-      return { box, placement, ink: e.nodeInkIn(board, n.id), get bounds() { return e.nodeRectIn(board, n.id); } };
-    }, { scale, budget });
-    stats.skipped = skipped;
+    const plan = planBoard(e, board, scene, { scale, budget });
+    const { sprites, skipped, fallback, mode } = plan;
+    Object.assign(stats, { skipped, fallback, mode });
     stats.hoverToFirstPoseMs = null;
-    if (!sprites.length) {
+    if (skipped.length) console.info("[canvas] motion: layers that stay still:", skipped.map(s => s.id + " (" + s.reason + ")").join(", "));
+    if (!mode) {
       rejected = { ev, board, content, x, y, fontLayout, scale, budget };
+      return;
+    }
+    if (mode === "redraw") {
+      // Lifting can't play this board: draw the whole board again each frame with every layer posed in place.
+      const ids = new Set(plan.layers.map(l => l.node.id));
+      const made = plan.layers.map(l => ({ ...l, id: l.node.id, rest: poseAffine({ opacity: 1 }, l.pivot), last: null, pose: null, presentedPose: null, basis: null }));
+      active = { board, source, scene, ev, sprites: made, redraw: { through: posePaths(scene.root, ids) }, phase: "enter", at: performance.now(), preview };
+      stats.redrawn = made.length;
+      host.emit("motionSprites");
       return;
     }
     const made = [], parents = new Map();
@@ -151,6 +167,19 @@ if (host) {
       const pose = motionPose(compiled, elapsed, options);
       stats.evaluations++;
       const local = poseAffine(pose.values, s.pivot, compiled.origins);
+      if (active.redraw) {
+        // Opacity stays the layer's own unless a track animates it.
+        if (pose.values.opacity === undefined) local[6] = null;
+        const prior = s.last;
+        const changed = !prior || local.some((v, i) => v !== prior[i]);
+        active.redraw.dirty ||= changed;
+        active.posePending ||= changed;
+        s.last = local;
+        s.pose = pose;
+        done &&= pose.done;
+        held ||= pose.held;
+        continue;
+      }
       const affine = s.parent ? composeAffine(s.parent.last ?? s.parent.rest, local) : local;
       const prior = s.last ?? s.rest;
       const changed = affine.some((v, i) => v !== prior[i]);
@@ -161,6 +190,13 @@ if (host) {
       }
       done &&= pose.done;
       held ||= pose.held;
+    }
+    if (active.redraw?.dirty) {
+      const { ev, board, source, scene, redraw } = active;
+      const poses = new Map(active.sprites.map(s => [s.id, { matrix: s.last.slice(0, 6), ...(s.last[6] !== null && { opacity: s.last[6] }) }]));
+      redraw.dirty = false;
+      ev.motionBoard(board, source.x, source.y, { ...scene, root: poseScene(scene.root, poses, redraw.through) });
+      stats.redraws++;
     }
     if (seek) return;
     if (done && active.phase === "leave") {
@@ -214,6 +250,16 @@ if (host) {
       wake();
     },
     clearSeek() { if (seek) this.cancel(); },
+    /** How the board's hover motion plays here: { mode, skipped, fallback }, or null when it is not drawn. */
+    plan(board) {
+      const ev = host.engineView, e = ev?.engine, source = ev?.motionSource(board);
+      if (!source || !e?.nodeMotionRect) return null;
+      const key = [board, source.content, source.x, source.y, source.fontLayout];
+      if (planned?.ev === ev && planned.key.every((v, i) => v === key[i])) return planned.plan;
+      const { mode, skipped, fallback } = planBoard(e, board, JSON.parse(source.text), {});
+      planned = { ev, key, plan: { mode, skipped, fallback } };
+      return planned.plan;
+    },
     preview(id) {
       if (seek) this.clearSeek();
       const ev = host.engineView, board = host.boards.has(id) ? id : ev?.boardOf(id);
@@ -224,7 +270,7 @@ if (host) {
     },
     // Only wake the existing frame loop when a pose can still advance.
     afterFrame() {
-      if (active && active.ev.engine.spriteFrame?.() !== active.frame) {
+      if (active && (active.redraw || active.ev.engine.spriteFrame?.() !== active.frame)) {
         active.presented = true;
         for (const s of active.sprites) s.presentedPose = s.pose;
         if (active.posePending) {

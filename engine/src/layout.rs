@@ -173,7 +173,7 @@ impl Builder<'_> {
             let cn = &self.doc.nodes[c];
             self.boxes[c].x = cn.x;
             self.boxes[c].y = cn.y;
-            let r = local_transform(cn, &self.boxes[c]).transform_rect_bbox(Rect::new(0.0, 0.0, self.boxes[c].w, self.boxes[c].h));
+            let r = layout_transform(cn, &self.boxes[c]).transform_rect_bbox(Rect::new(0.0, 0.0, self.boxes[c].w, self.boxes[c].h));
             ew = ew.max(r.x1);
             eh = eh.max(r.y1);
         }
@@ -410,8 +410,17 @@ fn apply_axis(style: &mut Style, s: Sizing, horizontal: bool, parent: Parent, ha
 }
 
 /// parent box space ← node box space: position, then `rotate(-r) scaleX(±1) scaleY(±1)` about the
-/// top-left corner (CSS `transform-origin: 0 0`).
+/// top-left corner (CSS `transform-origin: 0 0`). A hover motion pose (`motionMatrix`) goes between the
+/// position and the rotation.
 pub fn local_transform(n: &Node, b: &BoxGeom) -> Affine {
+    match n.motion {
+        Some(m) => Affine::translate((b.x, b.y)) * Affine::new(m) * Affine::translate((-b.x, -b.y)) * layout_transform(n, b),
+        None => layout_transform(n, b),
+    }
+}
+
+/// `local_transform` without the motion pose: where layout puts the layer.
+pub fn layout_transform(n: &Node, b: &BoxGeom) -> Affine {
     let mut t = Affine::translate((b.x, b.y));
     if n.rotation != 0.0 {
         t *= Affine::rotate(-n.rotation.to_radians());
@@ -605,6 +614,23 @@ mod tests {
         assert_eq!((r2(g.x1), r2(g.y1)), (r2(t.x1.max(p.x1)), r2(t.y1.max(p.y1))));
         let o = l.aabb[d.index_of("o").unwrap()];
         assert_eq!((o.x0, o.y0, o.x1, o.y1), (10.0, 10.0, 30.0, 30.0), "nested groups fit too");
+    }
+
+    #[test]
+    fn a_motion_pose_moves_paint_but_not_layout() {
+        let pose = |m: Value| json!({ "type": "frame", "id": "r", "layout": "none", "children": [
+            { "type": "rectangle", "id": "a", "x": 10, "y": 20, "width": 40, "height": 30, "rotation": 90, "motionMatrix": m },
+            { "type": "group", "id": "g", "x": 100, "y": 0, "children": [
+                { "type": "rectangle", "id": "b", "x": 0, "y": 0, "width": 20, "height": 20, "motionMatrix": [2, 0, 0, 1, 0, 5] } ] } ] });
+        let (d0, l0) = lay(pose(json!(null)));
+        let (d, l) = lay(pose(json!([1, 0, 0, 1, 0, 12])));
+        let r = d.index_of("r").unwrap();
+        assert_eq!(l.boxes[r], l0.boxes[d0.index_of("r").unwrap()], "the fitted frame keeps its resting size");
+        let (a0, a) = (l0.aabb[d0.index_of("a").unwrap()], l.aabb[d.index_of("a").unwrap()]);
+        let r2 = |v: f64| (v * 1000.0).round() / 1000.0;
+        assert_eq!((r2(a.x0), r2(a.y0 - 12.0), r2(a.x1), r2(a.y1 - 12.0)), (r2(a0.x0), r2(a0.y0), r2(a0.x1), r2(a0.y1)), "translate in parent axes, before the rotation");
+        let b = l.aabb[d.index_of("b").unwrap()];
+        assert_eq!((b.x0, b.y0, b.x1, b.y1), (100.0, 5.0, 140.0, 25.0), "scale about the layer's own origin");
     }
 
     #[test]

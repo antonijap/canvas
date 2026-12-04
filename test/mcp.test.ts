@@ -1185,6 +1185,44 @@ test("motion tools replace, stagger, warn and render through the shared edit pat
   assert.equal((await call("get_motion", { file: motionFile, nodeId: "motion-board" })).json.count, 2);
 });
 
+test("motion tools say what the app plays: a stacked board redraws, a layer that can't move is named with its reason", async () => {
+  const hasChrome = (() => { try { chromePath(); return true; } catch { return false; } })();
+  if (!hasChrome) return;
+  const motionFile = path.join(dir, "motion-skip.canvas.json");
+  const rise = [{ id: "rise", on: "boardHover", tracks: [{ prop: "translateY", from: 40, to: 0, duration: 300 }, { prop: "opacity", from: 0, to: 1, duration: 300 }] }];
+  const grow = [{ id: "grow", on: "boardHover", origin: [0, 0.5], tracks: [{ prop: "scaleX", from: 0, to: 1, duration: 300 }] }];
+  fs.writeFileSync(motionFile, JSON.stringify({ version: "2.23", children: [{
+    id: "repro", type: "frame", name: "Repro", layout: "none", width: 360, height: 640, fill: "#203040", children: [
+      { id: "photo", type: "rectangle", x: 0, y: 0, width: 360, height: 640, fill: "#8090A0" },
+      { id: "card", type: "rectangle", x: 24, y: 400, width: 312, height: 180, fill: "#FFFFFF" },
+      { id: "caption", type: "text", x: 40, y: 420, width: 280, content: "Caption", fontSize: 20 },
+      { id: "highlight", type: "rectangle", x: 40, y: 470, width: 200, height: 24, fill: "#FFE000", blendMode: "multiply" },
+      { id: "web", type: "browser", x: 0, y: 0, width: 120, height: 80, url: "https://example.com" },
+    ],
+  }] }));
+  const card = await call("set_motion", { file: motionFile, nodeIds: ["card"], animations: rise });
+  assert.equal(card.isError, false, card.text);
+  assert.equal(card.json.playback, "redraw", card.text);
+  assert.deepEqual(card.json.skipped, []);
+  assert.deepEqual(card.json.redrawBecause, [{ id: "card", reason: "overlaps later paint" }]);
+  const highlight = await call("set_motion", { file: motionFile, nodeIds: ["highlight"], animations: grow });
+  assert.deepEqual(highlight.json.skipped, [], highlight.text);
+  const web = await call("set_motion", { file: motionFile, nodeIds: ["web"], animations: rise });
+  assert.deepEqual(web.json.skipped, [{ id: "web", reason: "live web content stays in place" }], web.text);
+  const listed = await call("get_motion", { file: motionFile, nodeId: "repro" });
+  assert.equal(listed.json.playback, "redraw", listed.text);
+  assert.deepEqual(listed.json.skipped, [{ id: "web", reason: "live web content stays in place" }]);
+  assert.deepEqual((await call("get_motion", { file: motionFile, nodeId: "card" })).json.skipped, [], "a layer lists only its own skip");
+  const checked = await call("check_design", { file: motionFile });
+  const flagged = checked.json.issues.filter((i: { rule: string }) => i.rule === "motion-skip");
+  assert.deepEqual(flagged.map((i: { nodeId: string }) => i.nodeId), ["web"], checked.text);
+  const film = await call("render_motion", { file: motionFile, nodeId: "repro", frames: [0, 300] });
+  assert.equal(film.isError, false, film.text);
+  const info = JSON.parse(film.content.find((c: any) => c.type === "text").text);
+  assert.deepEqual(info.skipped, [{ id: "web", reason: "live web content stays in place" }]);
+  assert.equal(info.playback, "redraw");
+});
+
 test("motion edits repair a hand-edited fallback when saving another animation", async () => {
   const motionFile = path.join(dir, "motion-fallback.canvas.json");
   const keys = [{ t: 20, v: 0 }, { t: 120, v: 40, ease: "easeOut" }];

@@ -145,7 +145,7 @@ sc("hover-motion", "compiled motion hides the hover box even when promotion is s
   await t.a.post("/api/structure", { file: t.file, op: "add", page: "layout", place: { parent: null }, nodes: [
     hoverBoard("qa_named_board", 10000, [{ ...hoverLayer("qa_named_layer"), name: "boardHover" }]),
     hoverBoard("qa_skipped_board", 10300, [
-      { ...hoverLayer("qa_skipped_layer"), motion: hoverSlide }, hoverLayer("qa_later_paint", 54),
+      { ...hoverLayer("qa_skipped_layer"), width: 0, motion: hoverSlide }, hoverLayer("qa_later_paint", 54),
     ]),
   ] });
   await t.waitFor("window.canvasHost.boards.has('qa_skipped_board')", "the boards without playable sprites");
@@ -160,8 +160,8 @@ sc("hover-motion", "compiled motion hides the hover box even when promotion is s
       return original.call(this, board, id);
     };
   })()`);
-  await moveToHoverTarget(t, "qa_skipped_layer");
-  await t.waitFor(`window.__motion.skipped.some(s => s.id === "qa_skipped_layer" && s.reason === "overlaps later paint")`, "the motion track to be skipped");
+  await moveToHoverTarget(t, "qa_skipped_board");
+  await t.waitFor(`window.__motion.skipped.some(s => s.id === "qa_skipped_layer" && s.reason === "no layout box")`, "the motion track to be skipped");
   t.eq({ named, skipped: await hoverState(t) }, {
     named: { sprites: 0, outline: true }, skipped: { sprites: 0, outline: false },
   }, "only the board with compiled motion hides the hover box");
@@ -177,10 +177,10 @@ sc("hover-motion", "compiled motion hides the hover box even when promotion is s
   await t.ev(`window.canvasHost.engineView.engine.setTextureBudget(32 * 1024 * 1024)`);
   t.eq(await redraw(), 2, "a new texture budget permits one new plan");
   await moveToHoverTarget(t, "qa_named_layer");
-  await moveToHoverTarget(t, "qa_skipped_layer");
+  await moveToHoverTarget(t, "qa_skipped_board");
   t.eq(await redraw(), 3, "reentering the board permits one new plan");
-  await t.a.post("/api/update", { file: t.file, id: "qa_later_paint", props: { x: 120 } });
-  await t.waitFor("window.__motion.sprites === 1", "an edit that makes the hovered layer promotable");
+  await t.a.post("/api/update", { file: t.file, id: "qa_skipped_layer", props: { width: 24 } });
+  await t.waitFor("window.__motion.redrawn === 1", "an edit that makes the hovered layer playable (it overlaps later paint, so the board redraws)");
   t.eq(await redraw(), 4, "the new scene is planned once with the pointer still over the board");
   await t.io.move(6, 90);
 });
@@ -222,7 +222,7 @@ sc("hover-motion", "sprite playback preserves tiles, clip, paint order and rest 
         motion: [{ id: "rise", on: "boardHover", tracks: [{ prop: "translateY", to: 5, duration: 700 }] }],
         children: [{ type: "rectangle", id: "qa_motion_child", x: 8, y: 8, width: 10, height: 10, fill: "#B3F0DF", motion: motion(12) }] },
       { type: "rectangle", id: "qa_edge", x: 185, y: 68, width: 25, height: 25, fill: "#84DAAA", motion: motion(50) },
-      { type: "rectangle", id: "qa_blocked", x: 18, y: 85, width: 20, height: 20, fill: "#84DAAA", motion: motion(60) },
+      { type: "rectangle", id: "qa_blocked", x: 18, y: 85, width: 20, height: 20, fill: "#84DAAA" },
       { type: "rectangle", id: "qa_foreground", x: 62, y: 85, width: 18, height: 20, fill: "#C0C0E0" },
     ],
   }] });
@@ -266,7 +266,7 @@ sc("hover-motion", "sprite playback preserves tiles, clip, paint order and rest 
   await t.io.move(point.x, point.y);
   await t.waitFor("window.__motion.poses >= 4", "sprites composited");
   t.eq(await t.ev("window.__posesWithoutFrame"), 0, "transform changes count only when the engine presents a sprite");
-  t.eq(await t.ev("({ sprites: window.__motion.sprites, skipped: window.__motion.skipped })"), { sprites: 4, skipped: [{ id: "qa_blocked", reason: "overlaps later paint" }] }, "one blocked sprite");
+  t.eq(await t.ev("({ sprites: window.__motion.sprites, skipped: window.__motion.skipped })"), { sprites: 4, skipped: [] }, "every layer lifts");
   const first = await metrics();
   await sleep(160);
   t.eq(await metrics(), first, "pose changes leave rendered tiles intact");
@@ -302,6 +302,57 @@ sc("hover-motion", "sprite playback preserves tiles, clip, paint order and rest 
   await t.io.move(point.x, point.y);
   await sleep(150);
   t.eq(await t.ev("window.__motion.sprites"), 0, "disabled hover adds no sprites");
+});
+
+sc("hover-motion", "a stacked board with a multiply layer plays by drawing the board again", {
+  covers: ["hover-motion:redraw", "hover-motion:rest"],
+  skip: { visual: "Samples engine pixels at rest and at the end pose." },
+}, async (t: T) => {
+  // The reported board: a photo, a card that rises and fades, a caption over the card's path, a multiply highlight.
+  await t.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  const id = "qa_stack";
+  await t.a.post("/api/structure", { file: t.file, op: "add", page: "layout", place: { parent: null }, nodes: [{
+    type: "frame", id, name: "Stack", x: 10000, y: 10000, width: 360, height: 640, layout: "none", clip: true, fill: "#203040", children: [
+      { type: "rectangle", id: "qa_stack_photo", x: 0, y: 0, width: 360, height: 640, fill: "#8090A0" },
+      { type: "rectangle", id: "qa_stack_card", x: 24, y: 400, width: 312, height: 180, fill: "#FFFFFF",
+        motion: [{ id: "rise", on: "boardHover", tracks: [{ prop: "translateY", to: -60, duration: 300 }, { prop: "opacity", to: 0.6, duration: 300 }] }] },
+      { type: "text", id: "qa_stack_caption", x: 40, y: 420, width: 280, content: "Caption", fontSize: 20, fill: "#101010" },
+      { type: "rectangle", id: "qa_stack_highlight", x: 40, y: 470, width: 200, height: 24, fill: "#FFE000", blendMode: "multiply",
+        motion: [{ id: "grow", on: "boardHover", origin: [0, 0.5], tracks: [{ prop: "scaleX", to: 1.5, duration: 300 }] }] },
+    ],
+  }] });
+  await t.waitFor(`window.canvasHost.boards.has('${id}')`, "the stacked board");
+  await t.focus(id, 0.5);
+  await t.io.move(6, 90);
+  await t.settle();
+  const pixel = (dx: number, dy: number) => t.ev<number[]>(`(() => {
+    const h = window.canvasHost, ev = h.engineView, r = h.worldRectOf(${JSON.stringify(id)}), cam = h.cam;
+    const d = ev.canvas.width / ev.canvas.clientWidth;
+    const sx = Math.floor(((r.x + ${dx}) * cam.z + cam.x) * d), sy = Math.floor(((r.y + ${dy}) * cam.z + cam.y) * d);
+    const canvas = ev.capture([{ sx, sy, sw: 1, sh: 1, w: 1, h: 1 }])[0];
+    return Array.from(canvas.getContext("2d").getImageData(0, 0, 1, 1).data).slice(0, 3);
+  })()`);
+  const samples = () => Promise.all([pixel(180, 560), pixel(180, 370), pixel(280, 482)]);
+  const [low, high, beyond] = await samples();
+  t.eq({ low, high, beyond }, { low: [255, 255, 255], high: [128, 144, 160], beyond: [255, 255, 255] }, "the board at rest");
+  const r = await t.rect(id);
+  const out = path.join(process.cwd(), "qa", "out");
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, "motion-redraw-rest.png"), await t.shot({ x: r.x, y: r.y, width: r.w, height: r.h }));
+  const point = await t.center(id);
+  await t.io.move(point.x, point.y);
+  await t.waitFor("window.__motion.mode === 'redraw' && window.__motion.redrawn === 2", "the board to play by drawing again");
+  t.eq(await t.ev("({ skipped: window.__motion.skipped, because: window.__motion.fallback.map(f => f.id) })"),
+    { skipped: [], because: ["qa_stack_card", "qa_stack_highlight"] }, "nothing is skipped; the card and the highlight are why it redraws");
+  await sleep(450);
+  const [lowEnd, highEnd, beyondEnd] = await samples();
+  t.eq(lowEnd, [128, 144, 160], "the card has risen off its old bottom edge");
+  t.near(highEnd[2], Math.round(0.6 * 255 + 0.4 * 160), 3, "the risen card shows at 60% over the photo");
+  t.ok(beyondEnd[2] < 20 && beyondEnd[0] > 150, `the stretched highlight multiplies the card below it: ${beyondEnd}`);
+  fs.writeFileSync(path.join(out, "motion-redraw-hover.png"), await t.shot({ x: r.x, y: r.y, width: r.w, height: r.h }));
+  await t.io.move(6, 90);
+  await t.waitFor("window.__motion.redrawn === 0", "the leave animation to finish");
+  t.eq(await samples(), [low, high, beyond], "the board returns to rest");
 });
 
 sc("hover-motion", "held sprites follow the owner's pixel-fitted clip and restore on cancellation", {
@@ -1027,4 +1078,26 @@ sc("motion-timeline", "timeline close releases the pose and adds no frames", {
   t.eq(await t.ev("window.timelineIdle()"), idle, "closing removes the timeline's work");
   await t.select(["tl_plain"]);
   await t.waitFor("document.querySelector('.motion-timeline[data-open]')", "a new selection to clear dismissal");
+});
+
+sc("motion-timeline", "timeline marks a layer whose hover motion stays still, with the reason", {
+  covers: ["motion-timeline:still"], skip: { visual: "Reads the timeline's layer note." },
+}, async (t: T) => {
+  const file = path.join(t.file, "document.json");
+  let original: Buffer | undefined;
+  try {
+  await openTimeline(t, () => {
+    original = fs.readFileSync(file);
+    const doc = t.disk();
+    t.node("tl_marker", doc)!.width = 0;
+    fs.writeFileSync(file, JSON.stringify(doc));
+  });
+  await t.waitFor("document.querySelector('.mt-line[data-layer-id=\"tl_marker\"] .mt-still')", "the still note");
+  t.eq(await t.ev(`(() => {
+    const note = document.querySelector('.mt-line[data-layer-id="tl_marker"] .mt-still');
+    return { text: note.textContent, title: note.title };
+  })()`), { text: "Stays still", title: "Hover motion won't play in the app: no layout box" }, "the layer says it stays still and why");
+  } finally {
+    if (original) fs.writeFileSync(file, original);
+  }
 });

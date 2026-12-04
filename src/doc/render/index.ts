@@ -9,6 +9,7 @@ import { defaultTheme, resolveProps, type Theme } from "../resolve.ts";
 import type { DocNode } from "../schema.ts";
 import { documentHtml, MOTION_STRIP_SCRIPT, type HtmlOptions } from "./html.ts";
 import { compileMotion, motionPose, poseAffine } from "../../page/motion-logic.js";
+import { motionReport, type MotionReport } from "../motion-report.ts";
 import { SVG_SCRIPT } from "./svg.ts";
 
 export type Rect = { x: number; y: number; width: number; height: number; pageX: number; pageY: number; problems?: string };
@@ -231,11 +232,14 @@ export function exportHtml(roots: DocNode[], i: RenderInput, o: { outFile: strin
 }
 
 /** Render a fitted board at explicit timestamps, cropped to the target's resting box. */
-export function motionStrip(root: DocNode, targetId: string, i: RenderInput, times: number[], maxSide = 2400): Buffer {
+/** A filmstrip of what the app plays: layers the app skips stay at rest (see `motion.skipped`). */
+export function motionStrip(root: DocNode, targetId: string, i: RenderInput, times: number[], maxSide = 2400): { image: Buffer; motion: MotionReport } {
   const o = options(i);
   const rects: Record<string, Rect> = call({ op: "layout", html: documentHtml([root], o) }).rects;
   const target = Object.hasOwn(rects, targetId) ? rects[targetId] : undefined;
   if (!target || target.width <= 0 || target.height <= 0) throw new Error(`nothing drawn for "${targetId}" (it may be hidden or empty)`);
+  const motion = motionReport(root, rects);
+  const still = new Set(motion.skipped.map(s => s.id));
   const frames = times.map(time => ({ time, poses: Object.create(null) as Record<string, (number | null)[]> }));
   const walk = (node: DocNode, theme: Theme) => {
     const active = node.theme ? { ...theme, ...(node.theme as Theme) } : theme;
@@ -243,7 +247,7 @@ export function motionStrip(root: DocNode, targetId: string, i: RenderInput, tim
     if (n.enabled === false) return;
     const id = String(n.id);
     const box = Object.hasOwn(rects, id) ? rects[id] : undefined;
-    if (box && Array.isArray(n.motion)) {
+    if (box && Array.isArray(n.motion) && !still.has(id)) {
       const motion = compileMotion(n.motion, typeof n.opacity === "number" ? n.opacity : 1);
       if (motion.tracks.length) for (const frame of frames) {
         const { values } = motionPose(motion, frame.time);
@@ -258,5 +262,5 @@ export function motionStrip(root: DocNode, targetId: string, i: RenderInput, tim
   const spec = { x: target.pageX, y: target.pageY, width: target.width, height: target.height, frames };
   const { width, height } = call({ op: "eval", expression: `(${MOTION_STRIP_SCRIPT})(${JSON.stringify(spec)})` }).value;
   const shots = call({ op: "shot", clips: [{ x: 0, y: 0, width, height, scale: Math.min(1, maxSide / Math.max(width, height)) }], format: "png" }).images;
-  return Buffer.from(shots[0], "base64");
+  return { image: Buffer.from(shots[0], "base64"), motion };
 }

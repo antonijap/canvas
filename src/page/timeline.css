@@ -162,6 +162,7 @@
 }
 .mt-label .mt-group-label { flex: 1 1 auto; width: auto; padding: 0 12px 0 10px; gap: 4px; font-weight: 600; }
 .mt-label span.mt-group-label { padding-left: 26px; }
+.mt-still { flex: none; margin-left: 6px; color: #fbbf24; font-weight: 500; font-size: 11px; }
 .mt-group-label .mt-icon { width: 12px; height: 12px; flex: none; color: var(--mt-muted); }
 .mt-group-label[aria-expanded="false"] .mt-icon { transform: rotate(-90deg); }
 .mt-add-property { margin-inline-end: 6px; }

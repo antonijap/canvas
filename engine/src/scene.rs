@@ -588,6 +588,9 @@ pub struct Node {
     pub rotation: f64,
     pub flip_x: bool,
     pub flip_y: bool,
+    /// `motionMatrix` [a, b, c, d, e, f]: a hover motion pose in the layer's own space, applied after layout and
+    /// before its rotation (CSS `transform: matrix(..) rotate(..)` with origin 0 0). Layout ignores it.
+    pub motion: Option<[f64; 6]>,
     pub layout: FlexLayout,
     pub gap: f64,
     /// top, right, bottom, left
@@ -1021,6 +1024,13 @@ impl Doc {
             rotation: num(o.get("rotation")).unwrap_or(0.0),
             flip_x: o.get("flipX") == Some(&Value::Bool(true)),
             flip_y: o.get("flipY") == Some(&Value::Bool(true)),
+            motion: o.get("motionMatrix").and_then(Value::as_array).filter(|a| a.len() == 6).and_then(|a| {
+                let mut m = [0.0; 6];
+                for (slot, v) in m.iter_mut().zip(a) {
+                    *slot = num(Some(v))?;
+                }
+                Some(m)
+            }),
             layout,
             gap: num(o.get("gap")).unwrap_or(0.0),
             padding: padding(o.get("padding")),

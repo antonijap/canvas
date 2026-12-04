@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { checkMotion, normalizeMotionFallbacks, UPDATE_MOTION_HOST } from "../../cloud/core/motion.ts";
-import { buildIndex, expand, findNode, loadDoc, resolveDocPath, revisionOf, stateHashOf, type DocNode, type Json } from "../../src/engine.ts";
+import { buildIndex, expand, findNode, layoutBoxes, loadDoc, resolveDocPath, revisionOf, stateHashOf, type CanvasDoc, type DocNode, type Json } from "../../src/engine.ts";
+import { motionFields, motionReport } from "../../src/doc/motion-report.ts";
 import { api, ensureServer, resolveFile, ToolError } from "../client.ts";
 import { renderNode } from "../render.ts";
 import * as S from "../schemas.ts";
@@ -27,8 +28,37 @@ export function mergeMotion(existing: Animation[], incoming: Animation[], remove
   return [...next.values()];
 }
 
+/** What the app plays on the boards holding these layers: playback, skipped layers with reasons. */
+export function boardsMotion(doc: CanvasDoc, path: string, ids: string[]) {
+  const tops = new Map<string, DocNode>();
+  for (const id of ids) {
+    try {
+      const found = findNode(doc, id.split("/")[0]);
+      const top = found.ancestors[0] ?? found.node;
+      tops.set(String(top.id), top);
+    } catch { /* a missing layer is reported by the caller */ }
+  }
+  const index = buildIndex(doc);
+  const roots = [...tops.values()].map(top => expand(index, top, []));
+  if (!roots.length) return { playback: "none", skipped: [] };
+  try {
+    const boxes = layoutBoxes(roots, { doc, file: path });
+    const reports = roots.map(root => motionReport(root, boxes));
+    const modes = new Set(reports.map(r => r.playback).filter(Boolean));
+    return motionFields({
+      playback: modes.has("redraw") ? "redraw" : modes.has("lift") ? "lift" : null,
+      skipped: reports.flatMap(r => r.skipped),
+      redrawBecause: reports.flatMap(r => r.redrawBecause),
+    });
+  } catch (e) {
+    return { playbackUnknown: `Could not lay the board out to check playback: ${(e as Error).message}` };
+  }
+}
+
+const motionHint = "skipped lists layers that stay still in the app, with the reason; playback redraw means the board is drawn again each frame (it plays, at a higher cost).";
+
 export function register(server: McpServer) {
-  tool(server, "set_motion", "Add or replace a layer's animations by id, or remove animation ids. nodeIds are in stagger order. Stagger offsets each track's delay or key times in milliseconds per layer. One undo step. Read get_recipe with topic motion for examples.", {
+  tool(server, "set_motion", "Add or replace a layer's animations by id, or remove animation ids. nodeIds are in stagger order. Stagger offsets each track's delay or key times in milliseconds per layer. One undo step. Read get_recipe with topic motion for examples. The answer says how the app plays it: " + motionHint, {
     file: S.file,
     nodeIds: z.array(z.string().min(1)).min(1).max(256),
     animations: S.motionAnimations.optional(),
@@ -57,9 +87,12 @@ export function register(server: McpServer) {
     }
     if (errors.length) throw new ToolError("invalid", errors.join("; "));
     const r = await api<{ revision: string; cloud?: { actionId: string; status: "pending" } }>("POST", "/api/update", { file, ids, props: {}, each, expectedRevision: revision });
-    return { nodeIds: ids, revision: r.revision, counts: ids.map(id => (each[id].motion as Json[]).length), cloud: r.cloud, ...(warnings.length ? { warnings } : {}) };
+    await flush(file);
+    const loaded = loadDoc(resolveDocPath(file));
+    const plays = boardsMotion(loaded.doc, loaded.path, ids);
+    return { nodeIds: ids, revision: r.revision, counts: ids.map(id => (each[id].motion as Json[]).length), cloud: r.cloud, ...plays, ...(warnings.length ? { warnings } : {}) };
   });
-  tool(server, "get_motion", "List animations on a layer or, for a board, on every animated layer inside it. Includes reserved triggers and any older-host motion refusals for the file.", {
+  tool(server, "get_motion", "List animations on a layer or, for a board, on every animated layer inside it. Includes reserved triggers and any older-host motion refusals for the file. " + motionHint, {
     file: S.file,
     nodeId: z.string().min(1),
   }, async a => {
@@ -94,10 +127,12 @@ export function register(server: McpServer) {
     visit(node);
     const info = await api<{ refused: { id: string; message: string }[] } | null>("GET", `/api/cloud/files/info?file=${enc(file)}`);
     const cloudRefusals = info?.refused.filter(r => r.message === UPDATE_MOTION_HOST);
-    return { nodeId: id, revision: fileRevision, nodes, count: nodes.reduce((n, r) => n + r.animations.length, 0), ...(warnings.length ? { warnings } : {}),
+    const plays = nodes.length ? boardsMotion(doc, loaded.path, [id]) : {};
+    if (Array.isArray(plays.skipped) && !board) plays.skipped = plays.skipped.filter(s => nodes.some(n => n.id === s.id));
+    return { nodeId: id, revision: fileRevision, nodes, count: nodes.reduce((n, r) => n + r.animations.length, 0), ...plays, ...(warnings.length ? { warnings } : {}),
       ...(cloudRefusals?.length ? { cloudRefusals } : {}) };
   }, { readOnlyHint: true });
-  tool(server, "render_motion", "Render a motion filmstrip as PNG using explicit times in milliseconds. Fits layout once and then poses each frame. Uses the selected node's resting box as the crop.", {
+  tool(server, "render_motion", "Render a motion filmstrip as PNG using explicit times in milliseconds. Fits layout once and then poses each frame. Uses the selected node's resting box as the crop. Shows only what the app plays: skipped layers stay at rest and are listed with the reason.", {
     file: S.file,
     nodeId: z.string().min(1),
     t: z.number().min(0).max(3600000).optional(),
@@ -109,6 +144,6 @@ export function register(server: McpServer) {
     const times = a.frames ?? (a.t === undefined ? [0, 60, 120, 180, 240, 300] : [a.t]);
     const r = await renderNode({ file, id: a.nodeId, motionTimes: times, settle: async () => (await flush(file)).fileRevision });
     return new Raw([{ type: "image", data: r.image.toString("base64"), mimeType: r.mime },
-      { type: "text", text: JSON.stringify({ nodeId: r.id, frames: times, warnings: r.warnings.slice(0, 10) }) }]);
+      { type: "text", text: JSON.stringify({ nodeId: r.id, frames: times, ...(r.motion ? motionFields(r.motion) : {}), warnings: r.warnings.slice(0, 10) }) }]);
   }, { readOnlyHint: true });
 }

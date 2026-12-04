@@ -5,6 +5,7 @@
 
 import { buildIndex, defaultTheme, expand, findNode, loadDoc, resolveDocPath, revisionOf, screenshots, stateHashOf, warmRenderer, type LoadedDoc, type DocNode } from "../src/engine.ts";
 import { motionStrip } from "../src/doc/render/index.ts";
+import type { MotionReport } from "../src/doc/motion-report.ts";
 import { ToolError } from "./client.ts";
 
 export type RenderOpts = {
@@ -33,7 +34,7 @@ async function loadSettled(o: RenderOpts): Promise<LoadedDoc> {
   }
 }
 
-export async function renderNode(o: RenderOpts & { motionTimes?: number[] }): Promise<{ image: Buffer; mime: string; id: string; warnings: string[] }> {
+export async function renderNode(o: RenderOpts & { motionTimes?: number[] }): Promise<{ image: Buffer; mime: string; id: string; warnings: string[]; motion?: MotionReport }> {
   const loaded = await loadSettled(o);
   const doc = loaded.doc;
   const id = o.id ?? String(doc.children[0]?.id ?? "");
@@ -52,8 +53,11 @@ export async function renderNode(o: RenderOpts & { motionTimes?: number[] }): Pr
   warmRenderer();
   try {
     const input = { doc, file: loaded.path, theme: defaultTheme(doc), warnings };
-    const image = o.motionTimes ? motionStrip(expanded, id, input, o.motionTimes, o.maxSide)
-      : screenshots([{ root: expanded, targetId: id }], input, { format, scale: o.scale, maxSide: o.maxSide })[0];
+    if (o.motionTimes) {
+      const { image, motion } = motionStrip(expanded, id, input, o.motionTimes, o.maxSide);
+      return { image, mime: `image/${format}`, id, warnings, motion };
+    }
+    const image = screenshots([{ root: expanded, targetId: id }], input, { format, scale: o.scale, maxSide: o.maxSide })[0];
     return { image, mime: `image/${format}`, id, warnings };
   } catch (e) {
     const m = (e as Error).message;

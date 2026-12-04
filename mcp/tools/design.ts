@@ -7,7 +7,7 @@ import * as S from '../schemas.ts';
 import { getRecipe, topics } from '../recipe/index.ts';
 import { componentPlan, id, statusBar, walk, type Node } from '../design/components.ts';
 import { copyImage, badgeImage } from '../design/media.ts';
-import { planMotion } from "../../src/page/motion-lift.js";
+import { motionReport } from "../../src/doc/motion-report.ts";
 import { checkDesign } from '../design/checks.ts';
 
 async function snapshot(file:string) {
@@ -25,13 +25,8 @@ export async function designIssues(file?:string,boards?:string[]) {
   const issues = checkDesign(doc,boards,boxes,pages);
   for (const root of roots) {
     if (boards && !boards.includes(String(root.id))) continue;
-    const { skipped } = planMotion(root, n => {
-      const r = boxes[String(n.id)];
-      if (!r) return;
-      const box = { x: r.pageX, y: r.pageY, w: r.width, h: r.height };
-      return { box, ink: box };
-    });
-    for (const { id, reason } of skipped) issues.push({ rule: "motion-lift", nodeId: id, message: `Hover animation skipped: ${reason}.` });
+    const { skipped } = motionReport(root, boxes);
+    for (const { id, reason } of skipped) issues.push({ rule: "motion-skip", nodeId: id, message: `Hover animation does not play in the app: ${reason}. See get_recipe topic motion.` });
   }
   return issues;
 }
@@ -84,7 +79,7 @@ export function register(server:McpServer) {
   tool(server,'add_image','Copy a local image inside the user home or an https image into file media. Fill an existing frame/rectangle with nodeId, or create a rectangle using x, y, width, height. Local paths and symlinks outside home and non-https URLs are refused.',{
     file:S.file,source:z.string().min(1),nodeId:z.string().optional(),x:z.number().optional(),y:z.number().optional(),width:z.number().positive().optional(),height:z.number().positive().optional(),
   },addImage);
-  tool(server,'check_design','Read-only mechanical design checks and Canvas facts: tabs, status bar, safe bands, empty-state centring, colour tokens, layer names, row icons, clipped text, hidden/outside layers, official badges, mobile text alignment and board/label overlap. Returns issues with rule, nodeId and message. Other recipe checks require visual review.',{
+  tool(server,'check_design','Read-only mechanical design checks and Canvas facts: tabs, status bar, safe bands, empty-state centring, colour tokens, layer names, row icons, clipped text, hidden/outside layers, official badges, mobile text alignment, board/label overlap and hover motion the app does not play (motion-skip). Returns issues with rule, nodeId and message. Other recipe checks require visual review.',{
     file:S.file,boards:z.array(z.string()).optional(),
   },async a=>({issues:await designIssues(a.file,a.boards)}),{readOnlyHint:true});
 }

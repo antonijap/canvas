@@ -20,4 +20,20 @@ For keyframes, supply two to sixteen keys with strictly increasing times from 0 
 {"prop":"translateY","keys":[{"t":0,"v":0},{"t":150,"v":-16,"ease":"easeOut"},{"t":360,"v":-8,"ease":{"spring":{"stiffness":320,"damping":18,"mass":1}}}]}
 ```
 
-Hovering the individual layer, pressing or appearing, gestures, layout, paint, corner radius and custom spring solvers are outside this format. Lifts can be skipped when they depend on surrounding paint or overlap later layers. Check the board with `check_design` and use `render_motion` for a timestamped PNG.
+Hovering the individual layer, pressing or appearing, gestures, layout, paint, corner radius and custom spring solvers are outside this format.
+
+### What plays in the app
+
+`set_motion`, `get_motion` and `render_motion` answer with `playback` and `skipped`:
+
+- `lift`: each animated layer moves on its own. This is the cheapest playback.
+- `redraw`: the board is drawn again every frame with each layer posed in place. It plays everything a lift can, plus layers that a later layer paints over, blend modes such as multiply, masks, background blur, clips and animated groups. `redrawBecause` names the layers that need it and why. It costs more on large boards.
+- `skipped`: layers that stay still in the app, each with a reason. A skip is never silent: `check_design` flags it as `motion-skip`, `render_motion` leaves the layer at rest, and the timeline marks it "Stays still".
+
+Skip reasons and fixes:
+
+- `no layout box`: the layer has no width or height. Give it a size, or animate a parent that has one.
+- `live web content stays in place`: browser and script layers don't move. Animate a picture of the content instead, or keep the web layer out of the animated subtree.
+- `motion bounds exceed the renderer range`: a track value is too large to draw. Use smaller values.
+
+For the cheapest playback, keep each animated layer clear of later layers along its whole path, keep blend modes, masks and background blur out of animated layers and their parents, and don't animate opacity on a parent of another animated layer. A normal stack (photo, card, highlight, caption) plays either way. Use `render_motion` for a timestamped PNG of what the app plays.

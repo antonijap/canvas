@@ -167,6 +167,29 @@ test("an MCP's code version covers mcp/ as well as src/, so an MCP-only change i
   assert.notEqual(codeVersion(src), s1, "a src/ change is both");
 });
 
+test("an MCP's code version ignores code it never loads, so an unrelated update asks no restart", () => {
+  const root = fs.mkdtempSync(path.join(dir, "code-"));
+  for (const d of ["src/page", "src/doc", "mcp/tools"]) fs.mkdirSync(path.join(root, d), { recursive: true });
+  const put = (rel: string, text: string) => fs.writeFileSync(path.join(root, rel), text);
+  put("mcp/server.ts", 'import "./tools/a.ts";');
+  put("mcp/tools/a.ts", 'import { x } from "../../src/doc/x.ts";\nconst w = new URL("../../src/doc/worker.ts", import.meta.url);');
+  put("src/doc/x.ts", 'export { y } from "../page/shared.js";');
+  put("src/doc/worker.ts", "work");
+  put("src/page/shared.js", "shared");
+  put("src/page/app.js", "page only");
+  const src = path.join(root, "src");
+  const v = mcpCodeVersion(src);
+  put("src/page/app.js", "page only, changed");
+  put("src/.DS_Store", "finder");
+  put("mcp/.DS_Store", "finder");
+  assert.equal(mcpCodeVersion(src), v, "page code and Finder files are not the MCP's code");
+  for (const rel of ["src/page/shared.js", "src/doc/worker.ts", "mcp/tools/a.ts"]) {
+    const before = mcpCodeVersion(src);
+    put(rel, "changed " + rel);
+    assert.notEqual(mcpCodeVersion(src), before, rel + " is loaded by the MCP");
+  }
+});
+
 test("the Welcome file is a copy of the course with the welcome card, made once", async () => {
   const post = () => fetch(`${base}/api/welcome`, { method: "POST", headers: { "x-canvas": "1", "content-type": "application/json" }, body: "{}" }).then((r) => r.json() as Promise<any>);
   const a = await post();
