@@ -65,6 +65,7 @@ Open a file in the Cloud and click **Share** in the top bar.
 - Every publish, update, widening of access and password change asks you to Allow in the app. An agent (MCP) can ask, never allow.
 - Settings > Cloud > **Agents can move and share files without asking** (off by default) lets agents install, publish and change links with no dialog; Canvas shows a notice each time. Only you can turn it on in Settings: no tool, route or file write can. Removing a Cloud and changing people still ask. A password is still typed by you in the app.
 - Visitors comment by choosing a layer and typing a name. Their comments appear in Canvas with a **Guest** chip, as unread. Agents see them marked untrusted, without the text unless asked.
+- A visitor can drag their own pin onto another layer while the tab is open; the move shows in Canvas at once. Only the tab that posted a comment can move it. In Canvas, the author or the Cloud owner drags a pin onto a layer or onto empty canvas, and the visitor's page follows within 15 seconds (a pin off the link's layers hides there). Agents use `move_comment`.
 
 ## Custom domain
 

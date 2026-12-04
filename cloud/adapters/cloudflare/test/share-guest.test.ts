@@ -220,3 +220,61 @@ describe("Turnstile", () => {
     expect((await data(off.id))!.turnstile).toBeUndefined();
   });
 });
+
+describe("a guest moves their own comment", () => {
+  const call = (id: string, action: "move" | "pins", body: Record<string, unknown>, origin: string | null = ORIGIN) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (origin) headers.origin = origin;
+    return publicCall(`/s/${id}/${action}`, { method: "POST", headers, body: JSON.stringify(body) }, { RL_VIEW: limiter(true) });
+  };
+
+  it("to another layer on another board: the Room gets the private anchor, the guest a public receipt", async () => {
+    const { id, file, csrf } = await live();
+    const sent = req(csrf);
+    await ok(await comment(id, sent));
+    const moved = await ok<GuestReceipt>(await call(id, "move", { csrf, nonce: sent.nonce, n: 1, layer: "l4", fx: 0.2, fy: 0.7, version: 1 }));
+    expect(moved).toMatchObject({ nonce: sent.nonce, n: 1, layer: "l4", fx: 0.2, fy: 0.7, version: 1 });
+    expect(JSON.stringify(moved)).not.toMatch(/node-l4|board-1|page-1/);
+    expect((await room(file).threads())[0].anchor).toEqual({ page: "page-1", board: "board-1", nodeId: "node-l4", x: 0.2, y: 0.7 });
+  });
+
+  it("never moves a comment this share did not take from that nonce", async () => {
+    const { id, file, csrf } = await live();
+    const sent = req(csrf);
+    await ok(await comment(id, sent));
+    expect((await call(id, "move", { csrf, nonce: nonce(), n: 0, layer: "l1", fx: 0.1, fy: 0.1, version: 1 })).status).toBe(404);
+    // The same nonce on another share of the same file.
+    const other = await createShare(file, { comments: true });
+    await publish(other.id, [await board(0)], null, { boards: [{ n: 0, boxes: [box("l1", 1, 0, 0, 1, 1)] }], map: [mapped("l1", 0)] });
+    const csrf2 = csrfOf(await (await publicCall(`/s/${other.id}`)).text());
+    expect((await call(other.id, "move", { csrf: csrf2, nonce: sent.nonce, n: 0, layer: "l1", fx: 0.1, fy: 0.1, version: 1 })).status).toBe(404);
+    expect((await room(file).threads())[0].anchor).toMatchObject({ nodeId: "node-l2", x: 0.5, y: 0.25 });
+  });
+
+  it("refuses another origin, a bad csrf, an unknown layer or a stale version", async () => {
+    const { id, csrf } = await live();
+    const sent = req(csrf);
+    await ok(await comment(id, sent));
+    const to = { csrf, nonce: sent.nonce, n: 0, layer: "l1", fx: 0.1, fy: 0.1, version: 1 };
+    expect((await call(id, "move", to, "https://evil.example.com")).status).toBe(403);
+    expect((await call(id, "move", { ...to, csrf: "nope" })).status).toBe(403);
+    expect((await call(id, "move", { ...to, layer: "l9" })).status).toBe(400);
+    expect((await call(id, "move", { ...to, fx: 2 })).status).toBe(400);
+    expect((await call(id, "move", { ...to, version: 2 })).status).toBe(409);
+  });
+
+  it("pins answers where each of the guest's comments is now, hidden when a member moved it off the link's layers", async () => {
+    const { id, file, csrf } = await live();
+    const a = req(csrf), b = req(csrf, { layer: "l1", fx: 0.1, fy: 0.2 });
+    await ok(await comment(id, a));
+    await ok(await comment(id, b));
+    await room(file).moveByMember(id, a.nonce, { page: "page-1", board: "board-1", nodeId: "node-l3", x: 0.4, y: 0.6 });
+    await room(file).moveByMember(id, b.nonce, { page: "page-1", x: 1200, y: 40 });
+    const pins = await ok<unknown[]>(await call(id, "pins", { csrf, nonces: [a.nonce, b.nonce, nonce()] }));
+    expect(pins).toEqual([
+      { nonce: a.nonce, n: 1, layer: "l3", fx: 0.4, fy: 0.6, version: 1 },
+      { nonce: b.nonce, hidden: true },
+    ]);
+    expect(JSON.stringify(pins)).not.toMatch(/node-|board-|page-/);
+  });
+});

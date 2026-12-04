@@ -3,11 +3,11 @@
 // Every public read checks access here; nothing is cached anywhere else.
 import { DurableObject } from "cloudflare:workers";
 import {
-  cleanGuestBody, cleanGuestName, guestLookupKey, isGuestNonce, isShareId, LAYER_ID, publicReceipt,
+  cleanGuestBody, cleanGuestName, GUEST_PINS_MAX, guestLookupKey, isGuestNonce, isShareId, LAYER_ID, publicReceipt,
 } from "../../../../protocol-share.ts";
 import type {
-  BoardManifest, CloudLimits, ExpiresDays, GuestCommentRequest, GuestReceipt, LayerBox, PrivateLayer, ShareAccessPatch,
-  ShareData, ShareInfo, ShareMode, ShareRevocation, VersionManifest,
+  BoardManifest, CloudLimits, ExpiresDays, GuestCommentRequest, GuestMoveRequest, GuestPinsRequest, GuestReceipt, LayerBox, PrivateLayer,
+  PublicPin, ShareAccessPatch, ShareData, ShareInfo, ShareMode, ShareRevocation, VersionManifest,
 } from "../../../../protocol-share.ts";
 import { isPortError } from "../ports.ts";
 import type { Port, PortError, ShareAccess, ShareMirror, SharePort, WorkerEnv } from "../ports.ts";
@@ -572,6 +572,59 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
     const receipt = publicReceipt(answer.receipt, req, new Date().toISOString());
     this.sql.exec("UPDATE nonces SET receipt = ? WHERE nonce = ?", JSON.stringify(receipt), req.nonce);
     return receipt;
+  }
+
+  async guestMove(cookie: string | null, req: GuestMoveRequest): Promise<Port<GuestReceipt>> {
+    if (!req || typeof req !== "object") return fail("invalid", 400, "Move is not an object");
+    const a = await this.check(cookie, false);
+    if (!a.ok) return gone();
+    if (!a.comments) return fail("forbidden", 403, "Comments are off for this link");
+    if (!isGuestNonce(req.nonce)) return fail("invalid", 400, "nonce is malformed");
+    if (!int(req.n, 0, 999) || typeof req.layer !== "string" || !LAYER_ID.test(req.layer) || !finite(req.fx) || !finite(req.fy) ||
+      req.fx < 0 || req.fx > 1 || req.fy < 0 || req.fy > 1 || !int(req.version, 1, 2 ** 31)) return fail("invalid", 400, "The comment's place is not valid");
+    // Only a comment this share took from this nonce: the nonce never left the guest's tab.
+    const prior = this.sql.exec<{ receipt: string | null }>("SELECT receipt FROM nonces WHERE nonce = ?", req.nonce).toArray()[0];
+    if (!prior?.receipt) return fail("not_found", 404, "No such comment");
+    if (req.version !== a.version) return fail("stale", 409, "This link was updated; reload to move it");
+    const spot = this.sql.exec<{ page: string; board: string; node: string }>(
+      "SELECT page, board, node FROM private_map WHERE v = ? AND n = ? AND l = ?", a.version, req.n, req.layer).toArray()[0];
+    if (!spot) return fail("invalid", 400, "No such layer on this board");
+    const m = this.live()!;
+    let answer;
+    try {
+      answer = await this.room(m.file).guestMove(a.gen, { shareId: m.id, nonce: req.nonce, anchor: { page: spot.page, board: spot.board, nodeId: spot.node, x: req.fx, y: req.fy } });
+    } catch {
+      return fail("server", 503, "Could not move the comment; try again");
+    }
+    if (isPortError(answer)) return answer.status === 404 ? fail("not_found", 404, "No such comment") : answer;
+    const old = JSON.parse(prior.receipt) as GuestReceipt;
+    const receipt: GuestReceipt = { ...old, version: req.version, n: req.n, layer: req.layer, fx: req.fx, fy: req.fy };
+    this.sql.exec("UPDATE nonces SET receipt = ? WHERE nonce = ?", JSON.stringify(receipt), req.nonce);
+    return receipt;
+  }
+
+  async guestPins(cookie: string | null, req: GuestPinsRequest): Promise<Port<PublicPin[]>> {
+    if (!req || typeof req !== "object" || !Array.isArray(req.nonces) || req.nonces.length > GUEST_PINS_MAX) return fail("invalid", 400, "nonces is not a list");
+    const a = await this.check(cookie, false);
+    if (!a.ok) return gone();
+    const mine = req.nonces.filter((n): n is string => isGuestNonce(n) &&
+      !!this.sql.exec<{ receipt: string | null }>("SELECT receipt FROM nonces WHERE nonce = ?", n).toArray()[0]?.receipt);
+    if (!mine.length) return [];
+    const m = this.live()!;
+    let pins;
+    try { pins = await this.room(m.file).guestPins(a.gen, m.id, mine); }
+    catch { return fail("server", 503, "Could not read the comments; try again"); }
+    if (isPortError(pins)) return pins.status === 404 ? gone() : pins;
+    const out: PublicPin[] = [];
+    for (const p of pins) {
+      if ("gone" in p) continue;
+      const x = p.anchor;
+      const hit = !p.resolved && x.nodeId && x.board && x.x >= 0 && x.x <= 1 && x.y >= 0 && x.y <= 1
+        ? this.sql.exec<{ n: number; l: string }>("SELECT n, l FROM private_map WHERE v = ? AND node = ? AND board = ? ORDER BY n LIMIT 1", a.version, x.nodeId, x.board).toArray()[0]
+        : undefined;
+      out.push(hit ? { nonce: p.nonce, n: hit.n, layer: hit.l, fx: x.x, fy: x.y, version: a.version } : { nonce: p.nonce, hidden: true });
+    }
+    return out;
   }
 }
 

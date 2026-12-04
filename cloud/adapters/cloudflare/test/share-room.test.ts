@@ -105,3 +105,31 @@ it("lists every share of the Cloud for its owner, including those of files in Tr
   const list = await ok<{ shares: { id: string; file: string }[] }>(await call("/v1/shares"));
   expect(list.shares).toContainEqual(expect.objectContaining({ id: share.id, file: fileId }));
 });
+
+it("moves a guest's own comment in the Room as a guest thread.move, and pins reads a member's move back", async () => {
+  const { fileId, share, v } = await sharedFile();
+  const csrf = /data-csrf="([^"]+)"/.exec(await (await call(`/s/${share.id}`, { token: null })).text())![1];
+  const nonce = "guest-nonce-move-012345";
+  const post = (path: string, body: Record<string, unknown>) => call(`/s/${share.id}/${path}`, { token: null, headers: { origin: ORIGIN }, body: { csrf, ...body } });
+  await ok(await post("comments", { nonce, name: "Ben", body: "Here?", n: 0, layer: "l1", fx: 0.1, fy: 0.1, version: v }));
+  const snap = await ok<{ threads: Thread[]; seq: number }>(await call(`/v1/files/${fileId}/comments?since=0`));
+
+  await ok(await post("move", { nonce, n: 0, layer: "l1", fx: 0.9, fy: 0.4, version: v }));
+  const replay = await ok<{ entries: Applied[] }>(await call(`/v1/files/${fileId}/comments?since=${snap.seq}`));
+  expect(replay.entries.map(e => [e.op.kind, e.by.guest])).toEqual([["thread.move", true]]);
+  const [thread] = (await ok<{ threads: Thread[] }>(await call(`/v1/files/${fileId}/comments?since=0`))).threads;
+  expect(thread.anchor).toMatchObject({ nodeId: "node-l1", x: 0.9, y: 0.4 });
+
+  // Another tab's nonce moves nothing.
+  expect((await post("move", { nonce: "guest-nonce-other-01234", n: 0, layer: "l1", fx: 0.5, fy: 0.5, version: v })).status).toBe(404);
+
+  // The owner moves it free on the page in the app: the guest's page hides the pin; back on the layer it shows.
+  const move = async (anchor: Record<string, unknown>) => {
+    const r = await call(`/v1/files/${fileId}/comments`, { body: { ops: [{ opId: crypto.randomUUID(), doc: fileId, at: new Date().toISOString(), op: { kind: "thread.move", thread: thread.id, anchor } }] } });
+    expect(r.status, await r.clone().text()).toBeLessThan(300);
+  };
+  await move({ page: "page-1", x: 900, y: 30 });
+  expect(await ok(await post("pins", { nonces: [nonce] }))).toEqual([{ nonce, hidden: true }]);
+  await move({ page: "page-1", board: "board-0", nodeId: "node-l1", x: 0.3, y: 0.6 });
+  expect(await ok(await post("pins", { nonces: [nonce] }))).toEqual([{ nonce, n: 0, layer: "l1", fx: 0.3, fy: 0.6, version: v }]);
+});

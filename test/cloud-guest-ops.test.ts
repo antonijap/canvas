@@ -133,3 +133,51 @@ test("a guest comment with an empty name or body, a bad share, nonce, anchor or 
   assert.equal((await ops.submitGuest("not-a-doc", guest())).ok, false);
   assert.equal(ops.snapshot().threads.length, 0);
 });
+
+test("a guest moves their own thread by its nonce, as one thread.move by the guest", async t => {
+  const { ops } = room(t);
+  const posted = await ops.submitGuest(doc, guest());
+  assert.ok(posted.ok);
+  const to = { page: "page-1", nodeId: "node-2", x: 0.1, y: 0.9, board: "board-1" };
+  const moved = await ops.moveGuest(doc, { shareId, nonce: "nonce-0123456789ab", anchor: to });
+  assert.ok(moved.ok, JSON.stringify(moved));
+  assert.deepEqual(ops.snapshot().threads[0].anchor, to);
+  assert.deepEqual(moved.entries.map(e => [e.op.kind, e.by]), [["thread.move", { name: "Ben", guest: true, id: "guest:" + shareId }]]);
+  assert.equal(ops.replay(0)!.at(-1)!.op.kind, "thread.move");
+});
+
+test("a guest cannot move a thread they did not post: another nonce, another share, or a member's thread", async t => {
+  const { store, ops, submit } = room(t);
+  store.sql.exec("ALTER TABLE ops ADD COLUMN by_id TEXT");
+  assert.ok((await ops.submitGuest(doc, guest())).ok);
+  assert.equal(submit({ kind: "thread.create", thread: randomUUID(), comment: randomUUID(), body: "Mine", anchor }).acks.length, 1);
+  const before = structuredClone(ops.snapshot().threads);
+  const to = { page: "page-1", x: 10, y: 20 };
+  for (const bad of [{ shareId, nonce: "nonce-other-0123456" }, { shareId: "ZyXwVuTsRqPoNmLkJiHgFe", nonce: "nonce-0123456789ab" }]) {
+    const r = await ops.moveGuest(doc, { ...bad, anchor: to });
+    assert.equal(!r.ok && r.code, "not_found", JSON.stringify(bad));
+  }
+  assert.equal(!(await ops.moveGuest(doc, { shareId, nonce: "nonce-0123456789ab", anchor: { x: "1", y: 0 } as never })).ok, true);
+  assert.deepEqual(ops.snapshot().threads, before);
+});
+
+test("a guest cannot move their thread once it is deleted", async t => {
+  const { store, ops, submit } = room(t);
+  store.sql.exec("ALTER TABLE ops ADD COLUMN by_id TEXT");
+  const posted = await ops.submitGuest(doc, guest());
+  assert.ok(posted.ok);
+  assert.equal(submit({ kind: "thread.delete", thread: posted.receipt.thread }).acks.length, 1);
+  const r = await ops.moveGuest(doc, { shareId, nonce: "nonce-0123456789ab", anchor });
+  assert.equal(!r.ok && r.code, "not_found");
+});
+
+test("guestAnchors answers where each of the guest's threads is now, after a move in the app too", async t => {
+  const { store, ops, submit } = room(t);
+  store.sql.exec("ALTER TABLE ops ADD COLUMN by_id TEXT");
+  const posted = await ops.submitGuest(doc, guest());
+  assert.ok(posted.ok);
+  const to = { page: "page-1", nodeId: "node-9", x: 0.3, y: 0.3, board: "board-1" };
+  assert.equal(submit({ kind: "thread.move", thread: posted.receipt.thread, anchor: to }).acks.length, 1);
+  const pins = await ops.guestAnchors(shareId, ["nonce-0123456789ab", "nonce-never-posted-1"]);
+  assert.deepEqual(pins, [{ nonce: "nonce-0123456789ab", anchor: to, resolved: false }, { nonce: "nonce-never-posted-1", gone: true }]);
+});

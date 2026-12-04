@@ -46,6 +46,30 @@ function view(t: any, layer: { name?: string; type?: string; deleted?: boolean }
   };
 }
 
+/** A thread's place on a layer: the node, the point as fractions of its box, its board and page, and a preview. */
+async function layerAnchor(file: string, nodeId: string, x: number, y: number) {
+  const hit = await api<any>("GET", `/api/node?file=${enc(file)}&id=${enc(nodeId)}&depth=0`);
+  const n = hit.node ?? {};
+  // The board holds the layer: where the thread shows if the layer is deleted later.
+  let board = nodeId.split("/")[0];
+  let parent: string | undefined = typeof hit.parentId === "string" ? hit.parentId : undefined;
+  for (let i = 0; i < 64 && parent && parent !== "document"; i++) {
+    board = parent;
+    const up = await api<any>("GET", `/api/node?file=${enc(file)}&id=${enc(parent)}&depth=0`).catch(() => null);
+    parent = typeof up?.parentId === "string" ? up.parentId : undefined;
+  }
+  const page = await pageOfNode(file, nodeId);
+  const size = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  return {
+    ...(page ? { page } : {}),
+    nodeId,
+    x,
+    y,
+    board,
+    preview: { ...(n.name ? { name: String(n.name) } : {}), ...(n.type ? { type: String(n.type) } : {}), ...(size(n.width) !== undefined ? { width: size(n.width) } : {}), ...(size(n.height) !== undefined ? { height: size(n.height) } : {}) },
+  };
+}
+
 export function register(server: McpServer) {
   tool(server, "list_comments", "Comment threads on the document, each pinned to a layer (nodeId plus a point as fractions of its box) with its comments, who wrote them and whether it is resolved. layer says what the pinned layer is now (name, type) or deleted: true when it is gone. Resolved threads are left out unless includeResolved. Works with Canvas closed.", {
     file: S.file,
@@ -74,26 +98,7 @@ export function register(server: McpServer) {
   }, async (a) => {
     await ensureServer();
     const file = await resolveFile(a.file);
-    const hit = await api<any>("GET", `/api/node?file=${enc(file)}&id=${enc(a.nodeId)}&depth=0`);
-    const n = hit.node ?? {};
-    // The board holds the layer: where the thread shows if the layer is deleted later.
-    let board = a.nodeId.split("/")[0];
-    let parent: string | undefined = typeof hit.parentId === "string" ? hit.parentId : undefined;
-    for (let i = 0; i < 64 && parent && parent !== "document"; i++) {
-      board = parent;
-      const up = await api<any>("GET", `/api/node?file=${enc(file)}&id=${enc(parent)}&depth=0`).catch(() => null);
-      parent = typeof up?.parentId === "string" ? up.parentId : undefined;
-    }
-    const page = await pageOfNode(file, a.nodeId);
-    const size = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-    const anchor = {
-      ...(page ? { page } : {}),
-      nodeId: a.nodeId,
-      x: a.x ?? 0.5,
-      y: a.y ?? 0.5,
-      board,
-      preview: { ...(n.name ? { name: String(n.name) } : {}), ...(n.type ? { type: String(n.type) } : {}), ...(size(n.width) !== undefined ? { width: size(n.width) } : {}), ...(size(n.height) !== undefined ? { height: size(n.height) } : {}) },
-    };
+    const anchor = await layerAnchor(file, a.nodeId, a.x ?? 0.5, a.y ?? 0.5);
     const thread = randomUUID();
     return send(file, { kind: "thread.create", thread, anchor, comment: randomUUID(), body: a.body }, thread);
   });
@@ -105,6 +110,29 @@ export function register(server: McpServer) {
   }, async (a) => {
     await ensureServer();
     return send(await resolveFile(a.file), { kind: "comment.add", thread: a.threadId, comment: randomUUID(), body: a.body }, a.threadId);
+  });
+
+  tool(server, "move_comment", "Move a comment thread's pin: onto a layer (nodeId, with x and y as fractions of its box, default the middle), or free on the canvas (no nodeId: x and y in canvas coordinates, on the thread's page or the page you name). Only the thread's author or the Cloud owner may move a thread in a shared file. Answers the thread.", {
+    file: S.file,
+    threadId,
+    nodeId: S.nodeId.optional(),
+    x: z.number().min(-1e6).max(1e6).optional().describe("On a layer: fraction of its width (default 0.5). Free: canvas x"),
+    y: z.number().min(-1e6).max(1e6).optional().describe("On a layer: fraction of its height (default 0.5). Free: canvas y"),
+    page: z.string().max(200).optional().describe("Free only: the page id (default the thread's page)"),
+  }, async (a) => {
+    await ensureServer();
+    const file = await resolveFile(a.file);
+    let anchor: Record<string, unknown>;
+    if (a.nodeId) {
+      if ((a.x !== undefined && (a.x < -1 || a.x > 2)) || (a.y !== undefined && (a.y < -1 || a.y > 2))) throw new ToolError("invalid", "On a layer, x and y are fractions of its box (-1 to 2)");
+      anchor = await layerAnchor(file, a.nodeId, a.x ?? 0.5, a.y ?? 0.5);
+    } else {
+      if (a.x === undefined || a.y === undefined) throw new ToolError("invalid", "Give a nodeId, or x and y for a free spot on the canvas");
+      const r = await api<{ threads: any[] }>("GET", `/api/comments?file=${enc(file)}`);
+      const page = a.page ?? r.threads.find((t) => t.id === a.threadId)?.anchor?.page;
+      anchor = { ...(page ? { page } : {}), x: a.x, y: a.y };
+    }
+    return send(file, { kind: "thread.move", thread: a.threadId, anchor }, a.threadId);
   });
 
   tool(server, "resolve_comment", "Mark a comment thread resolved (resolved: true), or open it again (false). Resolved threads disappear from the canvas until the person turns on Show resolved. Answers the thread.", {

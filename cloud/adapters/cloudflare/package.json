@@ -1,7 +1,7 @@
 {
   "name": "canvas-cloud-cloudflare",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "module",
   "description": "A team's own Canvas Cloud on its own Cloudflare account: people, Cloud files, comments, live rooms and share links. Canvas hosts nothing.",
   "scripts": {

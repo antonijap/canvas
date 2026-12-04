@@ -3,7 +3,7 @@
 // A fake can be told to fail its next call: "throw" fails before doing anything, "lost" does the work and then throws,
 // like an answer lost on the way back.
 import { DurableObject } from "cloudflare:workers";
-import type { GuestThreadInput } from "../../../protocol-share.ts";
+import type { GuestMoveInput, GuestPin, GuestThreadInput } from "../../../protocol-share.ts";
 import type { PortError, ShareMirror } from "../src/ports.ts";
 export { Share } from "../src/share/index.ts";
 
@@ -99,6 +99,35 @@ export class FakeRoom extends Faulty {
     return { receipt, entries: [] };
   }
   async threads() { return [...(await this.ctx.storage.list<FakeThread>({ prefix: "thread:" })).values()]; }
+  private async threadKey(shareId: string, nonce: string) {
+    for (const [k, t] of await this.ctx.storage.list<FakeThread>({ prefix: "thread:" })) if (t.shareId === shareId && t.nonce === nonce) return k;
+    return null;
+  }
+  async guestMove(gen: number, input: GuestMoveInput) {
+    const mirror = await this.mirror(input.shareId);
+    if (!mirror || !mirror.active || !mirror.comments || mirror.gen !== gen) return { error: "gone", message: "Share is not live", status: 404 } satisfies PortError;
+    const key = await this.threadKey(input.shareId, input.nonce);
+    if (!key) return { error: "not_found", message: "No such thread", status: 404 } satisfies PortError;
+    const t = (await this.ctx.storage.get<FakeThread>(key))!;
+    await this.ctx.storage.put(key, { ...t, anchor: input.anchor });
+    return { entries: [] };
+  }
+  async guestPins(gen: number, shareId: string, nonces: string[]) {
+    const mirror = await this.mirror(shareId);
+    if (!mirror || !mirror.active || mirror.gen !== gen) return { error: "gone", message: "Share is not live", status: 404 } satisfies PortError;
+    const out: GuestPin[] = [];
+    for (const nonce of nonces) {
+      const key = await this.threadKey(shareId, nonce);
+      const t = key ? await this.ctx.storage.get<FakeThread>(key) : undefined;
+      out.push(t ? { nonce, anchor: t.anchor, resolved: false } : { nonce, gone: true });
+    }
+    return out;
+  }
+  /** A member moved the guest's thread in the app. */
+  async moveByMember(shareId: string, nonce: string, anchor: GuestThreadInput["anchor"]) {
+    const key = await this.threadKey(shareId, nonce);
+    if (key) await this.ctx.storage.put(key, { ...(await this.ctx.storage.get<FakeThread>(key))!, anchor });
+  }
 }
 
 export default { fetch: () => new Response("Not found", { status: 404 }) };

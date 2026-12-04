@@ -2,7 +2,7 @@
 // Cheap checks first (id shape, method, exact Origin, body size), then the rate-limit binding, then the Share DO,
 // which checks access on every request. Every refusal of a link is the same 404 page.
 import { isShareId } from "../../../../protocol-share.ts";
-import type { GuestCommentRequest } from "../../../../protocol-share.ts";
+import type { GuestCommentRequest, GuestMoveRequest, GuestPinsRequest } from "../../../../protocol-share.ts";
 import { isPortError } from "../ports.ts";
 import type { RateLimit, RoutePublic, WorkerEnv } from "../ports.ts";
 import { capsFor } from "./caps.ts";
@@ -79,7 +79,7 @@ export const routePublic: RoutePublic = async (req, env) => {
 };
 
 async function route(req: Request, env: WorkerEnv, path: string): Promise<Response> {
-  const m = /^\/s\/([^/]+)(?:\/(data|unlock|comments)|\/v\/(\d{1,9})\/(b|l)\/(\d{1,3})(\.png)?)?$/.exec(path);
+  const m = /^\/s\/([^/]+)(?:\/(data|unlock|comments|move|pins)|\/v\/(\d{1,9})\/(b|l)\/(\d{1,3})(\.png)?)?$/.exec(path);
   if (!m || !isShareId(m[1])) return notFound(env);
   const [, id, action, v, kind, n, ext] = m;
   const cookie = readCookie(req.headers.get("cookie"), id);
@@ -106,7 +106,7 @@ async function route(req: Request, env: WorkerEnv, path: string): Promise<Respon
     const data = await share.data(cookie);
     return data ? jsonAnswer(env, data) : notFound(env);
   }
-  if (req.method !== "POST" || (action !== "unlock" && action !== "comments")) return notFound(env);
+  if (req.method !== "POST" || !action || action === "data") return notFound(env);
   if (!sameOrigin(req)) return problem(env, 403, "forbidden", "This form must be sent from its own page");
 
   if (action === "unlock") {
@@ -130,6 +130,18 @@ async function route(req: Request, env: WorkerEnv, path: string): Promise<Respon
   if (type !== "application/json") return problem(env, 415, "invalid", "JSON body required");
   const body = await readJsonAtMost(req, COMMENT_BODY) as GuestCommentRequest | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) return problem(env, 400, "invalid", "JSON body required");
+  if (action === "move" || action === "pins") {
+    // No human check: a move or a read names only the guest's own comments, by the nonce their tab holds.
+    if (!await allowed(env.RL_VIEW, req)) return limited(env);
+    const access = await share.access(cookie);
+    if (!access.ok) return access.reason === "busy" ? busy(env) : notFound(env);
+    if (!await checkCsrf(env.COOKIE_KEY, id, access.gen, (body as { csrf?: unknown }).csrf as string, Date.now())) return problem(env, 403, "forbidden", "This page expired. Reload it.");
+    const answer = action === "move"
+      ? await share.guestMove(cookie, body as unknown as GuestMoveRequest)
+      : await share.guestPins(cookie, body as unknown as GuestPinsRequest);
+    if (isPortError(answer)) return answer.status === 404 ? notFound(env) : problem(env, answer.status, answer.error, answer.message);
+    return jsonAnswer(env, answer);
+  }
   // The human check first: a failed check costs no Durable Object call and never counts toward the rate limit.
   if (env.TURNSTILE_SECRET) {
     const check = await verifyTurnstile(env.TURNSTILE_SECRET, body.turnstile);

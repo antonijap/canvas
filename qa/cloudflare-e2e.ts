@@ -316,6 +316,27 @@ async function main() {
   const noAsk = await waitFor(page, `document.querySelectorAll('.pin').length === 2 || document.querySelector('.dialog')`, 8000).then(() => page.eval(`!document.querySelector('.dialog') && document.querySelectorAll('.pin').length === 2`), () => false);
   line(noAsk === true, "and comments again without asking");
   await shot(page, "4-after-reload.png");
+
+  // The guest drags the top pin (both sit on the Button) onto the Card of board 1; the app gets the move, and only that
+  // thread moved. The owner moves it onto the Headline (MCP move_comment), and the guest's page follows on its next sync.
+  const from = await page.eval(`(() => { const r = document.querySelector('.pin[aria-label="Your comment 1"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, tipX: r.left, tipY: r.bottom }; })()`);
+  const to = await page.eval(`(() => { const r = document.querySelectorAll('.board')[1].getBoundingClientRect(); return { x: r.left + r.width * 200 / 400, y: r.top + r.height * 150 / 300 }; })()`);
+  const grab = { x: from.x - from.tipX, y: from.y - from.tipY };
+  await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", clickCount: 1 });
+  for (let i = 1; i <= 8; i++) await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + (to.x + grab.x - from.x) * i / 8, y: from.y + (to.y + grab.y - from.y) * i / 8, button: "left", buttons: 1 });
+  const movedAt = Date.now();
+  await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x + grab.x, y: to.y + grab.y, button: "left", clickCount: 1 });
+  const onCard = async () => (await guestThreads()).filter((t: any) => t.anchor?.nodeId === "Box02");
+  const pinMoved = await until("the guest's move in the app", async () => (await onCard()).length > 0, 5000).then(() => Date.now() - movedAt, () => -1);
+  const both = await guestThreads(), mt = (await onCard())[0];
+  line(pinMoved >= 0 && pinMoved < 2000 && both.length === 2 && (await onCard()).length === 1 && mt?.anchor?.board === "Brd02" && Math.abs(mt.anchor.x - 0.5) < 0.01,
+    `the guest drags a pin onto another board's layer and the app has it ${pinMoved} ms later, the other thread unmoved (${both.map((t: any) => t.anchor?.nodeId).join(", ")})`);
+  await shot(page, "4b-pin-moved.png");
+  const back = await mcp!.callTool({ name: "move_comment", arguments: { file, threadId: mt?.id, nodeId: "Hdl01", x: 0.25, y: 0.75 } });
+  await page.eval(`document.dispatchEvent(new Event('visibilitychange'))`);
+  const followed = await waitFor(page, `(() => { const r = JSON.parse(sessionStorage.getItem('canvas-guest-receipts:${shareId}') || '[]'); return r.some((x) => x.n === 0 && !x.hidden && x.fx === 0.25 && x.fy === 0.75); })()`, 8000).then(() => true, () => false);
+  line(!back.isError && followed, "the owner moves it with move_comment and the guest's pin follows");
+  await shot(page, "4c-pin-followed.png");
   const tab2 = await chrome.newPage();
   await tab2.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await tab2.goto(url);

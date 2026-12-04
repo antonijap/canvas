@@ -5,8 +5,8 @@
 
 import type { Applied, ErrorCode, Iso, Role, Uuid } from "../../../protocol.ts";
 import type {
-  CfPerson, CloudLimits, ExpiresDays, GuestCommentRequest, GuestReceipt, GuestRoomReceipt, GuestThreadInput, LayerBox, PrivateLayer,
-  ShareAccessPatch, ShareData, ShareInfo, ShareMode, ShareRevocation, VersionManifest,
+  CfPerson, CloudLimits, ExpiresDays, GuestCommentRequest, GuestMoveInput, GuestMoveRequest, GuestPin, GuestPinsRequest, GuestReceipt, GuestRoomReceipt, GuestThreadInput, LayerBox, PrivateLayer,
+  PublicPin, ShareAccessPatch, ShareData, ShareInfo, ShareMode, ShareRevocation, VersionManifest,
 } from "../../../protocol-share.ts";
 
 /** A failure an RPC answers instead of throwing, so the router maps it to one HTTP status without leaking detail. */
@@ -96,6 +96,10 @@ export interface RoomPort {
    * broadcasts `applied` to member sockets. A duplicate nonce answers the first receipt and broadcasts nothing.
    */
   guestComment(gen: number, input: GuestThreadInput): Promise<Port<{ receipt: GuestRoomReceipt; entries: Applied[] }>>;
+  /** From the Share DO only. Same mirror check, then Operations.moveGuest (the nonce's own thread), then broadcasts. */
+  guestMove(gen: number, input: GuestMoveInput): Promise<Port<{ entries: Applied[] }>>;
+  /** From the Share DO only. Where the nonces' threads are now (private anchors), while the share is active. */
+  guestPins(gen: number, shareId: string, nonces: string[]): Promise<Port<GuestPin[]>>;
   /**
    * Drops sockets of a removed device or a lowered role. The Team persists the push and retries it by alarm until a
    * Room answers; idempotent for the same (personId, gen).
@@ -149,6 +153,10 @@ export interface SharePort {
    * room.guestComment. Answers only publicReceipt fields.
    */
   guestComment(cookie: string | null, req: GuestCommentRequest, ip: string | null): Promise<Port<GuestReceipt>>;
+  /** A guest moves a comment this share took from that nonce to another layer of the live version. Answers the new receipt. */
+  guestMove(cookie: string | null, req: GuestMoveRequest): Promise<Port<GuestReceipt>>;
+  /** Where the guest's own comments are now, on the live version's layers; hidden when off them. */
+  guestPins(cookie: string | null, req: GuestPinsRequest): Promise<Port<PublicPin[]>>;
 }
 
 // ---------- bindings and route entry points ----------

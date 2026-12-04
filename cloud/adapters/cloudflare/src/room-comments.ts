@@ -3,7 +3,7 @@
 // (share_links), so a late guest comment fails the generation check without a call to the Share object.
 
 import { LIMITS, PER_VOTE_DESIGN, PROTOCOL_VERSION, supportsPrivateVoteViews, voteRoomCapabilities, type Applied, type ServerMessage } from "../../../protocol.ts";
-import type { GuestRoomReceipt, GuestThreadInput } from "../../../protocol-share.ts";
+import type { GuestMoveInput, GuestPin, GuestRoomReceipt, GuestThreadInput } from "../../../protocol-share.ts";
 import { voteDesignForTree } from "../../../core/votes.ts";
 import type { OpResult } from "../../../core/operations.ts";
 import { attachment, sendTo, type Attachment, type Room } from "./room.ts";
@@ -49,6 +49,25 @@ export class CommentRooms {
     if (!out.ok) return { error: out.code, message: out.message, status: out.code === "quota" ? 429 : out.code === "conflict" ? 409 : 400 };
     if (out.entries.length) await this.broadcast(out.entries);
     return { receipt: out.receipt, entries: out.entries };
+  }
+
+  async guestMove(gen: number, input: GuestMoveInput): Promise<Port<{ entries: Applied[] }>> {
+    const allowed = () => {
+      const row = this.room.row();
+      const m = input && typeof input === "object" ? this.mirror(String(input.shareId)) : null;
+      return row && row.state === "live" && m && m.active && m.comments && m.gen === gen ? row : null;
+    };
+    const row = allowed();
+    if (!row) return { error: "gone", message: "This link no longer takes comments", status: 404 };
+    const out = await this.room.operations().moveGuest(row.id, input, () => allowed()?.id === row.id);
+    if (!out.ok) return { error: out.code, message: out.message, status: out.code === "not_found" ? 404 : out.code === "quota" ? 429 : out.code === "conflict" ? 409 : 400 };
+    if (out.entries.length) await this.broadcast(out.entries);
+    return { entries: out.entries };
+  }
+  async guestPins(gen: number, shareId: string, nonces: string[]): Promise<Port<GuestPin[]>> {
+    const row = this.room.row(), m = this.mirror(String(shareId));
+    if (!row || row.state !== "live" || !m || !m.active || m.gen !== gen) return { error: "gone", message: "This link is not live", status: 404 };
+    return this.room.operations().guestAnchors(shareId, nonces);
   }
 
   // ---------- broadcast ----------

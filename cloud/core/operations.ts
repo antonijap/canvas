@@ -1,6 +1,6 @@
 import { applyStandaloneTimer, timerExpired, applyOp, canonicalMentions, checkAnchor, checkEnvelope, isVoteOp, isUuid, LIMITS, mayApply, UPDATE_VOTE_CLIENT } from "../protocol.ts";
 import type { Applied, Author, ErrorCode, Op, OpEnvelope, Rejected, Role, StandaloneTimer, Thread, TimerOp, Vote, VoteDesign, VoteOp } from "../protocol.ts";
-import { cleanGuestBody, cleanGuestName, isGuestNonce, isShareId, uuidFromHash, type GuestRoomReceipt, type GuestThreadInput } from "../protocol-share.ts";
+import { cleanGuestBody, cleanGuestName, GUEST_PINS_MAX, isGuestNonce, isShareId, uuidFromHash, type GuestMoveInput, type GuestPin, type GuestRoomReceipt, type GuestThreadInput } from "../protocol-share.ts";
 import { forgetAnonymousBallots, projectVotes, voteTotals, readVoteTopology, updateRoomVote, voteDesignForTopology, type StoredVote, type VoteTopology } from "./votes.ts";
 import { initializeRoom } from "./room-schema.ts";
 import type { SqlStore } from "./sql.ts";
@@ -348,5 +348,56 @@ export class Operations {
       sql.exec("DELETE FROM ops WHERE seq < ?", seq - HISTORY_OPS + 1);
       return { ok: true, receipt: { thread, comment, seq }, entries: [{ seq, opId, by, at, op }] };
     });
+  }
+  /**
+   * A share link's guest moves the thread they posted: one thread.move by the guest. The thread is the one the nonce
+   * made (submitGuest derives its id from shareId and nonce), so a guest can name no other thread, and only the tab
+   * holding the nonce can move it. A member's thread, a deleted one or another share's: not_found.
+   */
+  async moveGuest(doc: string, input: GuestMoveInput, still: () => boolean = () => true): Promise<{ ok: true; entries: Applied[] } | { ok: false; code: ErrorCode; message: string }> {
+    const invalid = (message: string) => ({ ok: false as const, code: "invalid" as const, message });
+    if (!isUuid(doc)) return invalid("doc is not a uuid");
+    if (!input || typeof input !== "object") return invalid("not an object");
+    const { shareId, nonce, anchor } = input;
+    if (!isShareId(shareId)) return invalid("share id is malformed");
+    if (!isGuestNonce(nonce)) return invalid("nonce is malformed");
+    const badAnchor = checkAnchor(anchor);
+    if (badAnchor) return invalid(badAnchor);
+    const thread = await uuidFromHash(shareId, nonce + ":thread");
+    const opId = crypto.randomUUID(), at = new Date(this.now()).toISOString();
+    const op: Op = { kind: "thread.move", thread, anchor: { ...anchor } };
+    return this.storage.transactionSync(() => {
+      const sql = this.storage.sql;
+      if (!still()) return { ok: false as const, code: "not_found" as const, message: "This link no longer takes comments" };
+      const row = sql.exec<{ json: string }>("SELECT json FROM threads WHERE id = ?", thread).toArray()[0];
+      const t = row ? JSON.parse(row.json) as Thread : null;
+      if (!t || t.deletedAt || !t.createdBy.guest || t.createdBy.id !== "guest:" + shareId)
+        return { ok: false as const, code: "not_found" as const, message: "No such comment" };
+      const by = guestAuthor(t.createdBy.name, shareId);
+      const threads = [t];
+      const conflict = applyOp(threads, doc, op, by, at);
+      if (conflict) return { ok: false as const, code: "conflict" as const, message: conflict };
+      const json = JSON.stringify(threads[0]), opJson = JSON.stringify(op);
+      const usage = sql.exec<{ bytes: number }>("SELECT bytes FROM room_usage WHERE id = 1").one().bytes;
+      if (usage + size(json) - size(row!.json) + size(opJson) + size(opId) + 8 > DOCUMENT_BYTES) return { ok: false as const, code: "quota" as const, message: "Document storage quota exceeded" };
+      sql.exec("UPDATE threads SET json = ? WHERE id = ?", json, thread);
+      const seq = sql.exec<{ seq: number }>("INSERT INTO ops (op_id, by_email, by_name, by_guest, at, op_json) VALUES (?, '', ?, ?, ?, ?) RETURNING seq",
+        opId, by.name, shareId, at, opJson).one().seq;
+      sql.exec("DELETE FROM ops WHERE seq < ?", seq - HISTORY_OPS + 1);
+      return { ok: true as const, entries: [{ seq, opId, by, at, op }] };
+    });
+  }
+  /** Where each of a guest's threads is now, by the nonces that made them; gone when never made here or deleted. */
+  async guestAnchors(shareId: string, nonces: string[]): Promise<GuestPin[]> {
+    if (!isShareId(shareId) || !Array.isArray(nonces)) return [];
+    const out: GuestPin[] = [];
+    for (const nonce of nonces.slice(0, GUEST_PINS_MAX)) {
+      if (!isGuestNonce(nonce)) continue;
+      const id = await uuidFromHash(shareId, nonce + ":thread");
+      const row = this.storage.sql.exec<{ json: string }>("SELECT json FROM threads WHERE id = ?", id).toArray()[0];
+      const t = row ? JSON.parse(row.json) as Thread : null;
+      out.push(t && !t.deletedAt && t.createdBy.id === "guest:" + shareId ? { nonce, anchor: t.anchor, resolved: !!t.resolvedAt } : { nonce, gone: true });
+    }
+    return out;
   }
 }

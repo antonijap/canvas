@@ -9,7 +9,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Applied, Role } from "../../../protocol.ts";
-import type { CloudLimits, GuestRoomReceipt, GuestThreadInput } from "../../../protocol-share.ts";
+import type { CloudLimits, GuestMoveInput, GuestPin, GuestRoomReceipt, GuestThreadInput } from "../../../protocol-share.ts";
 import type { SqlStore } from "../../../core/sql.ts";
 import { Operations } from "../../../core/operations.ts";
 import { FileRoom, type Conn } from "../../../core/files/room.ts";
@@ -319,6 +319,8 @@ export class Room extends DurableObject<Env> implements RoomPort {
   async guestComment(gen: number, input: GuestThreadInput): Promise<Port<{ receipt: GuestRoomReceipt; entries: Applied[] }>> {
     return this.comments.guest(gen, input);
   }
+  async guestMove(gen: number, input: GuestMoveInput): Promise<Port<{ entries: Applied[] }>> { return this.comments.guestMove(gen, input); }
+  async guestPins(gen: number, shareId: string, nonces: string[]): Promise<Port<GuestPin[]>> { return this.comments.guestPins(gen, shareId, nonces); }
   async revoke(personId: string, _gen: number): Promise<void> {
     // Every cached answer about this person is stale now; their sockets are checked against the Team at once.
     for (const [device, hit] of this.access) if (hit.a?.person === personId) this.access.delete(device);

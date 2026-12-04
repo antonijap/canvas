@@ -349,6 +349,28 @@ describe("MCP tools", () => {
     assert.equal((await run(c, "list_comments", { file: p })).json.threads.length, 2);
   });
 
+  test("move_comment pins a thread to another layer, or free on the page at x/y", async () => {
+    const p = pkg("mcp-move");
+    const c = await connect("claude-code");
+    const t = (await run(c, "add_comment", { file: p, nodeId: "Ttl01", body: "Move me" })).json.thread;
+    const onLayer = await run(c, "move_comment", { file: p, threadId: t.id, nodeId: "Scr02", x: 0.2, y: 0.8 });
+    assert.equal(onLayer.isError, false, onLayer.text);
+    assert.equal(onLayer.json.thread.anchor.nodeId, "Scr02");
+    assert.equal(onLayer.json.thread.anchor.board, "Scr02");
+    assert.deepEqual([onLayer.json.thread.anchor.x, onLayer.json.thread.anchor.y], [0.2, 0.8]);
+    assert.equal(onDisk(p).threads[0].anchor.nodeId, "Scr02");
+    // Free on the page: no layer, x/y in canvas coordinates.
+    const free = await run(c, "move_comment", { file: p, threadId: t.id, x: 1500, y: -40 });
+    assert.equal(free.isError, false, free.text);
+    assert.equal(free.json.thread.anchor.nodeId, undefined);
+    assert.deepEqual([free.json.thread.anchor.x, free.json.thread.anchor.y], [1500, -40]);
+    assert.equal(onDisk(p).threads[0].anchor.nodeId, undefined);
+    // Neither a layer nor a point, an unknown thread or layer: errors.
+    assert.equal((await run(c, "move_comment", { file: p, threadId: t.id })).isError, true);
+    assert.match((await run(c, "move_comment", { file: p, threadId: uuid(), x: 1, y: 1 })).text, /^not_found:/);
+    assert.equal((await run(c, "move_comment", { file: p, threadId: t.id, nodeId: "Nope00" })).isError, true);
+  });
+
   test("a thread whose layer is gone lists as deleted with the layer's old name; unknown threads and layers are errors", async () => {
     const p = pkg("mcp-gone");
     const c = await connect("codex");

@@ -264,6 +264,7 @@
     });
     var mine = receipts().filter(function (r) { return data && r.version === data.version; });
     mine.forEach(function (r, i) {
+      if (r.hidden) return;
       var entry = boards.filter(function (e) { return e.b.n === r.n; })[0];
       if (!entry) return;
       layersFor(r.n).then(function (boxes) {
@@ -274,12 +275,135 @@
         pin.setAttribute("aria-label", "Your comment " + (i + 1));
         pin.style.left = ((box.x + r.fx * box.w) * 100) + "%";
         pin.style.top = ((box.y + r.fy * box.h) * 100) + "%";
-        pin.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
-        pin.addEventListener("click", function (ev) { ev.stopPropagation(); showPin(pin, r); });
+        pin.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); pressPin(ev, pin, r); });
+        pin.addEventListener("click", function (ev) { ev.stopPropagation(); if (pin.dataset.dragged) return; showPin(pin, r); });
         entry.marks.appendChild(pin);
       });
     });
   }
+
+  // ---------- moving a pin: press and drag it onto another layer (a press that stays within 4px is a click) ----------
+
+  function entryAt(clientX, clientY) {
+    for (var i = 0; i < boards.length; i++) {
+      var r = boards[i].node.getBoundingClientRect();
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return boards[i];
+    }
+    return null;
+  }
+
+  function pressPin(ev, pin, r) {
+    if (ev.button !== 0 || !data || !data.comments) return;
+    var tip = pin.getBoundingClientRect();
+    var drag = { from: { x: ev.clientX, y: ev.clientY }, grab: { x: ev.clientX - tip.left, y: ev.clientY - tip.bottom }, moving: false };
+    function move(e) {
+      if (e.pointerId !== ev.pointerId) return;
+      var x = e.clientX - drag.grab.x, y = e.clientY - drag.grab.y;
+      if (!drag.moving) {
+        if (Math.hypot(e.clientX - drag.from.x, e.clientY - drag.from.y) <= 4) return;
+        drag.moving = true;
+        pin.classList.add("drag");
+        closeComposer();
+      }
+      var entry = entryAt(x, y);
+      if (!entry) { pin.classList.add("off"); return; }
+      pin.classList.remove("off");
+      if (pin.parentNode !== entry.marks) entry.marks.appendChild(pin);
+      var at = pointOn(entry, x, y);
+      pin.style.left = (at.fx * 100) + "%";
+      pin.style.top = (at.fy * 100) + "%";
+    }
+    function up(e) {
+      if (e.pointerId !== ev.pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (!drag.moving) return;
+      pin.dataset.dragged = "1";
+      setTimeout(function () { delete pin.dataset.dragged; }, 0);
+      var x = e.clientX - drag.grab.x, y = e.clientY - drag.grab.y;
+      var entry = entryAt(x, y);
+      if (!entry) { renderPins(); showToast("Drop it on a board"); return; }
+      var at = pointOn(entry, x, y);
+      layersFor(entry.b.n).then(function (boxes) {
+        var box = topmost(boxes, at.fx, at.fy);
+        if (!box) { renderPins(); showToast("Drop it on a board"); return; }
+        sendMove(r, entry.b.n, box.l, clamp01((at.fx - box.x) / box.w), clamp01((at.fy - box.y) / box.h));
+      });
+    }
+    function cancel() {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (drag.moving) renderPins();
+    }
+    // On the window, not the pin: the pin moves between boards while dragged, which drops a pointer capture.
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  }
+
+  function postJson(action, body) {
+    return fetch("/s/" + shareId + "/" + action, {
+      method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var json = null;
+        try { json = JSON.parse(t); } catch (e) { /* an HTML page */ }
+        return { status: res.status, json: json };
+      });
+    });
+  }
+
+  /** Replaces this tab's receipt for a nonce with a newer place (or hidden), keeping the text it remembers. */
+  function updateReceipt(nonce, patch) {
+    var list = receipts();
+    list.forEach(function (x, i) {
+      if (x.nonce !== nonce) return;
+      var next = { body: x.body };
+      Object.keys(x).forEach(function (k) { next[k] = x[k]; });
+      Object.keys(patch).forEach(function (k) { next[k] = patch[k]; });
+      if (!patch.hidden) delete next.hidden;
+      list[i] = next;
+    });
+    store("json", RECEIPTS_KEY, list);
+  }
+
+  function sendMove(r, n, layer, fx, fy) {
+    postJson("move", { csrf: data.csrf || pageCsrf, nonce: r.nonce, n: n, layer: layer, fx: fx, fy: fy, version: data.version })
+      .then(function (res) {
+        if (res.status === 200 && res.json && res.json.nonce === r.nonce) {
+          updateReceipt(r.nonce, { n: res.json.n, layer: res.json.layer, fx: res.json.fx, fy: res.json.fy, version: res.json.version });
+          renderPins();
+          return;
+        }
+        renderPins();
+        showToast(res.status === 409 ? "This link was updated. Reload to move it." : res.status === 429 ? "Too many moves. Wait a minute." : "Could not move it. Try again.");
+      })
+      .catch(function () { renderPins(); showToast("Could not move it. Check your connection."); });
+  }
+
+  // ---------- live pins: a member may move a guest's comment in the app ----------
+
+  var syncing = false;
+  function syncPins() {
+    if (!data || syncing || document.visibilityState !== "visible") return;
+    var mine = receipts().filter(function (r) { return r.version === data.version; }).map(function (r) { return r.nonce; });
+    if (!mine.length) return;
+    syncing = true;
+    postJson("pins", { csrf: data.csrf || pageCsrf, nonces: mine.slice(-50) }).then(function (res) {
+      syncing = false;
+      if (res.status !== 200 || !Array.isArray(res.json)) return;
+      var before = JSON.stringify(receipts());
+      res.json.forEach(function (p) {
+        if (p.hidden) updateReceipt(p.nonce, { hidden: true });
+        else updateReceipt(p.nonce, { n: p.n, layer: p.layer, fx: p.fx, fy: p.fy, version: p.version });
+      });
+      if (JSON.stringify(receipts()) !== before && !document.querySelector(".pin.drag")) renderPins();
+    }).catch(function () { syncing = false; });
+  }
+  setInterval(syncPins, 15000);
+  document.addEventListener("visibilitychange", syncPins);
 
   function showPin(pin, r) {
     closeComposer();

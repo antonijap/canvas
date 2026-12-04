@@ -277,6 +277,27 @@ export type ShareRevocation =
 /** What the Share DO hands the Room (room.guestComment), after mapping the opaque layer to the private anchor. */
 export interface GuestThreadInput { shareId: string; nonce: string; name: string; body: string; anchor: Anchor }
 
+/**
+ * POST /s/:id/move: a guest drags a pin they posted to another layer. The nonce is the proof: it never leaves the
+ * guest's tab and the Room keeps only hashes of it, so only the tab that posted the comment can name its thread.
+ */
+export interface GuestMoveRequest { csrf: string; nonce: string; n: number; layer: string; fx: number; fy: number; version: number }
+
+/** What the Share DO hands the Room (room.guestMove): the thread is the one the nonce made, never one named. */
+export interface GuestMoveInput { shareId: string; nonce: string; anchor: Anchor }
+
+/** POST /s/:id/pins: where the guest's own comments are now (a member may have moved them in the app). */
+export interface GuestPinsRequest { csrf: string; nonces: string[] }
+
+/** The Room's answer per nonce (internal: the anchor is private). */
+export type GuestPin = { nonce: string; anchor: Anchor; resolved: boolean } | { nonce: string; gone: true };
+
+/** The browser's answer per nonce: a spot on the link's layers, or hidden when the pin is off them. Gone ones are left out. */
+export type PublicPin = { nonce: string; n: number; layer: string; fx: number; fy: number; version: number } | { nonce: string; hidden: true };
+
+/** At most this many nonces in one pins request. */
+export const GUEST_PINS_MAX = 50;
+
 /** GET /s/:id/data: the viewer's published version. */
 export interface ShareData {
   title: string;
@@ -315,6 +336,8 @@ export const SHARE_ROUTES = {
     layers: route("GET", "/s/:id/v/:v/l/:n"),
     unlock: route("POST", "/s/:id/unlock"),
     comments: route("POST", "/s/:id/comments"),
+    move: route("POST", "/s/:id/move"),
+    pins: route("POST", "/s/:id/pins"),
     viewerJs: route("GET", "/_s/viewer.js"),
     viewerCss: route("GET", "/_s/viewer.css"),
     robots: route("GET", "/robots.txt"),
