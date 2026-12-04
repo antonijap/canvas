@@ -3,6 +3,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { api, background, backgroundError, ensureServer, resolveFile, ToolError } from "./client.ts";
 import { expandLink, linkShape, missingAfterLink } from "./link.ts";
+import { callEnded, callStarted } from "./reload.ts";
 
 export type Content = ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
 /** Return this from a handler to send content as is (images, plain text). */
@@ -32,6 +33,8 @@ const WINDOW_TOOLS = new Set([
 export function tool<S extends Record<string, any>>(server: McpServer, name: string, description: string, shape: S, handler: (args: any, extra: Extra) => Promise<unknown> | unknown, annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean } = {}) {
   // A canvas:// link (Cmd+L in Canvas) fills the file and the node arguments (mcp/link.ts).
   server.registerTool(name, { description, inputSchema: linkShape(name, shape), annotations }, (async (args: any, extra: Extra) => {
+    // A Canvas update is loaded only between calls (mcp/reload.ts).
+    callStarted();
     try {
       const a = expandLink(name, shape, args ?? {});
       if (background() && name !== "get_recipe") {
@@ -56,6 +59,8 @@ export function tool<S extends Record<string, any>>(server: McpServer, name: str
       return { content: [{ type: "text" as const, text: text(out) }] };
     } catch (e) {
       return { isError: true, content: [{ type: "text" as const, text: errorText(e) }] };
+    } finally {
+      callEnded();
     }
   }) as any);
 }

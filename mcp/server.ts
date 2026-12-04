@@ -6,7 +6,8 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { api, background, ensureServer, health, PORT, sayHello, setAgentName, serverCompatibility } from "./client.ts";
+import { agentName, api, background, ensureServer, health, loadedCodeVersion, PORT, sayHello, SESSION, setAgentName, serverCompatibility } from "./client.ts";
+import { watchForUpdates } from "./reload.ts";
 import { register as app } from "./tools/app.ts";
 import { register as camera } from "./tools/camera.ts";
 import { register as document } from "./tools/document.ts";
@@ -81,4 +82,17 @@ server.registerResource("state", "canvas://state", { title: "Canvas state", desc
   return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(body, null, 2) }] };
 });
 
-await server.connect(new StdioServerTransport());
+// mcp/reload.ts loads an update in a child first: everything above loaded, so the new files work.
+if (process.env.CANVAS_MCP_LOAD_CHECK === "1") process.exit(0);
+
+const transport = new StdioServerTransport();
+await server.connect(transport);
+watchForUpdates(loadedCodeVersion(), () => (transport as unknown as { _readBuffer?: { _buffer?: Buffer } })._readBuffer?._buffer?.length ?? 0,
+  () => ({ CANVAS_MCP_SESSION: SESSION, CANVAS_MCP_AGENT_NAME: agentName() }));
+// Loaded in place of an older version (mcp/reload.ts): the agent is connected already, so no initialize comes. Say
+// who it is and hello again, and tell the agent the tool list may have changed.
+if (process.env.CANVAS_MCP_RELOADED === "1") {
+  setAgentName(process.env.CANVAS_MCP_AGENT_NAME);
+  sayHello();
+  server.server.sendToolListChanged().catch((e) => process.stderr.write(`[canvas-mcp] ${e}\n`));
+}

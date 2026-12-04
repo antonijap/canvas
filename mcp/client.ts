@@ -26,6 +26,7 @@ export const SESSION = NAMED && /^[A-Za-z0-9_-]{4,64}$/.test(NAMED) ? NAMED : `m
 /** The MCP client's own name (its initialize clientInfo, "claude-code"): the agent cursor's tag (src/agent-cursor.ts). */
 let AGENT = "";
 export const setAgentName = (name: unknown) => void (AGENT = typeof name === "string" ? name.replace(/[^\w .:@/-]/g, "").slice(0, 80) : "");
+export const agentName = () => AGENT;
 
 export const background = () => process.env.CANVAS_MCP_BACKGROUND === "1";
 export const PORT = () => {
@@ -61,6 +62,8 @@ function seeBoot(b: unknown) {
  */
 const LOADED_VERSION = mcpCodeVersion();
 const LOADED_ROOT = codeRootId();
+/** What this process loaded (mcp/reload.ts swaps in the new files when they differ). */
+export const loadedCodeVersion = () => LOADED_VERSION;
 /** Who asks, on every request: the agent's name and this MCP's code version and copy. */
 const who = (): Record<string, string> => ({ "x-canvas-mcp-version": LOADED_VERSION, "x-canvas-mcp-root": LOADED_ROOT, ...(AGENT ? { "x-canvas-agent": AGENT } : {}) });
 /** Reads say who asks (x-canvas-mcp: the session), so the Welcome card and Settings > Agents can show "Connected". */
@@ -103,8 +106,9 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
   try {
     r = await fetch(BASE() + path, {
       method,
-      headers: method === "GET" ? readHeaders() : writeHeaders(),
-      body: body === undefined ? undefined : JSON.stringify(body),
+      // Bytes (an image upload) go as they are; everything else as JSON.
+      headers: method === "GET" ? readHeaders() : body instanceof Uint8Array ? { ...writeHeaders(), "content-type": "application/octet-stream" } : writeHeaders(),
+      body: body === undefined ? undefined : body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body),
       signal: AbortSignal.timeout(o.timeoutMs ?? 15_000),
     });
   } catch (e) {
@@ -166,7 +170,7 @@ export const wantVersion = (): string => process.env.CANVAS_MCP_WANT_VERSION || 
 const wantRoot = (): string => process.env.CANVAS_MCP_WANT_ROOT || LOADED_ROOT;
 const isOtherCopy = (h: Health) => Boolean(h.root) && h.root !== wantRoot();
 
-export const UPDATE_NOTE = "Canvas was updated. Restart this agent session to use the new version.";
+export const UPDATE_NOTE = "Canvas was updated. These tools load the new version on their own once no call is running, so the agent session can stay. If this note stays, reconnect the canvas MCP server (/mcp, canvas, Reconnect).";
 const OTHER_COPY_NOTE = "The running server is another copy of Canvas, usually the installed app.";
 
 export function serverCompatibility(h: Health): { otherCopy?: true; note?: string } {

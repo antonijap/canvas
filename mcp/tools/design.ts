@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import path from 'node:path';
 import { z } from 'zod';
 import { buildIndex, expand, loadDoc, layoutBoxes } from '../../src/engine.ts';
 import { api, ensureServer, resolveFile, ToolError } from '../client.ts';
@@ -6,7 +7,7 @@ import { tool } from '../tool.ts';
 import * as S from '../schemas.ts';
 import { getRecipe, topics } from '../recipe/index.ts';
 import { componentPlan, id, statusBar, walk, type Node } from '../design/components.ts';
-import { copyImage, badgeImage } from '../design/media.ts';
+import { copyImage, badgeImage, type Store } from '../design/media.ts';
 import { motionReport } from "../../src/doc/motion-report.ts";
 import { checkDesign } from '../design/checks.ts';
 
@@ -43,7 +44,7 @@ export async function insertComponent(a:Node) {
     if(a.width!==undefined && ![375,393].includes(a.width)) throw new ToolError('invalid','Status bar width must be 375 or 393');
     template=statusBar(a.width ?? 393,a.theme ?? 'light');
   } else {
-    const badge=await badgeImage(file,a.kind);
+    const badge=await badgeImage(file,a.kind,{store:serverStore(a.kind)});
     template={id:id(),type:'rectangle',name:a.kind==='app-store-badge'?'App store badge':'Google play badge',width:badge.width,height:badge.height,fill:{type:'image',url:badge.url,mode:'fill'},metadata:{designHelper:a.kind,officialBadge:a.kind,source:badge.source}};
   }
   const plan=componentPlan(doc,template,{x:a.x ?? 0,y:a.y ?? 0});
@@ -55,6 +56,13 @@ export async function insertComponent(a:Node) {
   const r=await add(file,[plan.instance],a.parent);
   return {id:r.select[0],componentId:plan.instance.ref,registered:!!plan.main,revision:r.revision};
 }
+/** The image goes in through the server (POST /api/images), as a drop or a paste does: it lands in the package's media
+ * folder and a Cloud file adds it as a file of the design before the edit that names it. Writing it to disk here
+ * left a Cloud file without it, so the edit was refused. */
+const serverStore=(source:string):Store=>async(file,bytes)=>{
+  const name=path.basename(source.split(/[?#]/)[0]) || 'image';
+  return api<{url:string}>('POST',`/api/images?file=${encodeURIComponent(file)}&name=${encodeURIComponent(name)}`,bytes,{timeoutMs:60_000});
+};
 export async function addImage(a:Node) {
   await ensureServer();
   const file=await resolveFile(a.file);
@@ -63,7 +71,7 @@ export async function addImage(a:Node) {
     const loaded=await snapshot(file),n=walk(loaded.doc.children).find(n=>n.id===a.nodeId);
     if(!n || !['frame','rectangle'].includes(n.type)) throw new ToolError('invalid','nodeId must name an existing frame or rectangle');
   } else if(!['x','y','width','height'].every(k=>typeof a[k]==='number' && Number.isFinite(a[k])) || a.width<=0 || a.height<=0) throw new ToolError('invalid','New images need x, y, positive width and height');
-  const media=await copyImage(file,a.source),fill={type:'image',url:media.url,mode:'fill'};
+  const media=await copyImage(file,a.source,{store:serverStore(a.source)}),fill={type:'image',url:media.url,mode:'fill'};
   if(a.nodeId) {
     const r=await api<any>('POST','/api/update',{file,id:a.nodeId,props:{fill}});
     return {id:a.nodeId,fill,revision:r.revision};

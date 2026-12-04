@@ -29,6 +29,7 @@ test('image tool creates rectangles, fills existing frames, refuses invalid targ
  const persist=()=>fs.writeFileSync(docPath,JSON.stringify(doc));persist();
  const svg='<svg width="120" height="40"><rect width="120" height="40"/></svg>';
  const source=path.join(dir,'photo.svg');fs.writeFileSync(source,svg);
+ const uploads:string[]=[];
  globalThis.fetch=(async(input:any,init:any)=>{
   const url=new URL(input);
   let result:any={};
@@ -36,6 +37,11 @@ test('image tool creates rectangles, fills existing frames, refuses invalid targ
   if(url.pathname==='/api/structure') {
    const body=JSON.parse(init.body),parent=body.place.parent?walk(doc.children).find(n=>n.id===body.place.parent):doc;
    parent.children??=[];parent.children.push(...body.nodes);persist();result={select:body.nodes.map((n:any)=>n.id),revision:'test'};
+  }
+  // The server's image route (a drop or paste uses it too): it adds the file to a Cloud file before an edit names it.
+  if(url.pathname==='/api/images') {
+   assert.ok(init.body instanceof Uint8Array);assert.equal(init.headers['content-type'],'application/octet-stream');
+   uploads.push(url.searchParams.get('name')!);result={url:'media/photo-from-server.svg'};
   }
   if(url.pathname==='/api/update') {
    const body=JSON.parse(init.body);Object.assign(walk(doc.children).find(n=>n.id===body.id)!,body.props);persist();result={revision:'test'};
@@ -46,6 +52,9 @@ test('image tool creates rectangles, fills existing frames, refuses invalid targ
   const newImage=await addImage({file,source,x:500,y:0,width:120,height:40});
   const created=walk(doc.children).find(n=>n.id===newImage.id)!;
   assert.equal(created.type,'rectangle');assert.equal(created.fill.mode,'fill');assert.equal(created.width,120);
+  // The fill names the file the server kept; nothing is written to the package behind the server's back.
+  assert.equal(created.fill.url,'media/photo-from-server.svg');assert.deepEqual(uploads,['photo.svg']);
+  assert.equal(fs.existsSync(path.join(file,'media')),false);
   const fill=await addImage({file,source,nodeId:'screen'});
   assert.equal(fill.fill.url,newImage.fill.url);assert.equal(doc.children[0].fill.mode,'fill');
   await assert.rejects(addImage({file,source,nodeId:'missing'}),/existing frame/);

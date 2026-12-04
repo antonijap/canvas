@@ -9,7 +9,10 @@ import { createHash } from 'node:crypto';
 import { resolveDocPath } from '../../src/docpath.ts';
 
 type Address = {address:string; family:number};
-type Options = {home?:string; fetch?:(url:string, init?:RequestInit)=>Promise<Response>; lookup?:(host:string)=>Promise<Address[]>};
+/** store: where the checked bytes go. The tools pass the server's image route, so a Cloud file learns of the new file
+ * before an edit names it; without it the bytes are written to the package's media folder directly. */
+export type Store = (file:string, bytes:Buffer, ext:string)=>Promise<{url:string}>;
+type Options = {home?:string; fetch?:(url:string, init?:RequestInit)=>Promise<Response>; lookup?:(host:string)=>Promise<Address[]>; store?:Store};
 const blocked = new BlockList();
 for(const [address,prefix] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],['169.254.0.0',16],['172.16.0.0',12],['192.0.0.0',24],['192.0.2.0',24],['192.168.0.0',16],['198.18.0.0',15],['198.51.100.0',24],['203.0.113.0',24],['224.0.0.0',3]] as const) blocked.addSubnet(address,prefix,'ipv4');
 for(const [address,prefix] of [['2001::',23],['2001:db8::',32],['2002::',16],['3fff::',20]] as const) blocked.addSubnet(address,prefix,'ipv6');
@@ -76,8 +79,13 @@ function format(bytes:Buffer):string {
   }
   throw new Error('Unsupported image: use PNG, JPEG, GIF, WebP or SVG');
 }
-async function save(file:string,bytes:Buffer) {
-  const ext=format(bytes), name=createHash('sha256').update(bytes).digest('hex').slice(0,24)+'.'+ext;
+async function keep(file:string,bytes:Buffer,store?:Store) {
+  const ext=format(bytes);
+  const {url}=await (store ?? save)(file,bytes,ext);
+  return {url,bytes,ext};
+}
+async function save(file:string,bytes:Buffer,ext:string) {
+  const name=createHash('sha256').update(bytes).digest('hex').slice(0,24)+'.'+ext;
   const docFile=resolveDocPath(file), dir=path.join(path.dirname(docFile),'media');
   await fs.mkdir(dir,{recursive:true});
   // Never follow an existing media symlink out of the document package.
@@ -87,7 +95,7 @@ async function save(file:string,bytes:Buffer) {
   const entry=await fs.lstat(dest).catch(()=>null);
   if(entry?.isSymbolicLink()) throw new Error('media image must not be a symlink');
   await fs.writeFile(dest,bytes,{flag:'wx'}).catch((e)=>{if(e.code!=='EEXIST')throw e;});
-  return {url:'media/'+name,bytes,ext};
+  return {url:'media/'+name};
 }
 export async function copyImage(file:string,source:string,options:Options={}) {
   let bytes:Buffer;
@@ -103,7 +111,7 @@ export async function copyImage(file:string,source:string,options:Options={}) {
     if(!stat.isFile() || stat.size>LIMIT) throw new Error('Image must be a file of at most 20 MB');
     bytes=await fs.readFile(real);
   }
-  return save(file,bytes);
+  return keep(file,bytes,options.store);
 }
 function dimensions(bytes:Buffer, ext:string) {
   if(ext==='png') return {width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};
@@ -135,7 +143,7 @@ export async function badgeImage(file:string,kind:'app-store-badge'|'google-play
       }
     }
     const bytes=await download(url,options),ext=format(bytes),size=dimensions(bytes,ext);
-    const saved=await save(file,bytes);
+    const saved=await keep(file,bytes,options.store);
     return {url:saved.url,...size,source:kind==='google-play-badge'?'https://play.google.com/intl/en_us/badges/':url};
   } catch(e) {throw new Error(`Cannot download official ${kind}; check the connection or retry when online: ${(e as Error).message}`);}
 }
