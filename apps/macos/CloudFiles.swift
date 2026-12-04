@@ -11,6 +11,8 @@ private struct CloudFileItem: Identifiable {
 }
 
 struct CloudFilesView: View {
+    /// Room above the grid for the cards' selection and shadows, inside the scroll view's clip.
+    private static let bleed: CGFloat = 20
     @ObservedObject var model: CanvasModel
     let entry: CloudEntry
     @ObservedObject private var account = CloudAccount.shared
@@ -292,10 +294,14 @@ struct CloudFilesView: View {
                         }.padding(.bottom, HomeMetric.gutter)
                         if visible.isEmpty { EmptyState("No files match your search.", alignment: .center) }
                         }
+                        // The scroll view reaches past the page's gutter so it does not cut the cards' shadows and
+                        // selection at their sides and top; the grid keeps its place.
+                        .padding(.horizontal, HomeMetric.gutter).padding(.top, Self.bleed)
                         .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .topLeading)
                         .fileGrid(selection: $selection, order: order, keys: gridKey)
                     }.scrollIndicators(.never)
                     }
+                    .padding(.horizontal, -HomeMetric.gutter).padding(.top, -Self.bleed)
                     .task(id: revealedID) {
                         guard let id = revealedID else { return }
                         scroll.scrollTo(id, anchor: .center)
