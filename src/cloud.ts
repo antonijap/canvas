@@ -1070,6 +1070,10 @@ async function cloudflarePost(p: string, body: Record<string, unknown>): Promise
     if (!hostId) return [400, { error: "hostId is required" }];
     switch (p) {
       case "/api/cloud/cloudflare/update": return [200, await Cfi.update(hostId, nonceOf(body.nonce), d)];
+      case "/api/cloud/cloudflare/domain": {
+        if (body.domain !== null && typeof body.domain !== "string") return [400, { error: "domain is a hostname or null" }];
+        return [200, await Cfi.setDomain(hostId, body.domain === null || body.domain === "" ? null : String(body.domain).slice(0, 253), d, nonceOf(body.nonce))];
+      }
       case "/api/cloud/cloudflare/uninstall": return [200, await Cfi.uninstall(hostId, nonceOf(body.nonce), d)];
       case "/api/cloud/cloudflare/repair-owner": return [200, await Cfi.repairOwner(hostId, nonceOf(body.nonce), d, text(body.device, 60) || "This Mac")];
       case "/api/cloud/cloudflare/invite": {

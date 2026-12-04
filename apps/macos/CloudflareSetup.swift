@@ -245,6 +245,7 @@ enum APP_CF {
     static let uninstall = "api/cloud/cloudflare/uninstall"
     static let repairOwner = "api/cloud/cloudflare/repair-owner"
     static let status = "api/cloud/cloudflare/status"
+    static let domain = "api/cloud/cloudflare/domain"
     static let people = "api/cloud/cloudflare/people"
     static let invite = "api/cloud/cloudflare/invite"
     static let remove = "api/cloud/cloudflare/remove"
@@ -422,6 +423,8 @@ struct CloudflareInfo: Equatable {
     var workerVersion: String?
     var updateAvailable = false
     var host: String?
+    /// The custom domain share links use, if any (src/cloudflare-install.ts setDomain).
+    var domain: String?
     var people: [HostState.Person] = []
     var known = false
 
@@ -433,6 +436,7 @@ struct CloudflareInfo: Equatable {
         workerVersion = j["workerVersion"] as? String
         updateAvailable = j["updateAvailable"] as? Bool ?? false
         host = j["host"] as? String
+        domain = j["domain"] as? String
     }
 }
 
@@ -464,6 +468,21 @@ final class CloudflareHosts: ObservableObject {
             let (status, j) = await CloudAccount.post(model, APP_CF.update, ["hostId": id], timeout: 600)
             working.remove(id)
             model.flash(status == 200 ? "Worker updated" : ShareLogic.problem(code: j["code"] as? String, message: j["message"] as? String ?? j["error"] as? String),
+                        level: status == 200 ? "success" : "error")
+            await refresh(model, e)
+        }
+    }
+
+    /// Custom domain for share links: a hostname on a zone in the same Cloudflare account, or nil to remove it.
+    func setDomain(_ model: CanvasModel, _ e: CloudEntry, _ raw: String?) {
+        let want = raw.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
+        guard let id = e.hostId, working.insert(id).inserted else { return }
+        ShareIntents.record(action: "set-domain", params: CloudIntent.of(installId: id, host: e.url, ["domain": want as Any? ?? NSNull()]))
+        Task {
+            let (status, j) = await CloudAccount.post(model, APP_CF.domain, ["hostId": id, "domain": want as Any? ?? NSNull()], timeout: 120)
+            working.remove(id)
+            model.flash(status == 200 ? (want.map { "Share links now use \($0)" } ?? "Share links use workers.dev again")
+                        : ShareLogic.problem(code: j["code"] as? String, message: j["message"] as? String ?? j["error"] as? String),
                         level: status == 200 ? "success" : "error")
             await refresh(model, e)
         }
@@ -567,9 +586,42 @@ struct CloudflareRows: View {
                             .disabled(working).qaID("cloud-cf-update", label: "Update")
                     }
                 }
+                SettingsDivider()
+                CloudflareDomainRow(model: model, entry: e, current: info.domain, working: working)
             }
         }
     }
+}
+
+/// Custom domain: share links on the person's own domain (share.example.com) instead of workers.dev. Optional.
+struct CloudflareDomainRow: View {
+    @ObservedObject var model: CanvasModel
+    let entry: CloudEntry
+    let current: String?
+    let working: Bool
+    @State private var draft = ""
+
+    var body: some View {
+        SettingsRow("Custom domain", detail: current.map { "Share links use \($0)" } ?? "Optional. A domain on this Cloudflare account, like share.example.com") {
+            HStack(spacing: 8) {
+                if let current {
+                    Text(current).font(Typography.body).foregroundStyle(Palette.mutedFg).lineLimit(1).qaText(current)
+                    FieldButton(title: "Remove", symbol: nil) { CloudflareHosts.shared.setDomain(model, entry, nil) }
+                        .disabled(working).qaID("cloud-cf-domain-remove", label: "Remove custom domain")
+                } else {
+                    TextInputField(placeholder: "share.example.com", text: Binding(get: { draft }, set: { draft = String($0.prefix(253)) }),
+                                   fieldID: "cloud-cf-domain", onSubmit: save)
+                        .frame(width: 200)
+                    FieldButton(title: working ? "Saving\u{2026}" : "Use", symbol: nil, action: save)
+                        .disabled(working || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .qaID("cloud-cf-domain-save", label: "Use custom domain")
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    private func save() { CloudflareHosts.shared.setDomain(model, entry, draft) }
 }
 
 /// The people in a Cloudflare Cloud, each with Remove, and the invite field.

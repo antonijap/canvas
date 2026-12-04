@@ -506,13 +506,60 @@ export function uninstall(hostId: string, nonce: string | undefined, d: Deps): P
   });
 }
 
+// ---------- custom domain ----------
+
+const HOSTNAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * Gives share links their own address: `domain` (a hostname on a zone in the Cloud's Cloudflare account, Active) is
+ * attached to the Worker as a Workers Custom Domain, added to the Turnstile widget and set as SHARE_DOMAIN, which the
+ * Worker uses for link addresses. The app keeps talking to workers.dev. null takes it off again. Nothing changes
+ * before the checks pass and the person allows it; a failed attach leaves the widget and the Worker as they were.
+ */
+export function setDomain(hostId: string, domain: string | null, d: Deps, nonce?: string): Promise<{ domain: string | null }> {
+  return serialized(hostId, async () => {
+    try {
+      const want = domain === null ? null : String(domain).trim().toLowerCase().replace(/\.$/, "");
+      if (want !== null && (!HOSTNAME.test(want) || /(^|\.)workers\.dev$/.test(want) || /(^|\.)pages\.dev$/.test(want))) {
+        throw new InstallError(400, "invalid", "Type a hostname on your own domain, like share.example.com.");
+      }
+      const { rec, api } = await load(hostId, nonce, d);
+      if ((rec.domain ?? null) === want) return { domain: want };
+      let zone: { id: string; status: string } | null = null;
+      if (want) {
+        const labels = want.split(".");
+        for (let i = 0; i < labels.length - 1 && !zone; i++) zone = await api.zone(rec.accountId, labels.slice(i).join("."));
+        const apex = labels.slice(-2).join(".");
+        if (!zone) throw new InstallError(400, "no_zone", `Add ${apex} to the same Cloudflare account first (Cloudflare > Add a domain), then try again.`);
+        if (zone.status !== "active") throw new InstallError(409, "zone_pending", `Cloudflare does not show ${apex} as Active yet. Once its nameservers point to Cloudflare and the domain shows Active, try again.`);
+      }
+      await checkIdentity(rec, api);
+      const workersHost = new URL(rec.origin).host;
+      const ok = await d.confirm("set-domain", { account: rec.accountName, host: workersHost, installId: rec.installId, domain: want });
+      if (!ok.ok) throw new InstallError(ok.code === "needs_app" ? 409 : 403, ok.code, ok.message);
+      const oldId = rec.domainId;
+      let newId: string | undefined;
+      if (want) newId = (await api.attachDomain(rec.accountId, want, rec.scriptName, zone!.id)).id;
+      if (oldId) await api.detachDomain(rec.accountId, oldId);
+      if (rec.turnstile) await api.setTurnstileDomains(rec.accountId, rec.turnstile.sitekey, want ? [workersHost, want] : [workersHost]);
+      if (want) await api.setSecret(rec.accountId, rec.scriptName, "SHARE_DOMAIN", want);
+      else await api.deleteSecret(rec.accountId, rec.scriptName, "SHARE_DOMAIN");
+      if (want) Object.assign(rec, { domain: want, domainId: newId }); else { delete rec.domain; delete rec.domainId; }
+      rec.journal.push({ step: want ? "domain:set" : "domain:removed", at: d.now().toISOString() });
+      saveRecord(rec);
+      await recordIdentity(rec, api, d);
+      return { domain: want };
+    } catch (e) { return refusal(e); }
+  });
+}
+
 /** What Settings and MCP show about an installed Cloud. */
 export function statusOf(hostId: string, d: Pick<Deps, "bundleDir">): CfStatus {
   const rec = readRecord(hostId);
-  if (!rec || !has(rec, "done")) return { installed: false, plan: "unknown", workerVersion: null, updateAvailable: false, host: null };
+  if (!rec || !has(rec, "done")) return { installed: false, plan: "unknown", workerVersion: null, updateAvailable: false, host: null, domain: null };
   let bundle: string | null = null;
   try { bundle = (JSON.parse(fs.readFileSync(path.join(d.bundleDir, "worker.json"), "utf8")) as { version?: string }).version ?? null; } catch { /* no bundle shipped */ }
-  return { installed: true, plan: rec.plan, workerVersion: rec.workerVersion, updateAvailable: !!bundle && bundle !== rec.workerVersion, host: new URL(rec.origin).host };
+  return { installed: true, plan: rec.plan, workerVersion: rec.workerVersion, updateAvailable: !!bundle && bundle !== rec.workerVersion, host: new URL(rec.origin).host, domain: rec.domain ?? null };
 }
 
 /** The installation record of a Cloud this Mac installed (for share links and people routes), or null. */

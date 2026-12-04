@@ -41,6 +41,14 @@ export class FakeCloudflare {
   scripts = new Map<string, { id: string; etag: string; tag: string; bindings: any[]; secrets: Record<string, string>; deployment: string }>();
   uploads: Upload[] = [];
   widgets = new Set<string>();
+  /** Turnstile widget domains, by sitekey. */
+  widgetDomains = new Map<string, string[]>();
+  /** Zones in the account: name to status ("active", "pending"). */
+  zones = new Map<string, string>();
+  /** Workers Custom Domains: hostname to { id, service, zone }. */
+  domains = new Map<string, { id: string; service: string; zone: string }>();
+  /** Hostnames that already have a DNS record of their own. */
+  dnsTaken = new Set<string>();
   existsOnce = new Set<string>();
   /** Failures to inject: key "METHOD /path-regex" to a response factory. */
   failNext: { match: RegExp; res: () => Response; times: number }[] = [];
@@ -75,6 +83,10 @@ export class FakeCloudflare {
     if (p === "/user/tokens/verify") return oauth ? fail(401, "Invalid API Token", 1000) : ok({ status: "active" });
     if (p === "/memberships") return this.signedOut ? fail(401, "Authentication error", 10000) : ok(this.accounts.map((a) => ({ id: "m-" + a.id, status: "accepted", account: a })));
     if (p === "/accounts") return ok(this.accounts);
+    if (p === "/zones" && method === "GET") {
+      const name = url.searchParams.get("name") ?? "";
+      return ok(this.zones.has(name) ? [{ id: "zone-" + name, name, status: this.zones.get(name), account: { id: url.searchParams.get("account.id") } }] : []);
+    }
     let r: RegExpExecArray | null;
     if ((r = m(/^\/accounts\/(\w+)\/(.*)$/))) {
       const rest = r[2];
@@ -87,7 +99,26 @@ export class FakeCloudflare {
         if (!this.canTurnstile) return fail(403, "no turnstile");
         if (method === "POST") { const sitekey = "0x4AAA" + ++this.seq; this.widgets.add(sitekey); return ok({ sitekey, secret: "tsecret" + this.seq }); }
         if (method === "DELETE") { this.widgets.delete(decodeURIComponent(rest.split("/").pop()!)); return ok({}); }
+        if (method === "PUT") {
+          const key = decodeURIComponent(rest.split("/").pop()!), b = JSON.parse(init.body);
+          if (!b.name || !b.mode || !Array.isArray(b.domains)) return fail(400, "name, mode and domains are required");
+          this.widgetDomains.set(key, b.domains);
+          return ok({ sitekey: key, domains: b.domains });
+        }
         return ok([]);
+      }
+      if (rest === "workers/domains" && method === "PUT") {
+        const b = JSON.parse(init.body);
+        if (b.environment !== "production" || !b.service || !b.zone_id || !b.hostname) return fail(400, "hostname, service, zone_id and environment are required");
+        if (this.dnsTaken.has(b.hostname) && !b.override_existing_dns_record) return fail(409, "Hostname already has externally managed DNS records", 100117);
+        const d = { id: "dom-" + ++this.seq, service: b.service, zone: b.zone_id };
+        this.domains.set(b.hostname, d);
+        return ok({ ...d, hostname: b.hostname });
+      }
+      if (rest.startsWith("workers/domains/") && method === "DELETE") {
+        const id = decodeURIComponent(rest.split("/").pop()!);
+        for (const [h, d] of this.domains) if (d.id === id) this.domains.delete(h);
+        return ok({});
       }
       if (rest === "workers/subdomain") {
         if (method === "PUT") { this.subdomain = JSON.parse(init.body).subdomain; return ok({ subdomain: this.subdomain }); }
@@ -110,6 +141,7 @@ export class FakeCloudflare {
         if (sub === "settings") return ok({ bindings: script.bindings });
         if (sub === "deployments") return ok({ deployments: [{ id: script.deployment, versions: [{ version_id: "v-" + script.deployment }] }] });
         if (sub === "subdomain") return ok({ enabled: true });
+        if (sub?.startsWith("secrets/") && method === "DELETE") { delete script.secrets[decodeURIComponent(sub.slice(8))]; this.bump(script); return ok({}); }
         if (sub === "secrets" && method === "PUT") {
           const b = JSON.parse(init.body);
           script.secrets[b.name] = b.text;

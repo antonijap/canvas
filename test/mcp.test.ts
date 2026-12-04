@@ -93,7 +93,7 @@ after(async () => {
 
 const TOOLS = [
   "get_recipe", "insert_component", "add_image", "check_design", "set_motion", "get_motion", "render_motion",
-  "list_clouds", "list_cloud_files", "create_cloud_file", "move_to_cloud", "move_to_local", "cloudflare_status", "share_file", "unshare_file", "get_share",
+  "list_clouds", "list_cloud_files", "create_cloud_file", "move_to_cloud", "move_to_local", "cloudflare_status", "set_cloud_domain", "share_file", "unshare_file", "get_share",
   "canvas_status", "launch_canvas", "list_tabs", "open_file", "close_tab", "get_current_file", "get_theme", "set_theme",
   "get_document_summary", "set_variables", "get_fonts", "list_installed_fonts", "lookup_nodes", "inspect_node",
   "get_selection", "select_nodes", "clear_selection", "wait_for_selection", "highlight_nodes", "clear_highlights", "get_events",

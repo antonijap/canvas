@@ -177,6 +177,28 @@ export class CfApi {
     const r = await this.call<Json>("POST", `/accounts/${ENC(account)}/challenges/widgets`, { name: "Canvas Cloud", domains: [host], mode: "managed" });
     return { sitekey: String(r.result?.sitekey ?? ""), secret: String(r.result?.secret ?? "") };
   }
+  /** The zone named exactly `name` in this account, or null. */
+  async zone(account: string, name: string): Promise<{ id: string; status: string } | null> {
+    const r = await this.call<Json[]>("GET", `/zones?name=${ENC(name)}&account.id=${ENC(account)}`);
+    const z = (r.result ?? []).find((x) => x?.name === name);
+    return z ? { id: String(z.id), status: String(z.status) } : null;
+  }
+  /** Attaches `hostname` to the Worker as a Workers Custom Domain. Never replaces a DNS record that is already there. */
+  async attachDomain(account: string, hostname: string, script: string, zoneId: string): Promise<{ id: string }> {
+    const r = await this.call<Json>("PUT", `/accounts/${ENC(account)}/workers/domains`,
+      { hostname, service: script, zone_id: zoneId, environment: "production", override_existing_dns_record: false });
+    return { id: String(r.result?.id ?? "") };
+  }
+  async detachDomain(account: string, id: string): Promise<void> {
+    await this.call("DELETE", `/accounts/${ENC(account)}/workers/domains/${ENC(id)}`, undefined, { allow: [404] });
+  }
+  /** Sets the hostnames a Turnstile widget accepts (Cloudflare wants its name and mode with them). */
+  async setTurnstileDomains(account: string, sitekey: string, domains: string[]): Promise<void> {
+    await this.call("PUT", `/accounts/${ENC(account)}/challenges/widgets/${ENC(sitekey)}`, { name: "Canvas Cloud", mode: "managed", domains });
+  }
+  async deleteSecret(account: string, name: string, secret: string): Promise<void> {
+    await this.call("DELETE", `/accounts/${ENC(account)}/workers/scripts/${ENC(name)}/secrets/${ENC(secret)}`, undefined, { allow: [404] });
+  }
   async deleteTurnstile(account: string, sitekey: string): Promise<void> {
     await this.call("DELETE", `/accounts/${ENC(account)}/challenges/widgets/${ENC(sitekey)}`, undefined, { allow: [404] });
   }

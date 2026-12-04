@@ -53,8 +53,17 @@ test("a local file cannot be shared: not_cloudflare, and nothing is asked of the
 
 test("cloudflare_status of a Cloud that Canvas did not install says not installed; a bad address is refused", async () => {
   const r = await call("cloudflare_status", { cloud: "canvas-cloud://6f1c1b6e-2f0a-4b53-9d0e-7c1a2b3c4d5e" });
-  assert.deepEqual(r.j, { installed: false, plan: "unknown", workerVersion: null, updateAvailable: false, host: null });
+  assert.deepEqual(r.j, { installed: false, plan: "unknown", workerVersion: null, updateAvailable: false, host: null, domain: null });
   assert.match((await call("cloudflare_status", { cloud: "https://example.com" })).text, /^invalid:/);
+});
+
+test("set_cloud_domain takes a Cloud and a hostname or null; a Cloud Canvas did not install is refused, a bad address too", async () => {
+  const t = (await mcp.listTools()).tools.find((x) => x.name === "set_cloud_domain")!;
+  assert.deepEqual(Object.keys((t.inputSchema as any).properties).sort(), ["cloud", "domain"]);
+  const r = await call("set_cloud_domain", { cloud: "canvas-cloud://6f1c1b6e-2f0a-4b53-9d0e-7c1a2b3c4d5e", domain: "share.example.com" });
+  assert.ok(r.error);
+  assert.match(r.text, /^not_found:/);
+  assert.match((await call("set_cloud_domain", { cloud: "https://example.com", domain: null })).text, /^invalid:/);
 });
 
 test("guest comments are marked untrusted and their text is left out unless asked for", async () => {

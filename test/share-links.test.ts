@@ -223,3 +223,11 @@ test("stop-all stops every share in the Team's index, files in Trash included, a
   assert.deepEqual(f.calls.filter((c) => c.method === "DELETE").map((c) => c.path), [`/v1/shares/${SID}`, `/v1/shares/${other}`]);
   assert.deepEqual(r, { ok: false, stopped: 1, outstanding: [other] });
 });
+
+test("a link on the Cloud's custom domain keeps that address; any other address falls back to the Cloud's origin", async () => {
+  const custom = await state(FILE, fake({ shares: [existing({ url: `https://share.example.com/s/${SID}` })] }).deps);
+  assert.equal((custom as any).url, `https://share.example.com/s/${SID}`);
+  for (const url of [`http://share.example.com/s/${SID}`, `https://share.example.com/s/${SID}/x`, `https://share.example.com/s/other`, `javascript:alert(1)//s/${SID}`]) {
+    assert.equal(((await state(FILE, fake({ shares: [existing({ url })] }).deps)) as any).url, `${ORIGIN}/s/${SID}`, url);
+  }
+});

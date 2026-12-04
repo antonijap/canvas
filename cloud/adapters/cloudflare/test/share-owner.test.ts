@@ -10,6 +10,13 @@ const MB = 1024 * 1024;
 const stage = (id: string, boards: unknown[]) => ownerCall("POST", `/v1/shares/${id}/versions`, { boards });
 
 describe("create and list", () => {
+  it("gives links the custom domain's address when the Cloud has one (SHARE_DOMAIN)", async () => {
+    const file = await newFile();
+    const info = await createShare(file);
+    const list = await ok<{ shares: ShareInfo[] }>(await ownerCall("GET", `/v1/files/${file}/shares`, undefined, anna, { SHARE_DOMAIN: "share.example.com" }));
+    expect(list.shares[0].url).toBe(`https://share.example.com/s/${info.id}`);
+  });
+
   it("creates a link share for the file's owner with an absolute url, indexes it and mirrors it in the Room", async () => {
     const file = await newFile();
     const info = await createShare(file);

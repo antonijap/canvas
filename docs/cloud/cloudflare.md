@@ -25,6 +25,7 @@ Canvas runs Cloudflare's own open-source command line tool, `wrangler`, which sh
 |---|---|
 | `account:read`, `user:read` | List your accounts and check the sign-in |
 | `workers:write`, `workers_scripts:write` | Install, update and remove the Worker and its `workers.dev` address |
+| `zone:read`, `workers_routes:write` | Optional custom domain: find your domain's zone and attach `share.example.com` to the Worker |
 | `challenge-widgets.write` | A bot check (Turnstile) on guest comments. If it is not granted, Canvas installs without it and the app-side caps still apply |
 | `offline_access` | Renew the sign-in without asking you again |
 
@@ -64,6 +65,12 @@ Open a file in the Cloud and click **Share** in the top bar.
 - Every publish, update, widening of access and password change asks you to Allow in the app. An agent (MCP) can ask, never allow.
 - Settings > Cloud > **Agents can move and share files without asking** (off by default) lets agents install, publish and change links with no dialog; Canvas shows a notice each time. Only you can turn it on in Settings: no tool, route or file write can. Removing a Cloud and changing people still ask. A password is still typed by you in the app.
 - Visitors comment by choosing a layer and typing a name. Their comments appear in Canvas with a **Guest** chip, as unread. Agents see them marked untrusted, without the text unless asked.
+
+## Custom domain
+
+Share links use the Cloud's `workers.dev` address unless you set your own domain. Add the domain to the same Cloudflare account first and wait until Cloudflare shows it as **Active**. Then type a name like `share.example.com` under **Custom domain** in the Cloud's settings and click **Use**.
+
+Canvas attaches the name to the Worker as a Workers Custom Domain (Cloudflare creates the DNS record and the certificate), adds it to the Turnstile widget, and new and updated share links use it. It never changes other records on the domain, and it refuses a name that already has a DNS record. **Remove** detaches it; links go back to `workers.dev`. Agents use the `set_cloud_domain` tool.
 
 ## Update
 

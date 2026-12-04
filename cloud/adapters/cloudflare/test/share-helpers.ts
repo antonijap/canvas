@@ -18,12 +18,12 @@ export const anna: Me = { id: "p-anna", device: "d-anna", name: "Anna", email: "
 export const ben: Me = { id: "p-ben", device: "d-ben", name: "Ben", email: "ben@studio.test", role: "editor", gen: 1 };
 
 /** The owner route's answer; null (not a share route) is typed away, tests that expect it check toBeNull. */
-export async function ownerCall(method: string, path: string, body?: unknown, me: Me = anna): Promise<Response> {
+export async function ownerCall(method: string, path: string, body?: unknown, me: Me = anna, over: Partial<WorkerEnv> = {}): Promise<Response> {
   const raw = body instanceof Uint8Array;
   return (await routeShareOwner(new Request(ORIGIN + path, {
     method, headers: { "content-type": raw ? "image/png" : "application/json" },
     ...(body === undefined ? {} : { body: raw ? body : JSON.stringify(body) }),
-  }), E, me))!;
+  }), { ...E, ...over }, me))!;
 }
 
 export async function ok<T>(response: Response | null, status = 200): Promise<T> {

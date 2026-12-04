@@ -114,7 +114,7 @@ enum CloudIntent {
 /// dialog and Canvas shows a notice instead. Removing a Cloud, repairing its owner and anything about people always
 /// ask, and so does any action this list does not know.
 enum AgentApproval {
-    static let allowed: Set<String> = ["install", "update", "publish", "update-link", "access-widen", "set-password", "stop-all"]
+    static let allowed: Set<String> = ["install", "update", "publish", "update-link", "access-widen", "set-password", "stop-all", "set-domain"]
 
     static func allows(action: String, switchOn: Bool) -> Bool { switchOn && allowed.contains(action) }
 
@@ -128,6 +128,9 @@ enum AgentApproval {
         case "access-widen": return "An agent widened who can open\(file)"
         case "set-password": return "An agent set the link password of\(file)"
         case "stop-all": return "An agent stopped every share link"
+        case "set-domain":
+            if let d = params["domain"] as? String { return "An agent set share links to \(d)" }
+            return "An agent moved share links back to workers.dev"
         default: return "An agent changed a share link"
         }
     }
@@ -147,6 +150,7 @@ enum ShareApprovalText {
         case "invite": return "Create an invite?"
         case "remove-member": return "Remove this person?"
         case "stop-all": return "Stop every share link?"
+        case "set-domain": return "Use a custom domain for share links?"
         default: return "Allow this?"
         }
     }
@@ -172,6 +176,9 @@ enum ShareApprovalText {
         if let v = params["label"] as? String { lines.append("Person: \(v)") }
         if let v = params["role"] as? String { lines.append("Role: \(v)") }
         if let v = params["plan"] as? String { lines.append("Cloudflare plan: \(v)") }
+        if params.keys.contains("domain") {
+            lines.append("Domain: " + ((params["domain"] as? String) ?? "none, links use workers.dev"))
+        }
         return lines.joined(separator: "\n")
     }
 }

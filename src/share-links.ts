@@ -110,7 +110,11 @@ const clean = (v: unknown): { mode?: ShareMode; comments?: boolean; expiresDays?
   return { mode: b.mode as ShareMode | undefined, comments: b.comments as boolean | undefined, expiresDays: b.expiresDays as ExpiresDays | undefined };
 };
 
-const urlOf = (c: Ctx, s: ShareInfo) => s.url && s.url.startsWith(c.origin + "/") ? s.url : `${c.origin}/s/${s.id}`;
+// The Worker answers the link's address: on the Cloud's origin, or on its custom domain (SHARE_DOMAIN) as exactly
+// https://<hostname>/s/<id>. Anything else falls back to the origin.
+const CUSTOM = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/s\//;
+const urlOf = (c: Ctx, s: ShareInfo) =>
+  s.url && (s.url.startsWith(c.origin + "/") || (CUSTOM.test(s.url) && s.url.endsWith(`/s/${s.id}`) && s.url.split("/").length === 5)) ? s.url : `${c.origin}/s/${s.id}`;
 
 async function currentShare(c: Ctx, d: ShareDeps): Promise<ShareInfo | null> {
   let list: any;

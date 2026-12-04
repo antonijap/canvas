@@ -178,6 +178,8 @@ export interface WorkerEnv {
   /** JSON CloudLimits; falls back to CF_LIMITS for PLAN. */
   CAPS?: string;
   TURNSTILE_SITEKEY?: string;
+  /** The custom domain share links use (installer, setDomain); the Worker also answers there. */
+  SHARE_DOMAIN?: string;
   TURNSTILE_SECRET?: string;
   SERVER_VERSION: string;
 }

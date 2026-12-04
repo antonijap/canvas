@@ -27,7 +27,9 @@ export class AuthError extends Error {
 }
 
 /** What the installer needs, by wrangler's scope names (wrangler adds offline_access itself). */
-export const SCOPES = ["account:read", "user:read", "workers:write", "workers_scripts:write", "challenge-widgets.write"] as const;
+// zone:read and workers_routes:write: a custom domain for share links (cloudflare-install.ts setDomain) finds its zone
+// and attaches as a Workers Custom Domain.
+export const SCOPES = ["account:read", "user:read", "workers:write", "workers_scripts:write", "challenge-widgets.write", "zone:read", "workers_routes:write"] as const;
 
 /** Refresh a sign-in that runs out sooner than this. */
 export const REFRESH_EARLY_MS = 5 * 60_000;

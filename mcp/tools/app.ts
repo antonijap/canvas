@@ -183,11 +183,17 @@ export function register(server: McpServer) {
     return { moved: true, file: r.file };
   }, { destructiveHint: true });
 
-  tool(server, "cloudflare_status", "Is this Cloud installed on Cloudflare by Canvas, on which plan, with which Worker version, and is an update available? Installing and updating are only possible in the app. cloud: from list_clouds.", { cloud: z.string() }, async (a) => {
+  tool(server, "cloudflare_status", "Is this Cloud installed on Cloudflare by Canvas, on which plan, with which Worker version, its custom domain for share links, and is an update available? Installing and updating are only possible in the app. cloud: from list_clouds.", { cloud: z.string() }, async (a) => {
     const id = /^canvas-cloud:\/\/([0-9a-f-]{36})$/i.exec(a.cloud)?.[1];
     if (!id) throw new ToolError("invalid", "cloud must be a canvas-cloud:// address", "Call list_clouds.");
     return api("GET", "/api/cloud/cloudflare/status?hostId=" + encodeURIComponent(id.toLowerCase()));
   }, { readOnlyHint: true });
+
+  tool(server, "set_cloud_domain", "Give a Cloudflare Cloud's share links their own address, like share.example.com, or remove it (domain null; links go back to workers.dev). The domain must be on a zone in the same Cloudflare account and show Active. Canvas attaches it to the Worker as a Workers Custom Domain and never replaces an existing DNS record. The app asks the person to Allow, unless they turned on Settings > Cloud \"Agents can move and share files without asking\". cloud: from list_clouds.", { cloud: z.string(), domain: z.string().min(4).max(253).nullable() }, async (a) => {
+    const id = /^canvas-cloud:\/\/([0-9a-f-]{36})$/i.exec(a.cloud)?.[1];
+    if (!id) throw new ToolError("invalid", "cloud must be a canvas-cloud:// address", "Call list_clouds.");
+    return api("POST", "/api/cloud/cloudflare/domain", { hostId: id.toLowerCase(), domain: a.domain });
+  }, { idempotentHint: true });
 
   tool(server, "get_theme", "The app's theme: the chosen mode (light, dark, system) and what is showing.", {}, async () => (await cmd({ op: "theme.get" })).result, { readOnlyHint: true });
 

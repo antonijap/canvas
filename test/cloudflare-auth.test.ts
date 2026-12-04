@@ -76,7 +76,7 @@ test("wrangler runs with a private config folder under Canvas's state, the Cloud
   assert.equal(run.env.CLOUDFLARE_AUTH_USE_KEYRING, "false");
   assert.equal(run.argv[0], "login");
   assert.ok(run.argv.includes("--browser=false"), "Canvas opens the page itself, after checking it");
-  for (const s of ["account:read", "user:read", "workers_scripts:write", "challenge-widgets.write"]) assert.ok(run.argv.includes(s), s);
+  for (const s of ["account:read", "user:read", "workers_scripts:write", "challenge-widgets.write", "zone:read", "workers_routes:write"]) assert.ok(run.argv.includes(s), s);
 });
 
 test("the person's own wrangler login is never read or changed", async () => {

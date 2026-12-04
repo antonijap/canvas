@@ -502,3 +502,65 @@ test("install progress by nonce shows the journal while and after the install ru
   await Inst.install(req(), deps());
   assert.equal(Inst.installProgress(NONCE).done, true);
 });
+
+// ---- custom domain ----
+
+async function installedWithTurnstile() {
+  const r = await Inst.install(req({ turnstile: true }), deps());
+  await Sec.writeSecret(`cf-api:${r.hostId}`, JSON.stringify({ token: API_TOKEN }));
+  return r;
+}
+
+test("a custom domain attaches to the Worker, joins the Turnstile widget and becomes the share links' address", async () => {
+  const r = await installedWithTurnstile();
+  cf.zones.set("example.com", "active");
+  const rec0 = readState(), workersHost = new URL(rec0.origin).host;
+  const out = await Inst.setDomain(r.hostId, "share.example.com", deps());
+  assert.deepEqual(out, { domain: "share.example.com" });
+  assert.deepEqual(cf.domains.get("share.example.com"), { id: cf.domains.get("share.example.com")!.id, service: rec0.scriptName, zone: "zone-example.com" });
+  assert.deepEqual(cf.widgetDomains.get(rec0.turnstile.sitekey), [workersHost, "share.example.com"]);
+  assert.equal([...cf.scripts.values()][0].secrets.SHARE_DOMAIN, "share.example.com");
+  assert.equal(readState().domain, "share.example.com");
+  assert.equal(readState().origin, rec0.origin, "the app keeps talking to workers.dev");
+  assert.equal(Inst.statusOf(r.hostId, { bundleDir }).domain, "share.example.com");
+  assert.deepEqual(confirms.at(-1), { action: "set-domain", params: { account: "Studio", host: workersHost, installId: r.hostId, domain: "share.example.com" } });
+});
+
+test("a custom domain is refused before anything changes: bad name, no zone, zone not active yet, a record already there", async () => {
+  const r = await installedWithTurnstile();
+  const calls = () => cf.log.filter((l) => !l.startsWith("GET")).length;
+  const before = calls();
+  await assert.rejects(Inst.setDomain(r.hostId, "not a host", deps()), (e: any) => e.code === "invalid");
+  await assert.rejects(Inst.setDomain(r.hostId, "x.workers.dev", deps()), (e: any) => e.code === "invalid");
+  await assert.rejects(Inst.setDomain(r.hostId, "share.example.com", deps()), (e: any) => e.code === "no_zone" && /Add example\.com|add the domain/i.test(e.message));
+  cf.zones.set("example.com", "pending");
+  await assert.rejects(Inst.setDomain(r.hostId, "share.example.com", deps()), (e: any) => e.code === "zone_pending" && /Active/.test(e.message));
+  assert.equal(calls(), before, "nothing was written");
+  cf.zones.set("example.com", "active");
+  cf.dnsTaken.add("share.example.com");
+  await assert.rejects(Inst.setDomain(r.hostId, "share.example.com", deps()), (e: any) => e.code === "cloudflare" && /DNS/.test(e.message));
+  assert.equal(readState().domain, undefined);
+  assert.equal(cf.widgetDomains.size, 0, "the widget keeps its domains when the attach fails");
+});
+
+test("removing the custom domain detaches it, takes it off the widget and links go back to workers.dev", async () => {
+  const r = await installedWithTurnstile();
+  cf.zones.set("example.com", "active");
+  await Inst.setDomain(r.hostId, "share.example.com", deps());
+  const rec = readState();
+  assert.deepEqual(await Inst.setDomain(r.hostId, null, deps()), { domain: null });
+  assert.equal(cf.domains.size, 0);
+  assert.deepEqual(cf.widgetDomains.get(rec.turnstile.sitekey), [new URL(rec.origin).host]);
+  assert.equal([...cf.scripts.values()][0].secrets.SHARE_DOMAIN, undefined);
+  assert.equal(readState().domain, undefined);
+  assert.equal(confirms.at(-1)!.params.domain, null);
+});
+
+test("Deny in the app changes nothing on the domain", async () => {
+  const r = await installedWithTurnstile();
+  cf.zones.set("example.com", "active");
+  answer = { ok: false, code: "denied", message: "You chose Deny in the app." };
+  await assert.rejects(Inst.setDomain(r.hostId, "share.example.com", deps()), (e: any) => e.code === "denied");
+  assert.equal(cf.domains.size, 0);
+  assert.equal(readState().domain, undefined);
+});

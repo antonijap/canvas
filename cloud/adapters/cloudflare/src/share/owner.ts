@@ -20,7 +20,11 @@ async function mayManage(env: WorkerEnv, me: Me, file: string): Promise<boolean 
   return me.role === "owner" || owner.owner === me.id || owner.creator === me.id;
 }
 
-const withUrl = (req: Request, info: ShareInfo): ShareInfo => ({ ...info, url: `${new URL(req.url).origin}/s/${info.id}` });
+/** A link's address: the Cloud's custom domain when it has one (SHARE_DOMAIN, set by the installer), else this origin. */
+const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const linkOrigin = (req: Request, env: WorkerEnv) =>
+  env.SHARE_DOMAIN && HOST.test(env.SHARE_DOMAIN) ? `https://${env.SHARE_DOMAIN}` : new URL(req.url).origin;
+const withUrl = (req: Request, env: WorkerEnv, info: ShareInfo): ShareInfo => ({ ...info, url: `${linkOrigin(req, env)}/s/${info.id}` });
 
 /** Hands the Room the share's current mirror; tried twice, then the route answers 503 and the app retries. */
 async function mirror(env: WorkerEnv, file: string, info: ShareInfo) {
@@ -64,7 +68,7 @@ async function route(req: Request, env: WorkerEnv, me: Me): Promise<Response | n
       const list: ShareInfo[] = [];
       for (const id of await env.TEAM.getByName("team").sharesFor(file)) {
         const info = await env.SHARE.getByName(id).info();
-        if (info) list.push(withUrl(req, info));
+        if (info) list.push(withUrl(req, env, info));
       }
       return json({ shares: list });
     }
@@ -84,7 +88,7 @@ async function route(req: Request, env: WorkerEnv, me: Me): Promise<Response | n
       return error(created.status, created.error, created.message);
     }
     if (!await mirror(env, file, created)) return error(503, "server", "Could not reach the file's room; try again");
-    return json(withUrl(req, created));
+    return json(withUrl(req, env, created));
   }
 
   const [, id, v, n, action] = share!;
@@ -115,7 +119,7 @@ async function route(req: Request, env: WorkerEnv, me: Me): Promise<Response | n
       const next = await stub.setAccess(patch);
       if (isPortError(next)) return error(next.status, next.error, next.message);
       if (!await mirror(env, info.file, next)) return error(503, "server", "Could not reach the file's room; try again");
-      return json(withUrl(req, next));
+      return json(withUrl(req, env, next));
     }
     if (method === "DELETE") return json(await stub.revoke());
     return error(405, "invalid", "Method not allowed");
@@ -141,5 +145,5 @@ async function route(req: Request, env: WorkerEnv, me: Me): Promise<Response | n
   const committed = await stub.commit(version, body.expect as number | null);
   if (isPortError(committed)) return error(committed.status, committed.error, committed.message);
   if (!await mirror(env, info.file, committed)) return error(503, "server", "Could not reach the file's room; try again");
-  return json(withUrl(req, committed));
+  return json(withUrl(req, env, committed));
 }

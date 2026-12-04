@@ -194,7 +194,7 @@ struct ShareLogicTests {
         let all = ["install", "update", "uninstall", "repair", "publish", "update-link", "access-widen", "set-password",
                    "invite", "remove-member", "stop-all", "something-new"]
         for a in all { check(!AgentApproval.allows(action: a, switchOn: false), "switch off asks for \(a)") }
-        for a in ["install", "update", "publish", "update-link", "access-widen", "set-password", "stop-all"] {
+        for a in ["install", "update", "publish", "update-link", "access-widen", "set-password", "stop-all", "set-domain"] {
             check(AgentApproval.allows(action: a, switchOn: true), "switch on lets \(a) through")
         }
         for a in ["uninstall", "repair", "invite", "remove-member", "something-new", ""] {
@@ -204,5 +204,10 @@ struct ShareLogicTests {
         check(n.hasPrefix("An agent ") && n.contains("Plan"), "notice names the file: \(n)")
         check(AgentApproval.notice(action: "install", params: ["account": "Studio"]).contains("Studio"), "install notice names the account")
         check(!AgentApproval.notice(action: "stop-all", params: [:]).isEmpty, "every allowed action has a notice")
+        check(AgentApproval.notice(action: "set-domain", params: ["domain": "share.example.com"]).contains("share.example.com"), "domain notice names it")
+        check(AgentApproval.notice(action: "set-domain", params: ["domain": NSNull()]).contains("workers.dev"), "removing the domain says links go back to workers.dev")
+        check(ShareApprovalText.title("set-domain") == "Use a custom domain for share links?", "domain dialog title")
+        check(ShareApprovalText.detail(["host": "x.workers.dev", "domain": "share.example.com"]).contains("Domain: share.example.com"), "domain dialog detail")
+        check(ShareApprovalText.detail(["domain": NSNull()]).contains("Domain: none"), "removing the domain in the dialog")
     }
 }

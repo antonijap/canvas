@@ -358,6 +358,7 @@ export const APP_CLOUDFLARE_ROUTES = {
   uninstall: route("POST", "/api/cloud/cloudflare/uninstall"),
   repairOwner: route("POST", "/api/cloud/cloudflare/repair-owner"),
   status: route("GET", "/api/cloud/cloudflare/status"),
+  domain: route("POST", "/api/cloud/cloudflare/domain"),
   people: route("GET", "/api/cloud/cloudflare/people"),
   invite: route("POST", "/api/cloud/cloudflare/invite"),
   remove: route("POST", "/api/cloud/cloudflare/remove"),
@@ -387,7 +388,9 @@ export interface CfInstallResult { url: string; hostId: string; origin: string }
 /** POST /update, /uninstall and /repair-owner. */
 export interface CfHostRequest { hostId: string; /** A fresh token pasted for this action (cf-api:pending:<nonce>); else cf-api:<hostId>. */ nonce?: string }
 /** GET /api/cloud/cloudflare/status?hostId= (also MCP cloudflare_status). */
-export interface CfStatus { installed: boolean; plan: CfPlan; workerVersion: string | null; updateAvailable: boolean; host: string | null }
+export interface CfStatus { installed: boolean; plan: CfPlan; workerVersion: string | null; updateAvailable: boolean; host: string | null; domain: string | null }
+/** POST /domain: a custom domain for share links (a Workers Custom Domain on a zone in the same account), or null to remove it. */
+export interface CfDomainRequest { hostId: string; domain: string | null; nonce?: string }
 /** GET /people?hostId= answers the people list as a Mac Cloud does. */
 export interface CfPerson {
   id: string; label: string; role: "owner" | "editor" | "commenter" | "viewer";
@@ -421,6 +424,10 @@ export interface InstallRecord {
   workerVersion: string;
   rateLimitIds: Record<"RL_AUTH" | "RL_VIEW" | "RL_COMMENT" | "RL_UNLOCK", number>;
   turnstile?: { widgetId: string; sitekey: string };
+  /** The custom domain share links use (a Workers Custom Domain); the app keeps talking to `origin`. */
+  domain?: string;
+  /** Cloudflare's id of that Custom Domain, to detach it. */
+  domainId?: string;
   journal: { step: string; id?: string; at: Iso }[];
 }
 
@@ -484,6 +491,7 @@ export const ROUTE_AUTH: readonly RouteAuth[] = [
   A(APP_CLOUDFLARE_ROUTES.uninstall, true),
   A(APP_CLOUDFLARE_ROUTES.repairOwner, true),
   A(APP_CLOUDFLARE_ROUTES.status, false),
+  A(APP_CLOUDFLARE_ROUTES.domain, true),
   A(APP_CLOUDFLARE_ROUTES.people, false),
   A(APP_CLOUDFLARE_ROUTES.invite, true),
   A(APP_CLOUDFLARE_ROUTES.remove, true),
@@ -512,7 +520,7 @@ export function routeAuth(method: string, path: string): RouteAuth | null {
 
 export type ApprovalAction =
   | "install" | "update" | "uninstall" | "repair" | "publish" | "update-link" | "access-widen" | "set-password"
-  | "invite" | "remove-member" | "stop-all";
+  | "invite" | "remove-member" | "stop-all" | "set-domain";
 
 /** What the dialog shows, and so what the answer is bound to. Only the fields an action has. */
 export interface ApprovalParams {
@@ -535,6 +543,8 @@ export interface ApprovalParams {
   role?: string;
   personId?: string;
   plan?: CfPlan;
+  /** set-domain: the custom domain asked for, or null to remove it. */
+  domain?: string | null;
 }
 
 /** Node to shell (bridge op share.confirm). `id` is random and single use. */
