@@ -195,6 +195,13 @@ describe("Turnstile", () => {
     expect(await room(file).threads()).toHaveLength(1);
   });
 
+  it("sends siteverify a request the Workers runtime accepts", async () => {
+    const { id, csrf } = await live();
+    // The runtime's own Request: an option it does not support (redirect "error") throws here as it does in production.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => { new Request(String(input), init); return Response.json({ success: true }); });
+    expect((await comment(id, req(csrf, { turnstile: "good-token" }), {}, { TURNSTILE_SECRET: "secret-test" })).status).toBe(200);
+  });
+
   it("does not count a failed human check toward the comment rate limit", async () => {
     const { id, csrf } = await live();
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ success: false, "error-codes": ["timeout-or-duplicate"] }));
