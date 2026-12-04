@@ -73,6 +73,12 @@ Share links use the Cloud's `workers.dev` address unless you set your own domain
 
 Canvas attaches the name to the Worker as a Workers Custom Domain (Cloudflare creates the DNS record and the certificate), adds it to the Turnstile widget, and new and updated share links use it. It never changes other records on the domain, and it refuses a name that already has a DNS record. **Remove** detaches it; links go back to `workers.dev`. Agents use the `set_cloud_domain` tool.
 
+## Usage
+
+The Cloud's settings show the Cloudflare account's usage against the plan: Workers requests, CPU time (Paid), Durable Object requests, duration, rows read and written, and stored data, with this Cloud's share under each. On Workers Paid it counts this calendar month (UTC) against the included amounts; on Workers Free it counts today against the daily limits, which reset at 00:00 UTC. Canvas tells Paid from Free by the account's entitlements; when it cannot tell, it compares against Free's smaller limits.
+
+At 80% and at 95% of any amount Canvas shows a notice, once per level per month (per day on Free). Canvas asks Cloudflare at most once an hour per Cloud, with the sign-in it already has (GraphQL Analytics; `account:read` covers it). An API token needs **Account Analytics: Read**. Agents use `cloud_usage`.
+
 ## Update
 
 Settings > the Cloud > **Update** uploads the newer Worker Canvas ships, keeping your secrets. Canvas first checks that Cloudflare still holds the Worker it installed. If you changed it in the dashboard, Canvas says "This Worker was changed outside Canvas" and does nothing.

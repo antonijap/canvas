@@ -564,3 +564,36 @@ test("Deny in the app changes nothing on the domain", async () => {
   assert.equal(cf.domains.size, 0);
   assert.equal(readState().domain, undefined);
 });
+
+test("usage reads this month on a Paid account, once an hour, and hands each notice level out once", async () => {
+  const r = await installed();
+  cf.subscriptions = 403;
+  cf.entitlements = [{ id: "containers.enabled", allocation: { value: true } }];
+  const script = readState().scriptName;
+  cf.namespaces = [{ id: "ns-room", script }];
+  cf.analytics = { w: [{ sum: { requests: 8_500_000, cpuTimeUs: 0 }, dimensions: { scriptName: script } }], d: [], p: [], s: [], k: [] };
+  let t = new Date("2026-12-04T09:00:00Z");
+  const first = await Inst.usage(r.hostId, deps({ now: () => t }));
+  assert.equal(first.plan, "paid");
+  assert.equal(first.period.kind, "month");
+  assert.equal(first.items.find((i) => i.key === "workerRequests")!.pct, 85);
+  assert.deepEqual(first.notices.map((n) => n.level), [80]);
+  const graphql = () => cf.log.filter((l) => l === "POST /graphql").length;
+  assert.equal(graphql(), 1);
+  t = new Date("2026-12-04T09:40:00Z");
+  const cached = await Inst.usage(r.hostId, deps({ now: () => t }));
+  assert.equal(graphql(), 1, "cached within the hour");
+  assert.deepEqual(cached.notices, [], "a notice goes out once");
+  t = new Date("2026-12-04T10:05:00Z");
+  cf.analytics.w[0].sum.requests = 9_700_000;
+  const later = await Inst.usage(r.hostId, deps({ now: () => t }));
+  assert.equal(graphql(), 2);
+  assert.deepEqual(later.notices.map((n) => n.level), [95]);
+  assert.deepEqual((await Inst.usage(r.hostId, deps({ now: () => new Date("2026-12-04T11:10:00Z") }))).notices, [], "and the 95 once too");
+});
+
+test("usage says what to fix when the sign-in cannot read analytics", async () => {
+  const r = await installed();
+  cf.analyticsDenied = true;
+  await assert.rejects(Inst.usage(r.hostId, deps()), (e: any) => e.code === "no_analytics" && /Account Analytics/.test(e.message));
+});

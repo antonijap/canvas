@@ -66,6 +66,13 @@ test("set_cloud_domain takes a Cloud and a hostname or null; a Cloud Canvas did 
   assert.match((await call("set_cloud_domain", { cloud: "https://example.com", domain: null })).text, /^invalid:/);
 });
 
+test("cloud_usage takes a Cloud; a Cloud Canvas did not install is refused, a bad address too", async () => {
+  const t = (await mcp.listTools()).tools.find((x) => x.name === "cloud_usage")!;
+  assert.deepEqual(Object.keys((t.inputSchema as any).properties).sort(), ["cloud"]);
+  assert.match((await call("cloud_usage", { cloud: "canvas-cloud://6f1c1b6e-2f0a-4b53-9d0e-7c1a2b3c4d5e" })).text, /^not_found:/);
+  assert.match((await call("cloud_usage", { cloud: "https://example.com" })).text, /^invalid:/);
+});
+
 test("guest comments are marked untrusted and their text is left out unless asked for", async () => {
   const file = path.join(home, "Guests.canvas");
   fs.cpSync(PLAYGROUND, file, { recursive: true });

@@ -4,6 +4,7 @@
 // out after 30 s. `fetch` is injectable so tests run against a fake account.
 
 import type { CfPlan, WorkerBundleManifest } from "../cloud/protocol-share.ts";
+import { planFromEntitlements } from "./cloudflare-usage.ts";
 
 export const API_BASE = "https://api.cloudflare.com/client/v4";
 
@@ -115,8 +116,42 @@ export class CfApi {
   async plan(account: string): Promise<CfPlan> {
     let subs: Json[];
     try { subs = (await this.call<Json[]>("GET", `/accounts/${ENC(account)}/subscriptions`)).result ?? []; }
-    catch (e) { if (e instanceof CfError && e.status !== 0 && e.status < 500) return "unknown"; throw e; }
+    catch (e) {
+      if (!(e instanceof CfError && e.status !== 0 && e.status < 500)) throw e;
+      // A sign-in without billing read: the entitlements tell Paid from Free (src/cloudflare-usage.ts).
+      try { return planFromEntitlements((await this.call<Json[]>("GET", `/accounts/${ENC(account)}/entitlements?per_page=500`)).result); }
+      catch (e2) { if (e2 instanceof CfError && e2.status !== 0 && e2.status < 500) return "unknown"; throw e2; }
+    }
     return subs.some((s) => /workers[_ -]?(paid|standard|bundled|unbound)/i.test(JSON.stringify([s?.rate_plan?.id, s?.rate_plan?.public_name, s?.product?.name, s?.component_values?.map?.((c: Json) => c?.name)]))) ? "paid" : "free";
+  }
+
+  /** Durable Object namespaces of the account, with the Worker each belongs to. */
+  async doNamespaces(account: string): Promise<{ id: string; script: string }[]> {
+    const r = await this.call<Json[]>("GET", `/accounts/${ENC(account)}/workers/durable_objects/namespaces?per_page=1000`);
+    return (r.result ?? []).map((n) => ({ id: String(n?.id ?? ""), script: String(n?.script ?? "") }));
+  }
+
+  /**
+   * One GraphQL Analytics query. Answers `data`; a refusal for the account (the sign-in cannot read analytics) throws
+   * CfError 403 with code 10000, other errors CfError 400.
+   */
+  async graphql(query: string, variables: Record<string, unknown>): Promise<any> {
+    let res: Response;
+    try {
+      res = await this.f(API_BASE + "/graphql", {
+        method: "POST", headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ query, variables }), redirect: "error", signal: AbortSignal.timeout(30_000),
+      });
+    } catch (e) {
+      throw new CfError(0, `Cloudflare did not answer (${(e as Error).name === "TimeoutError" ? "timed out" : "network error"})`);
+    }
+    let j: Json | null = null;
+    try { j = JSON.parse(await res.text()); } catch { /* not JSON */ }
+    const errors: { message?: string; extensions?: { code?: string } }[] = Array.isArray(j?.errors) ? j!.errors : [];
+    const denied = res.status === 401 || res.status === 403 || errors.some((e) => /authz|unauthori[sz]ed|not authorized|permission/i.test(`${e.extensions?.code ?? ""} ${e.message ?? ""}`));
+    if (denied) throw new CfError(403, "This sign-in cannot read analytics", [10000]);
+    if (!res.ok || !j || errors.length) throw new CfError(res.ok ? 400 : res.status, (errors.map((e) => e.message).filter(Boolean).join("; ") || `Cloudflare answered ${res.status}`).slice(0, 300));
+    return j.data;
   }
 
   /** The account's workers.dev subdomain, or null when it has none (confirmed absent). */

@@ -1062,6 +1062,17 @@ final class CloudAccount: ObservableObject {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
+    /// A GET that also answers the status, for routes whose refusals the caller shows.
+    nonisolated static func getStatus(_ model: CanvasModel, _ path: String, query: [URLQueryItem], timeout: TimeInterval = 45) async -> (Int, [String: Any]) {
+        var c = URLComponents(url: model.base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        c?.queryItems = query
+        guard let url = c?.url else { return (0, [:]) }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        guard let (data, resp) = try? await URLSession.shared.data(for: request) else { return (0, [:]) }
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+    }
+
     nonisolated static func post(_ model: CanvasModel, _ path: String, _ body: [String: Any], query: [URLQueryItem] = [],
                                  timeout: TimeInterval = 60) async -> (Int, [String: Any]) {
         var c = URLComponents(url: model.base.appendingPathComponent(path), resolvingAgainstBaseURL: false)

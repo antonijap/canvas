@@ -50,6 +50,13 @@ export class FakeCloudflare {
   /** Hostnames that already have a DNS record of their own. */
   dnsTaken = new Set<string>();
   existsOnce = new Set<string>();
+  /** GET /accounts/:a/entitlements, or 403. */
+  entitlements: unknown = 403;
+  /** Durable Object namespaces: { id, script }. */
+  namespaces: { id: string; script: string }[] = [];
+  /** The GraphQL answer's account groups (w, d, p, s, k), or a refusal. */
+  analytics: any = { w: [], d: [], p: [], s: [], k: [] };
+  analyticsDenied = false;
   /** Failures to inject: key "METHOD /path-regex" to a response factory. */
   failNext: { match: RegExp; res: () => Response; times: number }[] = [];
   /** Worker state. */
@@ -83,6 +90,10 @@ export class FakeCloudflare {
     if (p === "/user/tokens/verify") return oauth ? fail(401, "Invalid API Token", 1000) : ok({ status: "active" });
     if (p === "/memberships") return this.signedOut ? fail(401, "Authentication error", 10000) : ok(this.accounts.map((a) => ({ id: "m-" + a.id, status: "accepted", account: a })));
     if (p === "/accounts") return ok(this.accounts);
+    if (p === "/graphql" && method === "POST") {
+      if (this.analyticsDenied) return new Response(JSON.stringify({ data: null, errors: [{ message: "not authorized for that account", extensions: { code: "authz" } }] }), { headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ data: { viewer: { accounts: [this.analytics] } }, errors: null }), { headers: { "content-type": "application/json" } });
+    }
     if (p === "/zones" && method === "GET") {
       const name = url.searchParams.get("name") ?? "";
       return ok(this.zones.has(name) ? [{ id: "zone-" + name, name, status: this.zones.get(name), account: { id: url.searchParams.get("account.id") } }] : []);
@@ -94,6 +105,8 @@ export class FakeCloudflare {
         if (!this.canDeploy) return fail(403, "Authentication error", 10000);
         return ok([...this.scripts.values()].map((s) => ({ id: s.id, etag: s.etag, migration_tag: s.tag })));
       }
+      if (rest === "entitlements") return this.entitlements === 403 ? fail(403, "Authentication error", 10000) : ok(this.entitlements);
+      if (rest === "workers/durable_objects/namespaces") return ok(this.namespaces);
       if (rest === "subscriptions") return this.subscriptions === 403 ? fail(403, "forbidden") : ok(this.subscriptions);
       if (rest.startsWith("challenges/widgets")) {
         if (!this.canTurnstile) return fail(403, "no turnstile");

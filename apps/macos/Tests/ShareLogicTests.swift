@@ -15,7 +15,7 @@ struct ShareLogicTests {
     }
 
     static func main() {
-        secret(); canon(); intents(); cloudIntents(); publishBody(); target(); buttons(); texts(); keychain(); agentSwitch()
+        secret(); canon(); intents(); cloudIntents(); publishBody(); target(); buttons(); texts(); keychain(); agentSwitch(); usageText()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -190,6 +190,19 @@ struct ShareLogicTests {
 
     /// Settings > Cloud "Agents can move and share files without asking": off asks every time; on lets these
     /// actions through without the dialog and with a notice; removing a Cloud or people always asks.
+    static func usageText() {
+        check(CloudUsageText.amount(8_200_000, unit: "count") == "8.2M", "millions: \(CloudUsageText.amount(8_200_000, unit: "count"))")
+        check(CloudUsageText.amount(950, unit: "count") == "950", "small counts stay whole")
+        check(CloudUsageText.amount(25_000_000_000, unit: "count") == "25B", "billions")
+        check(CloudUsageText.amount(14_213_120, unit: "bytes") == "14.2 MB", "bytes as MB")
+        check(CloudUsageText.amount(5e9, unit: "bytes") == "5 GB", "bytes as GB")
+        check(CloudUsageText.amount(12.5, unit: "GB-s") == "12.5 GB-s", "duration")
+        check(CloudUsageText.line(used: 8_200_000, limit: 10_000_000, unit: "count", pct: 82) == "8.2M of 10M (82%)", "used of included")
+        check(CloudUsageText.period(kind: "month", limitsOf: "paid") == "This month (UTC), against Workers Paid's included amounts", "paid period")
+        check(CloudUsageText.period(kind: "day", limitsOf: "free") == "Today (UTC), against Workers Free's daily limits", "free period")
+        check(CloudUsageText.level(79) == 0 && CloudUsageText.level(80) == 80 && CloudUsageText.level(97) == 95, "levels")
+    }
+
     static func agentSwitch() {
         let all = ["install", "update", "uninstall", "repair", "publish", "update-link", "access-widen", "set-password",
                    "invite", "remove-member", "stop-all", "something-new"]

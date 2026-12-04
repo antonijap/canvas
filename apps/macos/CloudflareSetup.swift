@@ -246,6 +246,7 @@ enum APP_CF {
     static let repairOwner = "api/cloud/cloudflare/repair-owner"
     static let status = "api/cloud/cloudflare/status"
     static let domain = "api/cloud/cloudflare/domain"
+    static let usage = "api/cloud/cloudflare/usage"
     static let people = "api/cloud/cloudflare/people"
     static let invite = "api/cloud/cloudflare/invite"
     static let remove = "api/cloud/cloudflare/remove"
@@ -440,10 +441,61 @@ struct CloudflareInfo: Equatable {
     }
 }
 
+/// A Cloudflare Cloud's usage against its plan (GET /api/cloud/cloudflare/usage, src/cloudflare-usage.ts).
+struct CloudflareUsage: Equatable {
+    struct Item: Equatable, Identifiable {
+        var key: String, label: String, unit: String, used: Double, cloud: Double, limit: Double, pct: Int
+        var id: String { key }
+    }
+    var kind = "month", limitsOf = "paid"
+    var items: [Item] = []
+    var problem: String?
+
+    init(problem: String) { self.problem = problem }
+    init(_ j: [String: Any]) {
+        let period = j["period"] as? [String: Any]
+        kind = period?["kind"] as? String ?? "month"
+        limitsOf = j["limitsOf"] as? String ?? "free"
+        items = (j["items"] as? [[String: Any]] ?? []).compactMap { i in
+            guard let key = i["key"] as? String, let label = i["label"] as? String else { return nil }
+            let n = { (k: String) in (i[k] as? NSNumber)?.doubleValue ?? 0 }
+            return Item(key: key, label: label, unit: i["unit"] as? String ?? "count", used: n("used"), cloud: n("cloud"), limit: n("limit"), pct: Int(n("pct")))
+        }
+    }
+}
+
 @MainActor
 final class CloudflareHosts: ObservableObject {
     static let shared = CloudflareHosts()
     @Published private(set) var info: [String: CloudflareInfo] = [:]
+    @Published private(set) var usage: [String: CloudflareUsage] = [:]
+    private var usageWatch: Task<Void, Never>?
+
+    /**
+     * Reads each Cloudflare Cloud's usage every 15 minutes. The server asks Cloudflare at most once an hour per Cloud
+     * and hands out each 80% and 95% notice once per period; they show as toasts.
+     */
+    func watchUsage(_ model: CanvasModel) {
+        guard usageWatch == nil else { return }
+        usageWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                for e in model.prefs.clouds where e.kind == .cloudflare && e.hostId != nil { await self?.readUsage(model, e) }
+                try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
+            }
+        }
+    }
+
+    func readUsage(_ model: CanvasModel, _ e: CloudEntry) async {
+        guard let id = e.hostId else { return }
+        let (status, j) = await CloudAccount.getStatus(model, APP_CF.usage, query: [URLQueryItem(name: "hostId", value: id)])
+        if status == 404 { return }
+        let next = status == 200 ? CloudflareUsage(j) : CloudflareUsage(problem: j["message"] as? String ?? j["error"] as? String ?? "Could not read usage")
+        if usage[id] != next { usage[id] = next }
+        for n in j["notices"] as? [[String: Any]] ?? [] {
+            guard let text = n["text"] as? String else { continue }
+            model.flash("Cloudflare: \(text)", durationMs: 8000, level: (n["level"] as? Int ?? 0) >= 95 ? "error" : nil)
+        }
+    }
     @Published private(set) var working: Set<String> = []
 
     func info(_ e: CloudEntry) -> CloudflareInfo { e.hostId.flatMap { info[$0] } ?? CloudflareInfo() }
@@ -588,8 +640,39 @@ struct CloudflareRows: View {
                 }
                 SettingsDivider()
                 CloudflareDomainRow(model: model, entry: e, current: info.domain, working: working)
+                CloudflareUsageRows(model: model, entry: e)
             }
         }
+    }
+}
+
+/// This month's (Paid) or today's (Free) usage of the whole Cloudflare account against the plan, with this Cloud's share.
+struct CloudflareUsageRows: View {
+    @ObservedObject var model: CanvasModel
+    let entry: CloudEntry
+    @ObservedObject private var hosts = CloudflareHosts.shared
+
+    var body: some View {
+        let u = entry.hostId.flatMap { hosts.usage[$0] }
+        Group {
+            SettingsDivider()
+            if let u, let problem = u.problem {
+                SettingsRow("Usage", detail: problem) { EmptyView() }
+            } else if let u {
+                SettingsRow("Usage", detail: CloudUsageText.period(kind: u.kind, limitsOf: u.limitsOf)) { EmptyView() }
+                ForEach(u.items) { i in
+                    SettingsRow(i.label, detail: i.cloud > 0 && i.cloud < i.used ? "This Cloud: \(CloudUsageText.amount(i.cloud, unit: i.unit))" : nil, compact: true) {
+                        let level = CloudUsageText.level(i.pct), line = CloudUsageText.line(used: i.used, limit: i.limit, unit: i.unit, pct: i.pct)
+                        Text(line).font(Typography.body).monospacedDigit()
+                            .foregroundStyle(level >= 95 ? Palette.danger : level >= 80 ? Palette.warn : Palette.mutedFg)
+                            .qaID("cloud-cf-usage-\(i.key)", label: line)
+                    }
+                }
+            } else {
+                SettingsRow("Usage", detail: "Reading from Cloudflare\u{2026}") { ProgressView().controlSize(.small) }
+            }
+        }
+        .task(id: entry.hostId) { if u == nil { await hosts.readUsage(model, entry) } }
     }
 }
 

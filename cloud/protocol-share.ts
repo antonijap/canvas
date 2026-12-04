@@ -169,6 +169,21 @@ export const CF_LIMITS: { readonly free: CloudLimits; readonly paid: CloudLimits
   paid: { ...shared(), plan: "paid", fileBytes: 500 * MB, storageBytes: 4096 * MB, publicPerDay: 100_000, publicExhausted: "503", cpuMs: 50 },
 };
 
+/** Cloudflare usage against the plan's included amounts (src/cloudflare-usage.ts). */
+export type UsageKey = "workerRequests" | "workerCpuMs" | "doRequests" | "doDurationGbs" | "doRowsRead" | "doRowsWritten" | "doStoredBytes";
+export interface CfUsageItem { key: UsageKey; label: string; unit: "count" | "ms" | "GB-s" | "bytes"; used: number; cloud: number; limit: number; pct: number }
+export interface CfUsageNotice { key: UsageKey; level: 80 | 95; text: string }
+export interface CfUsage {
+  plan: CfPlan;
+  /** Whose included amounts the items compare against; an unknown plan gets Free's, the smaller ones. */
+  limitsOf: "free" | "paid";
+  period: { kind: "day" | "month"; from: Iso; to: Iso };
+  items: CfUsageItem[];
+  readAt: Iso;
+  /** New since the last answer: each level once per period. */
+  notices: CfUsageNotice[];
+}
+
 /** The API token's permission groups for the prefilled token page. Confirm against GET /user/tokens/permission_groups. */
 export const PERMISSION_KEYS: readonly { key: string; type: "edit" | "read"; optional?: true }[] = [
   { key: "workers_scripts", type: "edit" },
@@ -382,6 +397,7 @@ export const APP_CLOUDFLARE_ROUTES = {
   repairOwner: route("POST", "/api/cloud/cloudflare/repair-owner"),
   status: route("GET", "/api/cloud/cloudflare/status"),
   domain: route("POST", "/api/cloud/cloudflare/domain"),
+  usage: route("GET", "/api/cloud/cloudflare/usage"),
   people: route("GET", "/api/cloud/cloudflare/people"),
   invite: route("POST", "/api/cloud/cloudflare/invite"),
   remove: route("POST", "/api/cloud/cloudflare/remove"),
@@ -451,6 +467,8 @@ export interface InstallRecord {
   domain?: string;
   /** Cloudflare's id of that Custom Domain, to detach it. */
   domainId?: string;
+  /** Usage notices already shown: "<period>:<item>:<level>", this period only. */
+  usageSeen?: string[];
   journal: { step: string; id?: string; at: Iso }[];
 }
 
@@ -515,6 +533,7 @@ export const ROUTE_AUTH: readonly RouteAuth[] = [
   A(APP_CLOUDFLARE_ROUTES.repairOwner, true),
   A(APP_CLOUDFLARE_ROUTES.status, false),
   A(APP_CLOUDFLARE_ROUTES.domain, true),
+  A(APP_CLOUDFLARE_ROUTES.usage, false),
   A(APP_CLOUDFLARE_ROUTES.people, false),
   A(APP_CLOUDFLARE_ROUTES.invite, true),
   A(APP_CLOUDFLARE_ROUTES.remove, true),

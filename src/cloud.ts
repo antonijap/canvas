@@ -1035,6 +1035,9 @@ async function cloudflareGet(p: string, url: URL): Promise<[number, unknown]> {
   const hostId = hostIdOf(url.searchParams.get("hostId"));
   if (!hostId) return [400, { error: "hostId is required" }];
   if (p === "/api/cloud/cloudflare/status") return [200, Cfi.statusOf(hostId, { bundleDir: Cfi.defaultBundleDir() })];
+  if (p === "/api/cloud/cloudflare/usage") {
+    try { return [200, await Cfi.usage(hostId, cfDeps(), { claim: url.searchParams.get("notices") !== "0" })]; } catch (e) { return asFailure(e); }
+  }
   if (p === "/api/cloud/cloudflare/people") {
     const r = await request(hostedUrl(hostId), "/v1/admin/people");
     if (r.fail) return [failStatus(r.fail), { error: WHY[r.fail] ?? "Could not reach the Cloud.", code: r.fail }];

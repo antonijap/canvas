@@ -362,3 +362,25 @@ enum ShareKeychain {
         return id.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", options: .regularExpression) != nil ? "share-pw:pending:\(id)" : nil
     }
 }
+
+/// Cloudflare usage in words for Settings > Cloud (src/cloudflare-usage.ts reads it; this only writes it out).
+enum CloudUsageText {
+    private static func trim(_ v: Double) -> String {
+        let r = (v * 10).rounded() / 10
+        return r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
+    }
+    static func amount(_ n: Double, unit: String) -> String {
+        if unit == "bytes" { return n >= 1e9 ? "\(trim(n / 1e9)) GB" : "\(trim(n / 1e6)) MB" }
+        let s = n >= 1e9 ? "\(trim(n / 1e9))B" : n >= 1e6 ? "\(trim(n / 1e6))M" : n >= 1e3 ? "\(trim(n / 1e3))K" : unit == "count" ? String(Int(n.rounded())) : trim(n)
+        return unit == "count" ? s : "\(s) \(unit)"
+    }
+    static func line(used: Double, limit: Double, unit: String, pct: Int) -> String {
+        "\(amount(used, unit: unit)) of \(amount(limit, unit: unit)) (\(pct)%)"
+    }
+    static func period(kind: String, limitsOf: String) -> String {
+        kind == "month" ? "This month (UTC), against Workers \(limitsOf == "paid" ? "Paid" : "Free")'s included amounts"
+            : "Today (UTC), against Workers \(limitsOf == "paid" ? "Paid" : "Free")'s daily limits"
+    }
+    /// The warning level a percentage reached: 0, 80 or 95.
+    static func level(_ pct: Int) -> Int { pct >= 95 ? 95 : pct >= 80 ? 80 : 0 }
+}

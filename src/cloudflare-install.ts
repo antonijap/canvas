@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   CF_LIMITS, checkBundleManifest, cleanCfOrigin, formatInviteV2, GUEST_NONCE, isInstallId,
-  type ApprovalParams, type CfInstallRequest, type CfInstallResult, type CfPerson, type CfPlan, type CfStatus, type CfVerifyResult,
+  type ApprovalParams, type CfInstallRequest, type CfUsage, type CfInstallResult, type CfPerson, type CfPlan, type CfStatus, type CfVerifyResult,
   type InstallRecord, type WorkerBundleManifest,
 } from "../cloud/protocol-share.ts";
 import { newSecret } from "../cloud/adapters/mac/host.ts";
@@ -23,6 +23,7 @@ import { hostedUrl } from "./cloud-config.ts";
 import { deleteSecret, readJoined, writeSecret } from "./cloud-secrets.ts";
 import { confirmInApp, type Confirm } from "./native-confirm.ts";
 import { stateDir } from "./usage-counts.ts";
+import { dueNotices, periodOf, readUsage, summarize, USAGE_TTL_MS } from "./cloudflare-usage.ts";
 
 /** A failure the routes answer with, in the person's words. Never carries a token. */
 export class InstallError extends Error {
@@ -549,6 +550,41 @@ export function setDomain(hostId: string, domain: string | null, d: Deps, nonce?
       saveRecord(rec);
       await recordIdentity(rec, api, d);
       return { domain: want };
+    } catch (e) { return refusal(e); }
+  });
+}
+
+const usageCache = new Map<string, { at: number; usage: Omit<CfUsage, "notices"> }>();
+
+/**
+ * This Cloud's account usage against its plan, read from Cloudflare at most once an hour (cached here). Each notice
+ * level (80%, 95%) of each item is handed out once per period; what was handed out is kept in the install record.
+ */
+export function usage(hostId: string, d: Deps, o: { claim?: boolean } = {}): Promise<CfUsage> {
+  return serialized(hostId, async () => {
+    try {
+      const rec = readRecord(hostId);
+      if (!rec || !has(rec, "done")) throw new InstallError(404, "not_found", "Canvas did not install this Cloud, so it cannot read its usage.");
+      const now = d.now();
+      let hit = usageCache.get(hostId);
+      if (!hit || now.getTime() - hit.at >= USAGE_TTL_MS || now.getTime() < hit.at) {
+        const api = await apiFor(d, `cf-api:${hostId}`);
+        const plan = await api.plan(rec.accountId);
+        let raw;
+        try { raw = await readUsage(api, rec.accountId, rec.scriptName, periodOf(plan, now)); }
+        catch (e) {
+          if (e instanceof CfError && e.status === 403) throw new InstallError(403, "no_analytics",
+            "This sign-in cannot read Cloudflare's analytics. Sign in to Cloudflare again in Settings > Cloud, or give the API token Account Analytics: Read.");
+          throw e;
+        }
+        hit = { at: now.getTime(), usage: summarize(raw.account, raw.cloud, plan, now) };
+        usageCache.set(hostId, hit);
+      }
+      const key = periodOf(hit.usage.plan, new Date(hit.usage.readAt)).key;
+      if (o.claim === false) return { ...hit.usage, notices: [] };
+      const due = dueNotices(hit.usage.items, rec.usageSeen ?? [], key, hit.usage.limitsOf === "paid" ? "Workers Paid" : "Workers Free");
+      if (due.notices.length || (rec.usageSeen ?? []).length !== due.seen.length) { rec.usageSeen = due.seen; saveRecord(rec); }
+      return { ...hit.usage, notices: due.notices };
     } catch (e) { return refusal(e); }
   });
 }

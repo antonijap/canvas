@@ -266,6 +266,7 @@ DispatchQueue.global(qos: .userInitiated).async {
     // A Finder open that arrived before the server was up goes first; otherwise the remembered file.
     model.refreshAgentReady()
     model.startCloudFileNames()
+    MainActor.assumeIsolated { CloudflareHosts.shared.watchUsage(model) }
     let defaults = UserDefaults.standard, env = ProcessInfo.processInfo.environment
     let last = defaults.string(forKey: "canvas.lastFile")
     if FirstRun.marksWelcomed(lastFile: last, openFiles: model.openFiles, env: env) { defaults.set(true, forKey: FirstRun.key) }
