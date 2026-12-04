@@ -110,6 +110,29 @@ enum CloudIntent {
 }
 
 /// The words of the Allow or Deny dialog, from the action and its parameters.
+/// Settings > Cloud "Agents can move and share files without asking". With it on, these approvals pass without the
+/// dialog and Canvas shows a notice instead. Removing a Cloud, repairing its owner and anything about people always
+/// ask, and so does any action this list does not know.
+enum AgentApproval {
+    static let allowed: Set<String> = ["install", "update", "publish", "update-link", "access-widen", "set-password", "stop-all"]
+
+    static func allows(action: String, switchOn: Bool) -> Bool { switchOn && allowed.contains(action) }
+
+    static func notice(action: String, params: [String: Any]) -> String {
+        let file = (params["title"] as? String).map { " \($0)" } ?? ""
+        switch action {
+        case "install": return "An agent installed Canvas Cloud on Cloudflare" + ((params["account"] as? String).map { " (\($0))" } ?? "")
+        case "update": return "An agent updated the Cloud's Worker"
+        case "publish": return "An agent shared\(file) as a link"
+        case "update-link": return "An agent updated the link of\(file)"
+        case "access-widen": return "An agent widened who can open\(file)"
+        case "set-password": return "An agent set the link password of\(file)"
+        case "stop-all": return "An agent stopped every share link"
+        default: return "An agent changed a share link"
+        }
+    }
+}
+
 enum ShareApprovalText {
     static func title(_ action: String) -> String {
         switch action {

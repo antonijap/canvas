@@ -261,6 +261,11 @@ final class BridgeClient {
     }
     guard !id.isEmpty, !action.isEmpty, sent == ApprovalCanon.hash(action: action, params: params) else { return answer(false) }
     if ShareIntents.consume(action: action, params: params) { return answer(true) }
+    // Settings > Cloud "Agents can move and share files without asking": no dialog, a notice instead.
+    if AgentApproval.allows(action: action, switchOn: model.prefs.agentsActWithoutAsking) {
+      model.flash(String(AgentApproval.notice(action: action, params: params).prefix(200)), durationMs: 5000, level: nil)
+      return answer(true)
+    }
     activate()
     // Over an open sheet (the Cloudflare setup sheet), the dialog goes on the sheet.
     var parent: NSWindow = NSApp.keyWindow ?? window

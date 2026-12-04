@@ -15,7 +15,7 @@ struct ShareLogicTests {
     }
 
     static func main() {
-        secret(); canon(); intents(); cloudIntents(); publishBody(); target(); buttons(); texts(); keychain()
+        secret(); canon(); intents(); cloudIntents(); publishBody(); target(); buttons(); texts(); keychain(); agentSwitch()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -186,5 +186,23 @@ struct ShareLogicTests {
     static func keychain() {
         check(ShareKeychain.account(shareId: "AAAAAAAAAAAAAAAAAAAAAA") == "share-pw:AAAAAAAAAAAAAAAAAAAAAA" && ShareKeychain.account(shareId: "short") == nil, "link password item")
         check(ShareKeychain.pendingAccount(fileId: file.uppercased()) == "share-pw:pending:\(file)" && ShareKeychain.pendingAccount(fileId: "x") == nil, "pending password item")
+    }
+
+    /// Settings > Cloud "Agents can move and share files without asking": off asks every time; on lets these
+    /// actions through without the dialog and with a notice; removing a Cloud or people always asks.
+    static func agentSwitch() {
+        let all = ["install", "update", "uninstall", "repair", "publish", "update-link", "access-widen", "set-password",
+                   "invite", "remove-member", "stop-all", "something-new"]
+        for a in all { check(!AgentApproval.allows(action: a, switchOn: false), "switch off asks for \(a)") }
+        for a in ["install", "update", "publish", "update-link", "access-widen", "set-password", "stop-all"] {
+            check(AgentApproval.allows(action: a, switchOn: true), "switch on lets \(a) through")
+        }
+        for a in ["uninstall", "repair", "invite", "remove-member", "something-new", ""] {
+            check(!AgentApproval.allows(action: a, switchOn: true), "switch on still asks for \(a)")
+        }
+        let n = AgentApproval.notice(action: "publish", params: ["title": "Plan", "mode": "link"])
+        check(n.hasPrefix("An agent ") && n.contains("Plan"), "notice names the file: \(n)")
+        check(AgentApproval.notice(action: "install", params: ["account": "Studio"]).contains("Studio"), "install notice names the account")
+        check(!AgentApproval.notice(action: "stop-all", params: [:]).isEmpty, "every allowed action has a notice")
     }
 }

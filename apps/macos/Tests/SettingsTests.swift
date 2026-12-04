@@ -23,7 +23,7 @@ struct SettingsTests {
     }
 
     static func main() {
-        defaults(); roundTrip(); limits(); payloads(); privacy(); shortcuts(); connect(); cloud(); migration(); reviewFixes(); hostingKept(); adapters(); windowFit(); cloudflare()
+        defaults(); roundTrip(); limits(); payloads(); privacy(); shortcuts(); connect(); cloud(); migration(); reviewFixes(); hostingKept(); adapters(); windowFit(); cloudflare(); agentSwitch()
         print(failures == 0 ? "ok: \(checks) checks" : "\(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -455,5 +455,19 @@ extension SettingsTests {
         check(CloudList.reconcile([saved], hosted: [off], legacyHosting: false) == [saved], "a stopped Cloud stays stopped")
         // Quit and relaunch: the server's Cloud is down then, which must not clear what was saved.
         check(CloudList.reconcile(running, hosted: [off], legacyHosting: false) == running, "a Cloud that was hosting is still saved as hosting")
+    }
+
+    /// The switch is the person's alone: off for new users, kept in UserDefaults, and never in what the page or the
+    /// server gets, so nothing they send back can reflect or flip it.
+    static func agentSwitch() {
+        let d = fresh()
+        check(AppSettings.load(d).agentsActWithoutAsking == false, "off by default")
+        var s = AppSettings.load(d); s.agentsActWithoutAsking = true; s.save(d)
+        check(AppSettings.load(d).agentsActWithoutAsking == true, "kept when on")
+        s.agentsActWithoutAsking = false; s.save(d)
+        check(AppSettings.load(d).agentsActWithoutAsking == false, "kept when off")
+        s.agentsActWithoutAsking = true
+        let page = s.pagePrefsJSON, server = String(describing: s.serverSettings)
+        check(!page.contains("agentsAct") && !server.contains("agentsAct"), "not sent to the page or the server")
     }
 }

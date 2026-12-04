@@ -12,7 +12,7 @@ import { tool } from "../tool.ts";
 const HOUR = 60 * 60 * 1000;
 
 export function register(server: McpServer) {
-  tool(server, "share_file", "Publish a Cloud file as a link. The file must be in a Cloudflare Cloud (move_to_cloud). The Canvas app asks the person to Allow or Deny what is published (boards, mode, expiry, comments); in password mode the person types the password in the app first. Without the app this answers needs_app. Boards default to the current page. Publishing again updates the same link with a new version. Answers { url, mode, version }.", {
+  tool(server, "share_file", "Publish a Cloud file as a link. The file must be in a Cloudflare Cloud (move_to_cloud). The Canvas app asks the person to Allow or Deny what is published (boards, mode, expiry, comments), unless they turned on Settings > Cloud \"Agents can move and share files without asking\", which only they can; in password mode the person types the password in the app first. Without the app this answers needs_app. Boards default to the current page. Publishing again updates the same link with a new version. Answers { url, mode, version }.", {
     file: S.fileRequired,
     mode: z.enum(["link", "password"]).describe("link: anyone with the link. password: the person sets the password in the app"),
     scope: z.object({ page: z.string().optional(), boards: z.array(z.string()).max(40).optional() }).optional().describe("A page id, or exact board ids. Default: the current page"),

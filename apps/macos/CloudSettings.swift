@@ -1255,6 +1255,14 @@ struct CloudSettings: View {
                 .padding(.horizontal, 14)
                 .qaID("cloud-disclosure")
             }
+            // Only this switch turns it on (SettingsLogic.swift agentsActWithoutAsking).
+            SettingsCard {
+                SettingsRow("Agents can move and share files without asking",
+                            detail: "Agents install a Cloud, publish and change share links with no Allow dialog. Canvas shows a notice each time. Removing a Cloud or people still asks.") {
+                    SettingsSwitch(isOn: $model.prefs.agentsActWithoutAsking)
+                }
+                .qaID("cloud-agents-act", label: "Agents can move and share files without asking")
+            }
         }
     }
 }

@@ -61,6 +61,10 @@ struct AppSettings: Equatable {
     var clouds: [CloudEntry] = []
     /// Bumped whenever `clouds` changes (Model.swift), so the server takes the newest list only (src/cloud-config.ts).
     var cloudsRev = 0
+    /// Settings > Cloud: agents install, publish and widen share links without the Allow dialog (Bridge.swift
+    /// confirmShare, ShareLogic.swift AgentApproval). Off for new users. Only the Settings switch sets it: it is
+    /// never in pagePrefs or serverSettings, and no bridge op writes it (test/agent-switch.test.ts).
+    var agentsActWithoutAsking = false
     // Agents
     var harness = AgentHarness.claude
     var agentCursor = true
@@ -95,6 +99,7 @@ struct AppSettings: Equatable {
         if has("showWhiteboardName") { s.showWhiteboardName = d.bool(forKey: k("showWhiteboardName")) }
         s.clouds = CloudList.load(d)
         s.cloudsRev = d.integer(forKey: k("cloudsRev"))
+        s.agentsActWithoutAsking = d.bool(forKey: k("agentsActWithoutAsking"))
         if let v = d.string(forKey: k("harness")).flatMap(AgentHarness.init) { s.harness = v }
         if has("agentCursor") { s.agentCursor = d.bool(forKey: k("agentCursor")) }
         if let v = d.string(forKey: k("cursorSpeed")).flatMap(CursorSpeed.init) { s.cursorSpeed = v }
@@ -122,6 +127,7 @@ struct AppSettings: Equatable {
         d.set(showWhiteboardName, forKey: k("showWhiteboardName"))
         d.set(CloudList.encode(clouds), forKey: k(CloudList.key))
         d.set(cloudsRev, forKey: k("cloudsRev"))
+        d.set(agentsActWithoutAsking, forKey: k("agentsActWithoutAsking"))
         d.set(harness.rawValue, forKey: k("harness"))
         d.set(agentCursor, forKey: k("agentCursor"))
         d.set(cursorSpeed.rawValue, forKey: k("cursorSpeed"))

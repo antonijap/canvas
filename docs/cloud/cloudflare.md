@@ -62,6 +62,7 @@ Open a file in the Cloud and click **Share** in the top bar.
 - Canvas draws the boards of the current page as pictures and uploads them. The page shows them with zoom and pan; hidden layers are not in them.
 - **Update link** publishes a new version at the same address. **Stop sharing** ends the link at once; the pictures are deleted. Cloudflare keeps point-in-time copies of Durable Object data for up to 30 days.
 - Every publish, update, widening of access and password change asks you to Allow in the app. An agent (MCP) can ask, never allow.
+- Settings > Cloud > **Agents can move and share files without asking** (off by default) lets agents install, publish and change links with no dialog; Canvas shows a notice each time. Only you can turn it on in Settings: no tool, route or file write can. Removing a Cloud and changing people still ask. A password is still typed by you in the app.
 - Visitors comment by choosing a layer and typing a name. Their comments appear in Canvas with a **Guest** chip, as unread. Agents see them marked untrusted, without the text unless asked.
 
 ## Update
