@@ -108,6 +108,7 @@ async function route(req: Request, env: WorkerEnv, me: Me): Promise<Response | n
 
   if (!v) {
     if (path.endsWith("/versions")) {
+      if (method === "GET") return json(await stub.liveBoards());
       if (method !== "POST") return error(405, "invalid", "Method not allowed");
       const manifest = await readJsonAtMost(req, SMALL_JSON);
       if (!manifest || typeof manifest !== "object") return error(400, "invalid", "JSON body required");

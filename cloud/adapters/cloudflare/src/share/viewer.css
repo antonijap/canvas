@@ -97,6 +97,8 @@ body.viewer { overflow: hidden; overscroll-behavior: none; }
   background: var(--panel); box-shadow: var(--shadow); white-space: nowrap;
 }
 .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; line-height: 1; }
+.updated { color: var(--muted); line-height: 1; padding-left: 10px; }
+.updated[hidden] { display: none; }
 .sep { width: 1px; height: 16px; background: var(--grey-strong); margin: 0 8px; flex: none; }
 .who { display: flex; align-items: center; gap: 2px; }
 .who .name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; max-width: 18vw; line-height: 1; padding-right: 2px; }

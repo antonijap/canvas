@@ -147,6 +147,8 @@ describe("a link share", () => {
     const { id } = await linkShare();
     const data = await ok<ShareData>(await publicCall(`/s/${id}/data`));
     expect(data).toMatchObject({ title: "Studio review", version: 1, comments: true });
+    expect(Date.parse(data.updatedAt!)).toBeGreaterThan(0);
+    expect(await ok(await publicCall(`/s/${id}/version`))).toEqual({ version: 1, updatedAt: data.updatedAt });
     expect(data.boards).toEqual([
       { n: 0, pageLabel: "Page 1", w: 400, h: 300, logicalW: 200, logicalH: 150 },
       { n: 1, pageLabel: "Page 2", w: 200, h: 100, logicalW: 100, logicalH: 50 },

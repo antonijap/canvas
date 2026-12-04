@@ -79,6 +79,8 @@
 
   var bar = el("div", "bar");
   var title = el("div", "title", "");
+  var updated = el("div", "updated", "");
+  updated.hidden = true;
   var zoomOut = button("−", "icon", function () { zoomBy(1 / 1.25); });
   zoomOut.setAttribute("aria-label", "Zoom out");
   var zoomLabel = button("100%", "zoom", function () { fit(); });
@@ -87,6 +89,7 @@
   zoomIn.setAttribute("aria-label", "Zoom in");
   var who = el("div", "who");
   bar.appendChild(title);
+  bar.appendChild(updated);
   bar.appendChild(el("span", "sep"));
   bar.appendChild(zoomOut);
   bar.appendChild(zoomLabel);
@@ -388,7 +391,8 @@
   var syncing = false;
   function syncPins() {
     if (!data || syncing || document.visibilityState !== "visible") return;
-    var mine = receipts().filter(function (r) { return r.version === data.version; }).map(function (r) { return r.nonce; });
+    // Every receipt, not only this version's: after the link updates, the answer places each pin on the new version.
+    var mine = receipts().map(function (r) { return r.nonce; });
     if (!mine.length) return;
     syncing = true;
     postJson("pins", { csrf: data.csrf || pageCsrf, nonces: mine.slice(-50) }).then(function (res) {
@@ -404,6 +408,58 @@
   }
   setInterval(syncPins, 15000);
   document.addEventListener("visibilitychange", syncPins);
+
+  // ---------- the link keeps itself current: show when, and pick up a newer version without a reload ----------
+
+  function ago(iso) {
+    var t = Date.parse(iso || "");
+    if (!t) return "";
+    var s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return "Updated just now";
+    var unit = s < 3600 ? ["minute", 60] : s < 86400 ? ["hour", 3600] : ["day", 86400];
+    var n = Math.floor(s / unit[1]);
+    return "Updated " + n + " " + unit[0] + (n === 1 ? "" : "s") + " ago";
+  }
+  function renderUpdated() {
+    var text = data ? ago(data.updatedAt) : "";
+    updated.textContent = text;
+    updated.hidden = !text;
+  }
+  setInterval(renderUpdated, 30000);
+
+  function busyNow() { return !!(composer || dialog || drag || document.querySelector(".pin.drag")); }
+
+  function swap(d) {
+    data = d;
+    layerCache = {};
+    boards = [];
+    while (world.firstChild) world.removeChild(world.firstChild);
+    hint.hidden = !d.comments;
+    layout();
+    apply();
+    renderUpdated();
+    renderPins();
+    syncPins();
+  }
+
+  var checking = false;
+  function checkVersion() {
+    if (!data || checking || document.visibilityState !== "visible") return;
+    checking = true;
+    fetch("/s/" + shareId + "/version", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (at) {
+      if (!at || typeof at.version !== "number" || at.version === data.version || busyNow()) return null;
+      return fetch("/s/" + shareId + "/data", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; });
+    }).then(function (d) {
+      checking = false;
+      if (!d || typeof d.version !== "number" || d.version === data.version) return;
+      // Never under the guest's hands: a comment being written or a pin being moved waits for the next check.
+      if (busyNow()) return;
+      swap(d);
+      showToast("Updated to the latest version");
+    }).catch(function () { checking = false; });
+  }
+  setInterval(checkVersion, 60000);
+  document.addEventListener("visibilitychange", checkVersion);
 
   function showPin(pin, r) {
     closeComposer();
@@ -699,6 +755,7 @@
   }).then(function (d) {
     if (!d) return;
     data = d;
+    renderUpdated();
     document.title = d.title;
     title.textContent = d.title;
     hint.hidden = !d.comments;

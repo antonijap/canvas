@@ -12,9 +12,10 @@
 // body: Node reads Keychain share-pw:<shareId> (or share-pw:pending:<file id> before the share exists). Answers hold no secret.
 
 import type http from "node:http";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import {
-  isShareId, keychainAccount, type ApprovalAction, type ApprovalParams, type AppShareError, type ExpiresDays, type ShareInfo, type ShareMode,
+  isShareId, keychainAccount, type ApprovalAction, type ApprovalParams, type AppShareError, type ExpiresDays, type ShareInfo, type ShareMode, type VersionLayers,
 } from "../cloud/protocol-share.ts";
 import { readBodyText } from "./body.ts";
 import { cloudConfigs, hostedId } from "./cloud-config.ts";
@@ -44,7 +45,37 @@ export interface ShareDeps {
   render: typeof renderShare;
   /** The Clouds this Mac is in (stop all walks each one's share index). */
   clouds?(): string[];
+  /** Keeps links current by themselves (src/share-auto.ts): told what the person allowed, changed and stopped. */
+  auto?: AutoHooks;
 }
+
+/** What a link was allowed to show: a whole page (new boards on it join) or exactly these boards. */
+export type ShareScope = { page: string } | { boards: string[] };
+
+export interface AllowedLink {
+  file: string; docFile: string; shareId: string; scope: ShareScope; mode: ShareMode; comments: boolean; expiresAt: string | null;
+  /** The version just published and what it looks like (versionHash), when known. */
+  version?: number; hash?: string;
+}
+
+export interface AutoHooks {
+  published(link: AllowedLink): void;
+  accessChanged(file: string, share: Pick<ShareInfo, "mode" | "comments" | "expiresAt">): void;
+  stopped(file: string): void;
+  stoppedAll(): void;
+  status(file: string): unknown;
+}
+
+// One publish per file at a time, whether the person, an agent or the link's own update started it.
+const locks = new Map<string, Promise<unknown>>();
+export function withPublishLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
+  const run = (locks.get(file) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.then(() => {}, () => {});
+  locks.set(file, tail);
+  void tail.then(() => { if (locks.get(file) === tail) locks.delete(file); });
+  return run;
+}
+export const publishInFlight = (file: string) => locks.has(file);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MODES = ["private", "link", "password"] as const;
@@ -135,12 +166,27 @@ const paramsFor = (c: Ctx, mode: ShareMode, boards: string[], expiresDays: Expir
 export async function state(file: unknown, d: ShareDeps) {
   const c = await context(file, d);
   const s = await currentShare(c, d);
-  return s ? { shared: true as const, ...s, url: urlOf(c, s) } : { shared: false as const };
+  if (!s) return { shared: false as const };
+  return { shared: true as const, ...s, url: urlOf(c, s), autoUpdate: d.auto?.status(c.id) ?? null };
 }
 
 /** Publishes the file's boards. A first publish makes the share; any later one is a new version of it. */
 export async function publish(body: Record<string, any>, d: ShareDeps) {
   const c = await context(body.file, d);
+  return withPublishLock(c.id, () => publishLocked(c, body, d));
+}
+
+/** The scope the person allowed: a whole page when the boards are all of one page, else exactly the boards. */
+function scopeOf(c: Ctx, asked: unknown, boards: { id: string; page: string }[], d: ShareDeps): ShareScope {
+  const a = (asked && typeof asked === "object" ? asked : {}) as { page?: unknown; boards?: unknown };
+  const ids = boards.map((b) => b.id);
+  const page = boards[0].page;
+  if (!(Array.isArray(a.boards) && a.boards.length) && (typeof a.page !== "string" || a.page === page)) return { page };
+  const whole = boards.every((b) => b.page === page) && d.boards(c.docFile, { page }).filter((b) => b.page === page).map((b) => b.id);
+  return whole && whole.length === ids.length && whole.every((id) => ids.includes(id)) ? { page } : { boards: ids };
+}
+
+async function publishLocked(c: Ctx, body: Record<string, any>, d: ShareDeps) {
   const want = clean(body);
   if (!want.mode || want.mode === ("private" as ShareMode)) throw new ShareError(400, "invalid", "mode must be link or password");
   const boards = d.boards(c.docFile, body.scope && typeof body.scope === "object" ? body.scope : undefined);
@@ -178,13 +224,17 @@ export async function publish(body: Record<string, any>, d: ShareDeps) {
     const early = live && (password || rank[want.mode] < rank[share.mode] || (share.comments && !comments));
     if (early) await d.call(c.cloud, "PATCH", `/v1/shares/${share.id}`, { mode: want.mode, ...(password ? { password } : {}), comments });
     const done = await d.call(c.cloud, "POST", `/v1/shares/${share.id}/versions/${v}/commit`, { expect: share.liveVersion ?? null });
-    const info = (done?.share ?? done ?? share) as ShareInfo;
+    let info = (done?.share ?? done ?? share) as ShareInfo;
     if (!early && (info.mode !== want.mode || (password && pwAccount) || info.comments !== comments) || want.expiresDays !== undefined) {
-      await d.call(c.cloud, "PATCH", `/v1/shares/${share.id}`, {
+      info = await d.call(c.cloud, "PATCH", `/v1/shares/${share.id}`, {
         ...(early ? {} : { mode: want.mode, ...(password ? { password } : {}), comments }), ...(want.expiresDays !== undefined ? { expiresDays: want.expiresDays } : {}),
       });
     }
     if (password && pwAccount?.startsWith("share-pw:pending:")) await d.dropPassword(pwAccount);
+    d.auto?.published({
+      file: c.id, docFile: c.docFile, shareId: share.id, scope: scopeOf(c, body.scope, boards, d), mode: want.mode, comments,
+      expiresAt: info && "expiresAt" in info ? info.expiresAt ?? null : share.expiresAt ?? null, version: v as number, hash: versionHash(rendered),
+    });
     return { url: urlOf(c, share), mode: want.mode, version: v as number, ...(rendered.warnings.length ? { warnings: rendered.warnings } : {}) };
   } catch (e) { return refusal(e); }
 }
@@ -192,6 +242,10 @@ export async function publish(body: Record<string, any>, d: ShareDeps) {
 /** Mode, comments or expiry. Widening, or setting a password, asks the app first; narrowing does not. */
 export async function access(body: Record<string, any>, d: ShareDeps) {
   const c = await context(body.file, d);
+  return withPublishLock(c.id, () => accessLocked(c, body, d));
+}
+
+async function accessLocked(c: Ctx, body: Record<string, any>, d: ShareDeps) {
   const want = clean(body);
   const share = await currentShare(c, d);
   if (!share) throw new ShareError(404, "not_found", "This file is not shared.");
@@ -218,15 +272,111 @@ export async function access(body: Record<string, any>, d: ShareDeps) {
       ...(want.mode ? { mode: want.mode } : {}), ...(password ? { password } : {}),
       ...(want.comments !== undefined ? { comments } : {}), ...(want.expiresDays !== undefined ? { expiresDays } : {}),
     }) as ShareInfo;
+    const now = { ...share, ...(info ?? {}) };
+    d.auto?.accessChanged(c.id, { mode: now.mode, comments: now.comments, expiresAt: now.expiresAt ?? null });
     return { ...(info ?? share), url: urlOf(c, share) };
   } catch (e) { return refusal(e); }
+}
+
+/** What decides whether a version looks different to a visitor: pictures, page labels and layer boxes, not the random ids. */
+export function versionHash(r: { manifest: { pageLabel: string; w: number; h: number; logicalW: number; logicalH: number; sha256: string }[]; layers: VersionLayers }): string {
+  const node = new Map(r.layers.map.map((m) => [m.l, `${m.page}/${m.board}/${m.node}`]));
+  const parts = r.manifest.map((b, n) => [b.pageLabel, b.w, b.h, b.logicalW, b.logicalH, b.sha256,
+    (r.layers.boards.find((x) => x.n === n)?.boxes ?? []).map((x) => [x.x, x.y, x.w, x.h, x.z, node.get(x.l) ?? ""])]);
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+export type Republished = { version: number; hash: string } | { skipped: "same" | "private" | "gone"; hash?: string };
+type AutoLinkLike = AllowedLink & { lastHash?: string | null; lastVersion?: number | null };
+
+/**
+ * A scope read back from disk must agree with what the Worker shows now, so editing the local record cannot widen a
+ * link: an exact list names no live board's absence it could add, and a page holds every live board.
+ */
+function scopeMatchesLive(scope: ShareScope, live: { board: string; page: string }[], exists: (id: string) => boolean): boolean {
+  if (!live.length) return false;
+  if ("page" in scope) return live.every((b) => b.page === scope.page);
+  const shown = new Set(live.map((b) => b.board));
+  return scope.boards.every((id) => shown.has(id) || !exists(id));
+}
+
+/**
+ * A new version of a link the person allowed, by itself after an edit: the same share, its own scope, its access as it
+ * is. No approval and no access change, so nothing here can widen what the person allowed: a link whose access no longer
+ * matches what was allowed, a page that is gone or a scope with no boards left is refused, never filled from elsewhere.
+ */
+export async function republish(file: string, current: () => AutoLinkLike | undefined, d: ShareDeps, opts: { verify?: boolean } = {}): Promise<Republished> {
+  const c = await context(file, d);
+  return withPublishLock(c.id, async () => {
+    // Read under the lock: a publish the person made meanwhile may have changed the scope or stopped the link.
+    const link = current();
+    if (!link) return { skipped: "gone" };
+    const share = await currentShare(c, d);
+    if (!share || share.id !== link.shareId) throw new ShareError(404, "not_found", "This link was stopped.");
+    if (share.mode === "private") return { skipped: "private" };
+    if (share.mode !== link.mode || share.comments !== link.comments || (share.expiresAt ?? null) !== link.expiresAt)
+      throw new ShareError(409, "changed", "The link's access changed outside this Mac. Press Update link once to keep it current.");
+    if (opts.verify) {
+      let r: any = null;
+      try { r = await d.call(c.cloud, "GET", `/v1/shares/${share.id}/versions`); } catch { r = null; }
+      const all = new Set("page" in link.scope ? [] : d.boards(c.docFile, { boards: link.scope.boards }).map((b) => b.id));
+      if (!r || r.version !== share.liveVersion || !Array.isArray(r.boards) || !scopeMatchesLive(link.scope, r.boards, (id) => all.has(id)))
+        throw new ShareError(409, "unverified", "Canvas could not confirm which boards this link may show. Press Update link once to keep it current.");
+    }
+    let boards: ReturnType<ShareDeps["boards"]>;
+    if ("page" in link.scope) {
+      const page = link.scope.page;
+      boards = d.boards(c.docFile, { page }).filter((b) => b.page === page);
+      if (!boards.length) throw new ShareError(409, "scope_gone", "The page this link shows is gone or has no boards.");
+    } else {
+      const ids = link.scope.boards;
+      boards = d.boards(c.docFile, { boards: ids }).filter((b) => ids.includes(b.id));
+      if (!boards.length) throw new ShareError(409, "scope_gone", "None of the boards this link shows are left.");
+    }
+    try {
+      const rendered = await d.render({ port: d.port(), docFile: c.docFile, boards });
+      const hash = versionHash(rendered);
+      if (hash === link.lastHash && share.liveVersion === link.lastVersion) return { skipped: "same", hash };
+      const { v } = await d.call(c.cloud, "POST", `/v1/shares/${share.id}/versions`, { boards: rendered.manifest });
+      for (const [n, png] of rendered.pngs.entries()) await d.call(c.cloud, "PUT", `/v1/shares/${share.id}/versions/${v}/boards/${n}`, new Uint8Array(png));
+      await d.call(c.cloud, "PUT", `/v1/shares/${share.id}/versions/${v}/layers`, rendered.layers);
+      await d.call(c.cloud, "POST", `/v1/shares/${share.id}/versions/${v}/commit`, { expect: share.liveVersion ?? null });
+      return { version: v as number, hash };
+    } catch (e) {
+      const x = e as { status?: number; code?: string; message?: string };
+      if (x.code === "stale") throw new ShareError(409, "stale" as AppShareError, "Another update landed first.");
+      if (!(e instanceof ShareError) && typeof x.status === "number" && x.status === 422) throw new ShareError(422, (x.code ?? "invalid") as AppShareError, x.message ?? "Could not draw the boards.");
+      return refusal(e);
+    }
+  });
+}
+
+/**
+ * The live version's boards as the Worker's private map names them, for a link made before links kept themselves
+ * current. Null when the Worker cannot say (an older Worker).
+ */
+export async function liveBoards(link: { file: string; shareId: string }, d: ShareDeps): Promise<{ share: ShareInfo; boards: { n: number; page: string; board: string }[]; count: number } | null> {
+  const c = await context(link.file, d);
+  const share = await currentShare(c, d);
+  if (!share || share.id !== link.shareId) return null;
+  let r: any;
+  try { r = await d.call(c.cloud, "GET", `/v1/shares/${share.id}/versions`); } catch { return null; }
+  if (!r || r.version !== share.liveVersion || !Array.isArray(r.boards) || typeof r.count !== "number") return null;
+  return { share, boards: r.boards, count: r.count };
+}
+
+/** The share of a file, if it has one (null when the file is not on a Cloudflare Cloud). */
+export async function shareOf(file: string, d: ShareDeps): Promise<ShareInfo | null> {
+  const c = await context(file, d).catch(() => null);
+  return c ? currentShare(c, d) : null;
 }
 
 export async function stop(body: Record<string, any>, d: ShareDeps) {
   const c = await context(body.file, d);
   const share = await currentShare(c, d);
-  if (!share) return { ok: true };
+  if (!share) { d.auto?.stopped(c.id); return { ok: true }; }
   try { await d.call(c.cloud, "DELETE", `/v1/shares/${share.id}`); } catch (e) { return refusal(e); }
+  d.auto?.stopped(c.id);
   return { ok: true };
 }
 
@@ -249,6 +399,7 @@ export async function stopAll(d: ShareDeps) {
       try { await d.call(cloud, "DELETE", `/v1/shares/${s.id}`); stopped++; } catch { outstanding.push(s.id); }
     }
   }
+  d.auto?.stoppedAll();
   return { ok: outstanding.length === 0, stopped, outstanding };
 }
 

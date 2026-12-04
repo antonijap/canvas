@@ -79,7 +79,7 @@ export const routePublic: RoutePublic = async (req, env) => {
 };
 
 async function route(req: Request, env: WorkerEnv, path: string): Promise<Response> {
-  const m = /^\/s\/([^/]+)(?:\/(data|unlock|comments|move|pins)|\/v\/(\d{1,9})\/(b|l)\/(\d{1,3})(\.png)?)?$/.exec(path);
+  const m = /^\/s\/([^/]+)(?:\/(data|version|unlock|comments|move|pins)|\/v\/(\d{1,9})\/(b|l)\/(\d{1,3})(\.png)?)?$/.exec(path);
   if (!m || !isShareId(m[1])) return notFound(env);
   const [, id, action, v, kind, n, ext] = m;
   const cookie = readCookie(req.headers.get("cookie"), id);
@@ -106,7 +106,13 @@ async function route(req: Request, env: WorkerEnv, path: string): Promise<Respon
     const data = await share.data(cookie);
     return data ? jsonAnswer(env, data) : notFound(env);
   }
-  if (req.method !== "POST" || !action || action === "data") return notFound(env);
+  if (req.method === "GET" && action === "version") {
+    // The open viewer's check for a newer version: rate-limited, but not counted against the Cloud's daily budget.
+    if (!await allowed(env.RL_VIEW, req)) return limited(env);
+    const at = await share.version(cookie);
+    return at ? jsonAnswer(env, at) : notFound(env);
+  }
+  if (req.method !== "POST" || !action || action === "data" || action === "version") return notFound(env);
   if (!sameOrigin(req)) return problem(env, 403, "forbidden", "This form must be sent from its own page");
 
   if (action === "unlock") {

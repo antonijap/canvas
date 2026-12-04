@@ -160,7 +160,7 @@ async function main() {
   const shellSecret = randomBytes(32).toString("base64url");
   server = await startServer(dir, {
     HOME: home, CANVAS_STATE_DIR: path.join(tmp, "state"), CANVAS_CLOUD_SECRETS_FILE: secretsFile, CANVAS_TEST_CF_ORIGIN: origin,
-    CANVAS_SHELL_SECRET_STDIN: "1", CANVAS_COMMENT_NAME: "Ben",
+    CANVAS_SHELL_SECRET_STDIN: "1", CANVAS_COMMENT_NAME: "Ben", CANVAS_SHARE_AUTO_MS: "1500",
   }, { stdin: shellSecret });
   const s = server;
   const shell = shellAnswers(s.base, shellSecret);
@@ -230,13 +230,13 @@ async function main() {
   line(/default-src 'none'/.test(h.get("content-security-policy") ?? "") && /frame-ancestors 'none'/.test(h.get("content-security-policy") ?? "")
     && h.get("cache-control") === "no-store" && h.get("referrer-policy") === "no-referrer" && /noindex/.test(h.get("x-robots-tag") ?? "") && h.get("x-content-type-options") === "nosniff",
     "with CSP, no-store, no-referrer, noindex and nosniff");
-  const data = await (await fetch(`${url}/data`)).json() as any;
+  let data = await (await fetch(`${url}/data`)).json() as any;
   line(data.boards?.length === 3 && data.boards.filter((b: any) => b.pageLabel === "Home").length === 2 && data.boards.some((b: any) => b.pageLabel === "Second"),
     `data lists 3 boards on pages ${[...new Set(data.boards?.map((b: any) => b.pageLabel))].join(" and ")}`);
   const pngUrl = `${url}/v/${data.version}/b/0.png`;
   const png = Buffer.from(await (await fetch(pngUrl)).arrayBuffer());
   line(png.subarray(1, 4).toString() === "PNG" && png.readUInt32BE(16) === data.boards[0].w, `board 0 is a ${png.readUInt32BE(16)} x ${png.readUInt32BE(20)} PNG`);
-  const boxes = await (await fetch(`${url}/v/${data.version}/l/0`)).json() as any[];
+  let boxes = await (await fetch(`${url}/v/${data.version}/l/0`)).json() as any[];
   line(Array.isArray(boxes) && boxes.length >= 3 && boxes.every((b) => /^l\d+$/.test(b.l) && !("node" in b) && !("board" in b)), `board 0 has ${boxes.length} opaque layer boxes, no node ids`);
   line(!JSON.stringify(boxes).includes("Cta01") && !JSON.stringify(data).includes("Brd01"), "no private id is served");
 
@@ -337,6 +337,25 @@ async function main() {
   const followed = await waitFor(page, `(() => { const r = JSON.parse(sessionStorage.getItem('canvas-guest-receipts:${shareId}') || '[]'); return r.some((x) => x.n === 0 && !x.hidden && x.fx === 0.25 && x.fy === 0.75); })()`, 8000).then(() => true, () => false);
   line(!back.isError && followed, "the owner moves it with move_comment and the guest's pin follows");
   await shot(page, "4c-pin-followed.png");
+
+  // The link keeps itself current: an agent's edit becomes a new version by itself after the debounce, with no approval,
+  // the guest's comments kept, and the open page picks it up without a reload.
+  const asksBefore = shell.asked.length, threadsBefore = (await guestThreads()).length, v0 = data.version;
+  const edited = await mcp!.callTool({ name: "set_node_props", arguments: { file, id: "Txt03", props: { content: "Settings, updated" } } });
+  const autoMs = await until("the link's own new version", async () => ((await (await fetch(`${url}/data`)).json()) as any).version > v0, 20_000).then((ms) => ms, () => -1);
+  const newer = await (await fetch(`${url}/data`)).json() as any;
+  const auto = (await call(`/api/share?file=${encodeURIComponent(file)}`)).j.autoUpdate;
+  line(!edited.isError && autoMs >= 0 && newer.version === v0 + 1 && shell.asked.length === asksBefore,
+    `an MCP edit made version ${newer.version} by itself ${autoMs} ms later, nothing asked, at the same link`);
+  line(auto?.on === true && auto.lastVersion === newer.version && auto.lastError === null && JSON.stringify(auto.scope) === JSON.stringify({ boards }),
+    `get_share reports it (${JSON.stringify(auto)})`);
+  line((await guestThreads()).length === threadsBefore && typeof newer.updatedAt === "string", `the guest threads are kept (${threadsBefore}) and /data says when it updated`);
+  await page.eval(`document.dispatchEvent(new Event('visibilitychange'))`);
+  const swapped = await waitFor(page, `(() => { const r = JSON.parse(sessionStorage.getItem('canvas-guest-receipts:${shareId}') || '[]'); return document.querySelector('.updated')?.textContent?.startsWith('Updated') && r.length === 2 && r.every((x) => x.version === ${v0 + 1}) && document.querySelectorAll('.pin').length === 2; })()`, 10_000).then(() => true, () => false);
+  line(swapped, "the open page moved to the new version without a reload, both of the guest's pins on it");
+  await shot(page, "4d-auto-updated.png");
+  data = newer;
+  boxes = await (await fetch(`${url}/v/${data.version}/l/0`)).json() as any[];
   const tab2 = await chrome.newPage();
   await tab2.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await tab2.goto(url);

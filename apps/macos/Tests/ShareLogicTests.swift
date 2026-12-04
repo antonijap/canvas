@@ -174,11 +174,20 @@ struct ShareLogicTests {
         check(ShareLogic.updatedLine(s, now: at.addingTimeInterval(3600)) == "Last updated 1 hour ago", "an hour")
         check(ShareLogic.updatedLine(s, now: at.addingTimeInterval(3 * 86_400)) == "Last updated 3 days ago", "days")
         check(ShareLogic.updatedLine(ShareState(), now: at) == nil, "nothing before sharing")
+        check(ShareLogic.autoLine(s) == nil, "no line for a link this Mac does not keep current")
+        var on = s; on.autoOn = true
+        check(ShareLogic.autoLine(on)?.text == "Updates by itself after each change" && ShareLogic.autoLine(on)?.failed == false, "keeps itself current")
+        var waiting = on; waiting.autoPending = true
+        check(ShareLogic.autoLine(waiting)?.text.hasPrefix("Updating the link") == true, "an update is on its way")
+        var failed = waiting; failed.autoError = "The page this link shows is gone or has no boards."
+        check(ShareLogic.autoLine(failed)?.failed == true && ShareLogic.autoLine(failed)?.text.contains("page this link shows is gone") == true, "a failed update is shown, not silent")
+        let parsed = ShareState(["shared": true, "id": "x", "autoUpdate": ["on": true, "pending": false, "lastError": ["code": "quota", "message": "Too big"]]])
+        check(parsed.autoOn && !parsed.autoPending && parsed.autoError == "Too big", "autoUpdate from GET /api/share")
         check(ShareLogic.guestLine(s) == "2 guest comment threads" && ShareLogic.guestLine(shared(comments: false)) == nil, "guest comment count only when comments are on")
         check(ShareLogic.problem(code: "denied", message: nil).contains("Deny") && ShareLogic.problem(code: "quota", message: "Too many") == "Too many" && ShareLogic.problem(code: nil, message: nil) == "Could not change the link", "problems in plain words")
         check(ShareApprovalText.title("publish") == "Publish a share link?", "dialog title")
         let d = ShareApprovalText.detail(["title": "Plan", "mode": "password", "boards": ["a", "b"], "expiresDays": NSNull(), "comments": true])
-        check(d.contains("File: Plan") && d.contains("Link + password") && d.contains("Boards: 2") && d.contains("Expires: never") && d.contains("Guest comments: on"), "dialog detail: \(d)")
+        check(d.contains("File: Plan") && d.contains("Link + password") && d.contains("Boards: 2") && d.contains("Expires: never") && d.contains("Guest comments: on") && d.contains("updates itself"), "dialog detail: \(d)")
         let all = ["install", "update", "uninstall", "repair", "publish", "update-link", "access-widen", "set-password", "invite", "remove-member", "stop-all"].map(ShareApprovalText.title)
         check(Set(all).count == all.count && all.allSatisfy { !$0.contains("\u{2014}") }, "every action has its own plain title")
     }

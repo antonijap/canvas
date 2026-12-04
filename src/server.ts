@@ -24,7 +24,7 @@ import { docDiff, applyDocDiff, docPayload } from "./docdiff.ts";
 import { SnapshotCache } from "./snapcache.ts";
 import { compactWrites, currentDoc, editDoc, writeSettled, finishWrites, flushWrites, hasPendingWrites, journalSynced, persistedRevision, reconcileLoad, resumeWrites, setDocHost, writerHooks } from "./docwriter.ts";
 import { PAGE_BRIDGE_JS } from "./bridge-page.ts";
-import { dispatch, docChanged, finishWork, trackChange, handleBridge, originOk, handleDocRoute, noteDoc, emit as bridgeEmit, type BridgeCtx } from "./bridge.ts";
+import { dispatch, docChanged, onDocChange, finishWork, trackChange, handleBridge, originOk, handleDocRoute, noteDoc, emit as bridgeEmit, type BridgeCtx } from "./bridge.ts";
 import { DESIGN_FILE, DocError, displayPath, newCanvas, plain, primeDoc, renameCanvas, saveAsCanvas } from "./docpath.ts";
 import { storeForAsync } from "./widgets/store.ts";
 import { enginePkgDir, handleEngineRoute, sceneEnv, streamFile } from "./scene.ts";
@@ -47,6 +47,7 @@ import { shutdownCloudHosts } from "./cloud-host.ts";
 import { shutdownHelpers } from "./cloud-tunnel.ts";
 import { scrubSecrets } from "./cloud-secrets.ts";
 import { readShellSecretFrom } from "./native-confirm.ts";
+import { createAutoShare, type AutoShare } from "./share-auto.ts";
 import { defaultDeps as defaultShareDeps, handleShareRoute } from "./share-links.ts";
 import { handlePagesRoute, listPages, readPagePattern, resolvePages } from "./pages.ts";
 import { pageStyles, replacePageColor } from "./page-styles.ts";
@@ -385,7 +386,27 @@ function shareBoards(file: string, scope?: { page?: string; boards?: string[] })
   const pg = pages.find((p) => p.id === scope?.page) ?? pages[0];
   return (pg?.boards ?? all).map((b) => ({ id: b, page: pg?.id ?? "page-1", pageLabel: pg?.label ?? "Page 1", name: names.get(b) ?? b }));
 }
-const shareDeps = (port: () => number) => defaultShareDeps(shareBoards, port);
+let autoShare: AutoShare | null = null;
+const shareDeps = (port: () => number) => {
+  const d = defaultShareDeps(shareBoards, port);
+  if (autoShare) d.auto = autoShare;
+  return d;
+};
+
+/** Share links keep themselves current (src/share-auto.ts). Only the app's own server, the one with the shell, runs it. */
+function startAutoShare(port: () => number) {
+  const deps = defaultShareDeps(shareBoards, port);
+  const delay = Number(process.env.CANVAS_SHARE_AUTO_MS);
+  autoShare = createAutoShare({
+    deps: () => deps,
+    ...(Number.isFinite(delay) && delay > 0 ? { delayMs: delay } : {}),
+    pendingOf: (doc) => Number(fileInfo(doc, false)?.pending ?? 0),
+    onResult: (fileId, link) => { bridgeEmit("share_auto", { fileId, ok: !link.lastError, error: link.lastError?.message ?? null }); },
+  });
+  deps.auto = autoShare;
+  const cloudDir = `${path.sep}cloud-files${path.sep}`;
+  onDocChange((docFile) => { if (docFile.includes(cloudDir)) autoShare?.changed(docFile); });
+}
 
 function boardsOnPage(snap: Snapshot, id: string): string[] | undefined {
   return listPages(snap.path, () => snap.boards.map((board) => board.id)).pages.find((page) => page.id === id)?.boards;
@@ -1305,7 +1326,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }, 250).unref();
   }
   // The app's per-launch approval secret arrives as the first line of stdin (src/native-confirm.ts).
-  if (process.env.CANVAS_SHELL_SECRET_STDIN === "1") {
+  const appShell = process.env.CANVAS_SHELL_SECRET_STDIN === "1";
+  if (appShell) {
     delete process.env.CANVAS_SHELL_SECRET_STDIN;
     void readShellSecretFrom(process.stdin);
   }
@@ -1316,6 +1338,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try { commentReads(); } catch { /* A comments request can retry if the state directory becomes writable. */ }
   startServer().then((s) => {
     const port = (s.address() as { port: number }).port;
+    if (appShell) startAutoShare(() => port);
     const url = `http://127.0.0.1:${port}/${file ? `?file=${encodeURIComponent(file)}` : ""}`;
     console.log(`canvas: ${url}`);
     if (file) {

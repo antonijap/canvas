@@ -277,4 +277,20 @@ describe("a guest moves their own comment", () => {
     ]);
     expect(JSON.stringify(pins)).not.toMatch(/node-|board-|page-/);
   });
+
+  it("a new version keeps the guest's comment on its layer, after boards moved and a board was added", async () => {
+    const { id, csrf } = await live();
+    const sent = req(csrf);
+    await ok(await comment(id, sent));
+    // The link updates by itself: a new board comes first, so the old boards move to n 1 and 2 with fresh layer ids.
+    const at = (l: string, n: number, b: string, node: string) => ({ l, page: "page-1", board: b, node, n });
+    const map = [at("l4", 0, "board-9", "node-new"), at("l9", 1, "board-0", "node-l1"), at("l8", 1, "board-0", "node-l2"), at("l2", 2, "board-1", "node-l3"), at("l3", 2, "board-1", "node-l4")];
+    const info = await publish(id, [await board(0, "Page 1"), await board(1, "Page 1"), await board(2, "Page 2")], 1, {
+      boards: [0, 1, 2].map((n) => ({ n, boxes: map.filter((m) => m.n === n).map((m, z) => box(m.l, z + 1, 0, 0, 1, 1)) })),
+      map: map.map(({ n: _n, ...m }) => m),
+    });
+    expect(info.liveVersion).toBe(2);
+    const pins = await ok<unknown[]>(await call(id, "pins", { csrf, nonces: [sent.nonce] }));
+    expect(pins).toEqual([{ nonce: sent.nonce, n: 1, layer: "l8", fx: sent.fx, fy: sent.fy, version: 2 }]);
+  });
 });

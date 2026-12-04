@@ -79,12 +79,19 @@ export function emit(type: string, payload: Json = {}): BridgeEvent {
 const eventsSince = (since: number, types?: Set<string>, limit = 100) => ring.filter((e) => e.seq > since && (!types || types.has(e.type))).slice(0, limit);
 
 const lastDoc = new Map<string, string>();
+const docListeners = new Set<(docFile: string) => void>();
+/** Told of every new revision of any document, from any source (share links keep current with it). */
+export function onDocChange(fn: (docFile: string) => void): () => void {
+  docListeners.add(fn);
+  return () => docListeners.delete(fn);
+}
 /** A document changed on disk. `by` is who wrote it when we know; a change nobody announced came from outside. */
 export function docChanged(docFile: string, revision: string, by?: "inspector" | "mcp" | "remote", extra: Json = {}) {
   const file = displayPath(docFile);
   if (lastDoc.get(file) === revision) return;
   lastDoc.set(file, revision);
   emit("doc", { file, revision, by: by ?? "external", ...extra });
+  for (const fn of docListeners) { try { fn(docFile); } catch { /* a listener never stops the edit */ } }
 }
 /** Remember a revision without announcing it (first load). */
 export function noteDoc(docFile: string, revision: string) {

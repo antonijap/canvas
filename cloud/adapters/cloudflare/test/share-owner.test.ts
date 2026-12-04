@@ -194,6 +194,16 @@ describe("commit", () => {
     expect((await publicCall(`/s/${id}/v/2/b/0.png`))!.status).toBe(200);
   });
 
+  it("lists the live version's boards from the private map for the owner, and nothing before a version is live", async () => {
+    const { id } = await createShare(await newFile());
+    expect(await ok(await ownerCall("GET", `/v1/shares/${id}/versions`))).toEqual({ version: null, count: 0, boards: [] });
+    await publish(id);
+    expect(await ok(await ownerCall("GET", `/v1/shares/${id}/versions`))).toEqual({
+      version: 1, count: 2, boards: [{ n: 0, page: "page-1", board: "board-0" }, { n: 1, page: "page-1", board: "board-1" }],
+    });
+    expect((await ownerCall("GET", `/v1/shares/${id}/versions`, undefined, ben))!.status).toBe(403);
+  });
+
   it("refuses to commit while a board's PNG is missing", async () => {
     const { id } = await createShare(await newFile());
     const { v } = await ok<{ v: number }>(await stage(id, [(await board(0)).manifest, (await board(1)).manifest]));

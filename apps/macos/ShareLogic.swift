@@ -173,6 +173,10 @@ enum ShareApprovalText {
             lines.append("Expires: " + ((params["expiresDays"] as? Int).map { "in \($0) days" } ?? "never"))
         }
         if let v = params["comments"] as? Bool { lines.append("Guest comments: " + (v ? "on" : "off")) }
+        // A share link keeps itself current (src/share-auto.ts): say what this Allow covers from now on.
+        if params["boards"] is [Any], params["mode"] is String {
+            lines.append("After edits the link updates itself with these boards. Sharing every board of a page also adds new boards on that page.")
+        }
         if let v = params["label"] as? String { lines.append("Person: \(v)") }
         if let v = params["role"] as? String { lines.append("Role: \(v)") }
         if let v = params["plan"] as? String { lines.append("Cloudflare plan: \(v)") }
@@ -225,6 +229,10 @@ struct ShareState: Equatable {
     var updatedAt: Date?
     var liveVersion: Int?
     var guestThreads = 0
+    /// The link keeps itself current after edits (src/share-auto.ts): on, an update waiting, and why the last one failed.
+    var autoOn = false
+    var autoPending = false
+    var autoError: String?
 
     init() {}
     init(_ j: [String: Any]) {
@@ -238,6 +246,11 @@ struct ShareState: Equatable {
         updatedAt = (j["updatedAt"] as? String).flatMap(ShareState.date)
         liveVersion = j["liveVersion"] as? Int
         guestThreads = j["guestThreads"] as? Int ?? 0
+        if let a = j["autoUpdate"] as? [String: Any], a["on"] as? Bool == true {
+            autoOn = true
+            autoPending = a["pending"] as? Bool ?? false
+            autoError = (a["lastError"] as? [String: Any])?["message"] as? String
+        }
     }
 
     static func date(_ s: String) -> Date? {
@@ -332,6 +345,14 @@ enum ShareLogic {
         if seconds < 86_400 { let h = Int(seconds / 3600); return "Last updated \(h) hour\(h == 1 ? "" : "s") ago" }
         let d = Int(seconds / 86_400)
         return "Last updated \(d) day\(d == 1 ? "" : "s") ago"
+    }
+
+    /// How the link keeps up with the file: a failed update first, so it is never silent.
+    static func autoLine(_ s: ShareState) -> (text: String, failed: Bool)? {
+        guard s.shared, s.autoOn else { return nil }
+        if let e = s.autoError, !e.isEmpty { return ("Could not update the link by itself: \(e)", true) }
+        if s.autoPending { return ("Updating the link with your latest changes\u{2026}", false) }
+        return ("Updates by itself after each change", false)
     }
 
     static func guestLine(_ s: ShareState) -> String? {

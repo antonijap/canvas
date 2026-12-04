@@ -339,6 +339,16 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
     return this.shareInfo(answer);
   }
 
+  async liveBoards(): Promise<{ version: number | null; count: number; boards: { n: number; page: string; board: string }[] }> {
+    const m = this.live();
+    if (!m || m.live_version === null) return { version: null, count: 0, boards: [] };
+    const v = m.live_version;
+    const count = this.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM boards WHERE v = ?", v).one().c;
+    const boards = this.sql.exec<{ n: number; page: string; board: string }>(
+      "SELECT n, MIN(page) AS page, MIN(board) AS board FROM private_map WHERE v = ? GROUP BY n ORDER BY n", v).toArray();
+    return { version: v, count, boards: boards.map(b => ({ n: b.n, page: b.page, board: b.board })) };
+  }
+
   // ---------- stop sharing (v5.1 #2) ----------
 
   private tombstone(): { at: number; gen: number } | null { return !this.ready ? null : this.sql.exec<{ at: number; gen: number }>("SELECT at, gen FROM tomb").toArray()[0] ?? null; }
@@ -449,9 +459,15 @@ export class Share extends DurableObject<WorkerEnv> implements SharePort {
     }));
     const sitekey = a.comments ? this.env.TURNSTILE_SITEKEY : undefined;
     return {
-      title: m.title, version: a.version, comments: a.comments, csrf: await csrfToken(this.env.COOKIE_KEY, m.id, a.gen, Date.now()),
+      title: m.title, version: a.version, updatedAt: iso(m.updated), comments: a.comments, csrf: await csrfToken(this.env.COOKIE_KEY, m.id, a.gen, Date.now()),
       ...(sitekey ? { turnstile: sitekey } : {}), boards,
     };
+  }
+
+  async version(cookie: string | null): Promise<{ version: number; updatedAt: string | null } | null> {
+    const a = await this.check(cookie, false);
+    if (!a.ok) return null;
+    return { version: a.version, updatedAt: iso(this.live()!.updated) };
   }
 
   async png(cookie: string | null, v: number, n: number): Promise<ReadableStream<Uint8Array> | null> {

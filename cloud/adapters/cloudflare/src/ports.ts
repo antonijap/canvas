@@ -131,6 +131,11 @@ export interface SharePort {
   /** Compare-and-swap on the live version; the old version is deleted in the same transaction. */
   commit(v: number, expect: number | null): Promise<Port<ShareInfo>>;
   /**
+   * The live version's boards as its private map names them (owner route only, never served): what a link shows, so
+   * the app can keep a link made before it kept links current. `count` is the version's number of boards.
+   */
+  liveBoards(): Promise<{ version: number | null; count: number; boards: { n: number; page: string; board: string }[] }>;
+  /**
    * Stop sharing, step 1: persists `revoked` (every public read is a 404 from here), then tries room.disableShare and
    * team.removeShare in that order. A step that fails or loses its answer is retried by alarm; the DO keeps the
    * revocation row until all steps are done, then runs deleteAll(). Calling it again answers the current state.
@@ -142,6 +147,8 @@ export interface SharePort {
   /** Checks mode, expiry, revocation and the cookie's gen. `cookie` is the raw __Host-s<id> value or null. */
   access(cookie: string | null): Promise<ShareAccess>;
   data(cookie: string | null): Promise<ShareData | null>;
+  /** The live version and when it went live, for the viewer's check; not counted against the public budget. */
+  version(cookie: string | null): Promise<{ version: number; updatedAt: string | null } | null>;
   png(cookie: string | null, v: number, n: number): Promise<ReadableStream<Uint8Array> | null>;
   /** One board's hit-test boxes of the live version, loaded by the viewer per board (v5.1 #10). */
   layers(cookie: string | null, v: number, n: number): Promise<LayerBox[] | null>;

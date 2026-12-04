@@ -317,6 +317,8 @@ export const GUEST_PINS_MAX = 50;
 export interface ShareData {
   title: string;
   version: number;
+  /** When the live version went live; the viewer shows "Updated <time ago>" and checks for a newer one. */
+  updatedAt?: Iso | null;
   comments: boolean;
   turnstile?: string;
   csrf: string;
@@ -339,6 +341,8 @@ export const SHARE_ROUTES = {
     create: route("POST", "/v1/files/:f/shares"),
     access: route("PATCH", "/v1/shares/:s"),
     stage: route("POST", "/v1/shares/:s/versions"),
+    /** The live version's boards from the private map: { version, count, boards: { n, page, board }[] }. */
+    liveBoards: route("GET", "/v1/shares/:s/versions"),
     board: route("PUT", "/v1/shares/:s/versions/:v/boards/:n"),
     layers: route("PUT", "/v1/shares/:s/versions/:v/layers"),
     commit: route("POST", "/v1/shares/:s/versions/:v/commit"),
@@ -347,6 +351,8 @@ export const SHARE_ROUTES = {
   public: {
     page: route("GET", "/s/:id"),
     data: route("GET", "/s/:id/data"),
+    /** { version, updatedAt }: the open viewer checks for a newer version without spending the daily budget. */
+    version: route("GET", "/s/:id/version"),
     png: route("GET", "/s/:id/v/:v/b/:n.png"),
     layers: route("GET", "/s/:id/v/:v/l/:n"),
     unlock: route("POST", "/s/:id/unlock"),
@@ -362,7 +368,9 @@ export const SHARE_ROUTES = {
 // ---------- app routes (Node server, src/) ----------
 
 /** Codes the app routes answer with besides the Cloud's own. */
-export type AppShareError = "needs_app" | "denied" | "not_cloudflare" | "not_found" | "invalid" | "quota" | "down" | "changed_outside";
+export type AppShareError = "needs_app" | "denied" | "not_cloudflare" | "not_found" | "invalid" | "quota" | "down" | "changed_outside"
+  // A link's own update (src/share-auto.ts): its access changed elsewhere, its page or boards are gone, another update landed first.
+  | "changed" | "scope_gone" | "stale" | "unverified";
 
 /** Every POST needs the header x-canvas: 1. Publish, update and any widening pass the native confirm. */
 export const APP_SHARE_ROUTES = {

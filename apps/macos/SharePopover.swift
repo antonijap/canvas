@@ -176,6 +176,10 @@ struct SharePopover: View {
             if s.shared {
                 VStack(alignment: .leading, spacing: 2) {
                     if let u = ShareLogic.updatedLine(s) { Text(u).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(u) }
+                    if let a = ShareLogic.autoLine(s) {
+                        Text(a.text).font(Typography.micro).foregroundStyle(a.failed ? Palette.danger : Palette.mutedFg)
+                            .fixedSize(horizontal: false, vertical: true).qaText(a.text)
+                    }
                     if let g = ShareLogic.guestLine(s) { Text(g).font(Typography.micro).foregroundStyle(Palette.mutedFg).qaText(g) }
                 }
             }
