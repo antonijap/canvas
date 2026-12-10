@@ -296,3 +296,22 @@ describe("a rotated layer's own size from its drawn box (qa: the inspector got a
   });
   test("45 degrees with neither side known has no answer: null", () => assert.equal(g.unrotatedSize(99, 99, 45), null));
 });
+
+describe("a flat board at low zoom keeps its fill (DOM renderer: boards drew as nothing below 10%)", () => {
+  test("a solid fill drawn as a gradient layer stays visible", () => {
+    const p = g.flatPaint({ backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))", borderRadius: "24px" });
+    assert.deepEqual(p, { color: "rgba(0, 0, 0, 0)", image: "linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))", radius: "24px" });
+  });
+  test("a plain background colour is kept", () => {
+    assert.deepEqual(g.flatPaint({ backgroundColor: "rgb(247, 248, 250)", backgroundImage: "none", borderRadius: "0px" }), { color: "rgb(247, 248, 250)", image: "none", radius: "0px" });
+  });
+  test("an image fill is not loaded again: a neutral tint stands in", () => {
+    const p = g.flatPaint({ backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: 'url("/asset?p=a.png")', borderRadius: "" });
+    assert.equal(p.image, "none");
+    assert.notEqual(p.color, "rgba(0, 0, 0, 0)");
+    assert.equal(p.radius, "0px");
+  });
+  test("a board with no fill stays see-through", () => {
+    assert.deepEqual(g.flatPaint({ backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", borderRadius: "0px" }), { color: "rgba(0, 0, 0, 0)", image: "none", radius: "0px" });
+  });
+});

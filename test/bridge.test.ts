@@ -216,6 +216,9 @@ describe("engine renderer", () => {
     const s2 = await getJson(base, `/api/bridge/state?client=${p.id}`);
     assert.equal(s2.body.page.state.renderer, "dom");
     assert.equal(s2.body.page.state.rendererNote, "GPU device lost");
+    // canvas_status says why boards are not drawn, in one call (a timed-out start was only in the raw state).
+    const s3 = await getJson(base, "/api/bridge/status");
+    assert.equal(s3.body.pages.find((x: any) => x.client === p.id).rendererNote, "GPU device lost");
     p.close();
   });
 

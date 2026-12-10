@@ -2,9 +2,9 @@
 // API in engine/API.md). The page script keeps the camera, selection, titles, widgets and every
 // overlay as DOM and asks this module for pixels, hit tests and node rectangles.
 //
-// createEngineView() resolves to the view object or throws; the page falls back to the DOM
-// renderer on any throw, and calls onLost when the GPU device goes away later (the page then starts a new
-// engine, and falls back to the DOM only when that keeps happening: engineRestartDelay below).
+// createEngineView() resolves to the view object or throws, and calls onLost when the GPU device goes away later.
+// Either way the page starts a new engine after a wait (engineRestartDelay below); only a browser without WebGPU
+// draws with the DOM.
 // The pure helpers at the bottom are imported by node tests too.
 
 import { stickyOwner, stickyTextId, whiteboardScene } from "./whiteboard-model.js";
@@ -1114,7 +1114,7 @@ export async function warmEngine(canvas) {
 
 /** Engines started in this page so far (engineModuleUrl). */
 let engineStarts = 0;
-/** How long an engine may take to start before the page draws with the DOM instead (it never stays pending). */
+/** How long an engine may take to start before the page counts it as a failure and tries again (engineRestartDelay). */
 export const ENGINE_START_MS = 15_000;
 const RESOURCE_MS = 15_000;
 async function gpuFence(queue) {
@@ -1338,19 +1338,40 @@ export function raiseInOrder(order, ids) {
   return order;
 }
 
-/** GPU device losses (or engine failures) restarted in a row before the page gives up and draws with the DOM. */
-export const ENGINE_MAX_RESTARTS = 3;
-/** A loss this long after the previous one starts the count again. */
+/** Engine failures (a lost GPU device, a start that failed or timed out, a frame that threw) in a row before the
+ * page says so, with a button to try again. It keeps trying either way: the DOM renderer is never a fallback. */
+export const ENGINE_NOTICE_AFTER = 3;
+/** A failure this long after the previous one starts the count again. */
 export const ENGINE_RESTART_WINDOW_MS = 5 * 60_000;
+/** The longest wait between two tries. */
+export const ENGINE_RETRY_MAX_MS = 30_000;
 /**
- * After the engine was lost at `now` (performance.now ms), with `losses` the times of earlier losses: how long to
- * wait before starting a new engine, or -1 for the DOM renderer (the device keeps going away). A driver reset, a
- * GPU switch or a sleep loses the device once; that must not cost the GPU renderer for the rest of the session.
+ * After the engine failed at `now` (performance.now ms), with `losses` the times of earlier failures: how long to
+ * wait before starting a new engine. A driver reset, a GPU switch or a sleep loses the device; a start in a page
+ * the Mac had put to sleep can time out. One of those used to switch the page to the DOM renderer for the rest of
+ * the session (boards drew as nothing when zoomed out), so the page waits longer each time and never gives up.
  */
 export function engineRestartDelay(losses, now) {
   const recent = losses.filter((t) => now - t < ENGINE_RESTART_WINDOW_MS).length;
-  if (recent >= ENGINE_MAX_RESTARTS) return -1;
-  return 250 * 2 ** recent;
+  return Math.min(ENGINE_RETRY_MAX_MS, 250 * 2 ** recent);
+}
+
+/** Failures in a row (see engineRestartDelay) at `now`. */
+export const recentEngineFailures = (losses, now) => losses.filter((t) => now - t < ENGINE_RESTART_WINDOW_MS).length;
+
+/**
+ * Only a browser with no WebGPU device at all draws with the DOM. Canvas.app always has one, so for the app every
+ * failure is passing and is tried again.
+ */
+export const engineUnsupported = (note, native) => !native && /no WebGPU|No compatible WebGPU device/.test(note || "");
+
+/** The notice the page shows while the engine keeps failing: what happened, in plain words, and what helps. */
+export function engineTroubleText(note) {
+  const n = note || "";
+  if (/did not start within|fence/i.test(n)) return "Canvas could not start drawing in time. The Mac may be busy: closing other apps can help.";
+  if (/WebGPU device|adapter/i.test(n)) return "Canvas could not reach the graphics card. Closing other apps can help.";
+  if (/device lost/i.test(n)) return "The graphics card stopped answering, which can happen after sleep or under heavy load. Closing other apps can help.";
+  return "Canvas hit an error while drawing this file.";
 }
 
 /** Two world rects {x, y, w, h} share area. */

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 // @ts-expect-error: a browser module without types
-import { boardsToReorder, contentKey, sceneTextAndKey, cssColorToHex, DECODE_CONCURRENCY, decodedBytes, DECODER_SRC, engineModuleUrl, ENGINE_MAX_RESTARTS, ENGINE_RESTART_WINDOW_MS, engineRestartDelay, FULL_IMAGE_SIDE, hash53, IMAGE_BUDGET, IMAGE_CAPS, imageCapFor, imageRetryDelay, imageUnavailable, indexScene, inSlices, MAX_IMAGE_SIDE, PARK_MAX_BOARDS, PARK_MAX_NODES, parkedToEvict, PLACE_SLICE_IDLE_MS, PLACE_SLICE_MS, placeOrder, planImageDecodes, raiseInOrder, SMALL_IMAGE_SIDE, useInView, withTimeout } from "../src/page/engine-view.js";
+import { boardsToReorder, contentKey, sceneTextAndKey, cssColorToHex, DECODE_CONCURRENCY, decodedBytes, DECODER_SRC, engineModuleUrl, ENGINE_NOTICE_AFTER, ENGINE_RESTART_WINDOW_MS, ENGINE_RETRY_MAX_MS, engineRestartDelay, engineTroubleText, engineUnsupported, recentEngineFailures, FULL_IMAGE_SIDE, hash53, IMAGE_BUDGET, IMAGE_CAPS, imageCapFor, imageRetryDelay, imageUnavailable, indexScene, inSlices, MAX_IMAGE_SIDE, PARK_MAX_BOARDS, PARK_MAX_NODES, parkedToEvict, PLACE_SLICE_IDLE_MS, PLACE_SLICE_MS, placeOrder, planImageDecodes, raiseInOrder, SMALL_IMAGE_SIDE, useInView, withTimeout } from "../src/page/engine-view.js";
 
 describe("cssColorToHex (the engine background follows the page's canvas colour)", () => {
   test("rgb, rgba and hex forms", () => {
@@ -110,10 +110,28 @@ describe("GPU device loss (hunt 5: one loss used to mean the DOM renderer for th
     assert.equal(engineRestartDelay([500], 1000), 500);
     assert.equal(engineRestartDelay([200, 500], 1000), 1000);
   });
-  test("the DOM renderer only after losses keep coming", () => {
-    const losses = Array.from({ length: ENGINE_MAX_RESTARTS }, (_, i) => 1000 + i * 1000);
-    assert.equal(engineRestartDelay(losses, 5000), -1);
-    assert.ok(engineRestartDelay(losses, 1000 + ENGINE_RESTART_WINDOW_MS + 3000) > 0, "old losses age out");
+  test("failures that keep coming are tried again, never handed to the DOM renderer (a start that timed out after sleep left boards blank)", () => {
+    const losses = Array.from({ length: 12 }, (_, i) => 1000 + i * 1000);
+    const d = engineRestartDelay(losses, 14000);
+    assert.ok(d > 0, "always a wait, never the DOM renderer");
+    assert.equal(d, ENGINE_RETRY_MAX_MS, "capped");
+    assert.ok(engineRestartDelay(losses, 1000 + ENGINE_RESTART_WINDOW_MS + 12000) === 250, "old failures age out");
+  });
+  test("the notice shows once failures keep coming", () => {
+    const losses = Array.from({ length: ENGINE_NOTICE_AFTER }, (_, i) => 1000 + i * 1000);
+    assert.equal(recentEngineFailures(losses, 5000), ENGINE_NOTICE_AFTER);
+    assert.equal(recentEngineFailures(losses, 1000 + ENGINE_RESTART_WINDOW_MS + 3000), 0);
+  });
+  test("only a browser without a WebGPU device draws with the DOM; the app always tries again", () => {
+    assert.ok(engineUnsupported("engine did not start: No compatible WebGPU device", false));
+    assert.ok(!engineUnsupported("engine did not start: No compatible WebGPU device", true));
+    assert.ok(!engineUnsupported("engine did not start: the engine did not start within 15 s", false));
+  });
+  test("the notice names what happened in plain words", () => {
+    assert.match(engineTroubleText("engine did not start: the engine did not start within 15 s"), /in time/);
+    assert.match(engineTroubleText("GPU device lost: unknown"), /graphics card/);
+    assert.match(engineTroubleText("engine did not start: No compatible WebGPU device"), /could not reach the graphics card/);
+    assert.match(engineTroubleText("engine frame failed: unreachable"), /error while drawing/);
   });
   // A wasm panic aborts its instance: an engine restarted in the same instance never came up (renderer "pending").
   test("every engine after the first loads its own wasm instance", () => {

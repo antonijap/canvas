@@ -306,3 +306,20 @@ export function unrotatedSize(W, H, deg, knownW, knownH) {
   if (Math.abs(det) < 0.05) return null;
   return { w: (W * c - H * s) / det, h: (H * c - W * s) / det };
 }
+
+/**
+ * What a board shows as a flat placeholder below the DOM renderer's flat zoom, from its root's computed style.
+ * Fills are drawn as background-image layers (a solid one is linear-gradient(c,c), src/doc/render/html.ts), so the
+ * background colour alone is transparent and every board drew as nothing. Gradients are kept; an image fill is not
+ * fetched for a speck on screen, a neutral tint stands in for it.
+ */
+export function flatPaint(cs) {
+  const image = cs.backgroundImage || "none";
+  const hasUrl = image.includes("url(");
+  const clear = !cs.backgroundColor || /^(transparent|rgba\(\s*0,\s*0,\s*0,\s*0\s*\))$/.test(cs.backgroundColor);
+  return {
+    color: hasUrl && clear ? "rgba(128, 128, 128, 0.25)" : cs.backgroundColor || "rgba(0, 0, 0, 0)",
+    image: hasUrl ? "none" : image,
+    radius: cs.borderRadius || "0px",
+  };
+}

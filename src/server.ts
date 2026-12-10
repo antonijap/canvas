@@ -1410,7 +1410,7 @@ button:focus-visible{outline:2px solid var(--c-ring)}
 #world{position:absolute;left:0;top:0;transform-origin:0 0}
 .board{position:absolute}
 .board.cv,.board.flat{content-visibility:hidden}
-.board.flat{background:var(--bf,#fff)}
+.board.flat{background-color:var(--bf,#fff);background-image:var(--bi,none);border-radius:var(--br,0)}
 .board.flat>.ph{display:none}
 #labels{position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:strict}
 .no-labels #labels{display:none}
@@ -1834,7 +1834,7 @@ function flushCam() {
   if (tween) { stepTween(performance.now()); camDirty = true; gestureTick(); }
   if (camDirty) { camDirty = false; camWork(); phDirty = true; }
   if (phDirty) drawPh();
-  if (blueprint && ev && typeof ev.engine.setBlueprint !== "function") engineFailed("rebuild the engine for Blueprint");
+  if (blueprint && ev && typeof ev.engine.setBlueprint !== "function") useDom("rebuild the engine for Blueprint");
   if (drawBlueprint) drawBlueprint(blueprint, cam, ev && ev.engine, VW, VH);
   if (mode === "engine" && ev) {
     // The engine draws in this same frame, after the overlays moved: one rAF for both.
@@ -2089,8 +2089,8 @@ function worldRectOf(id) {
 }
 // The node under a window point: the engine's hit test, or the DOM's [data-id] under the pointer.
 // The click rule (pickTarget in /page/geometry.js): the layer a click selects, given what is selected now.
-let pickRule = null, dblRule = null, ownSize = null;
-import("/page/geometry.js").then((m) => { pickRule = m.pickTarget; dblRule = m.dblClickTarget; ownSize = m.unrotatedSize; }).catch((err) => console.warn("[canvas] pick rule", err));
+let pickRule = null, dblRule = null, ownSize = null, flatPaintRule = null;
+import("/page/geometry.js").then((m) => { pickRule = m.pickTarget; dblRule = m.dblClickTarget; ownSize = m.unrotatedSize; flatPaintRule = m.flatPaint; }).catch((err) => console.warn("[canvas] pick rule", err));
 /** A drawn layer's ancestry from its board down to it ([board, ..., id]). */
 function chainOf(id) {
   const out = [];
@@ -2228,7 +2228,12 @@ async function loadBoard(b) {
   next.className = "cur";
   b.measured = true;
   setBoardSize(b, next.offsetWidth || b.meta.width || 400, next.offsetHeight || b.meta.height || 400); // the one layout read per swap
-  if (LOD_FLAT_Z > 0) { const f = next.firstElementChild; b.el.style.setProperty("--bf", f ? getComputedStyle(f).backgroundColor : "#fff"); }
+  if (LOD_FLAT_Z > 0) {
+    // Fills are background-image layers: the colour alone is transparent (flatPaint in /page/geometry.js).
+    const f = next.firstElementChild, cs = f ? getComputedStyle(f) : null;
+    const p = !cs ? { color: "#fff", image: "none", radius: "0px" } : flatPaintRule ? flatPaintRule(cs) : { color: cs.backgroundColor, image: cs.backgroundImage, radius: cs.borderRadius };
+    b.el.style.setProperty("--bf", p.color); b.el.style.setProperty("--bi", p.image); b.el.style.setProperty("--br", p.radius);
+  }
   b.loadedKey = d.key;
   b.loading = null;
   b.failedKey = null;
@@ -2701,31 +2706,60 @@ function useDom(note) {
   scheduleVisible();
   syncSel();
 }
-function engineFailed(note) {
-  console.warn("[canvas] " + note + "; using the DOM renderer");
-  useDom(note);
-  say("Using the fallback renderer. " + note);
-}
-// The engine went away (its GPU device was lost: a driver reset, a GPU switch; or it threw): a new one starts after a
-// short wait and loads the boards again. The DOM renderer only when that keeps happening (engineRestartDelay).
+// The engine could not start, or went away (its GPU device was lost: a sleep, a driver reset, a GPU switch; or it
+// threw): a new one starts after a wait that grows with each failure (engineRestartDelay), once the page is shown.
+// It never gives up: one start that timed out after a sleep used to switch the page to the DOM renderer for good,
+// which drew every board as nothing when zoomed out. Only a browser without WebGPU draws with the DOM. When failures
+// keep coming the page says why, with a button to try at once; the board placeholders show meanwhile.
 let engineMod = null; // /page/engine-view.js, once imported
-const engineLosses = []; // performance.now() of each loss
+const engineLosses = []; // performance.now() of each failure
+let engineRetryT = 0, engineNoticeShown = false;
+function engineFailed(note) {
+  if (engineMod ? engineMod.engineUnsupported(note, native) : /no WebGPU/.test(note)) {
+    console.warn("[canvas] " + note + "; using the DOM renderer");
+    useDom(note);
+    say("Using the fallback renderer. " + note);
+    return;
+  }
+  engineLost(note);
+}
 function engineLost(note) {
-  if (mode !== "engine" || !engineMod) { engineFailed(note); return; }
-  const now = performance.now(), wait = engineMod.engineRestartDelay(engineLosses, now);
+  const now = performance.now();
+  const wait = engineMod ? engineMod.engineRestartDelay(engineLosses, now) : Math.min(30000, 1000 * 2 ** engineLosses.length);
   engineLosses.push(now);
-  if (wait < 0) { engineFailed(note + " (" + engineLosses.length + " times)"); return; }
-  console.warn("[canvas] " + note + "; starting a new engine");
+  console.warn("[canvas] " + note + "; starting a new engine in " + wait + " ms");
   const old = ev;
   ev = null;
   mode = "pending";
   rendererNote = note;
   if (old) { try { old.destroy(); } catch {} }
-  for (const b of boards.values()) { b.loadedKey = null; b.loading = null; b.failedKey = null; }
+  for (const b of boards.values()) { b.loadedKey = null; b.loading = null; b.failedKey = null; syncPh(b); }
   host.emit("renderer", mode); // shader and video cards let go of the old engine
-  setTimeout(() => { if (mode === "pending") startEngine(); }, wait);
+  requestFlush();
+  if (!engineNoticeShown && engineMod && engineMod.recentEngineFailures(engineLosses, now) >= engineMod.ENGINE_NOTICE_AFTER) {
+    engineNoticeShown = true;
+    host.toast("Boards can't be drawn right now. " + engineMod.engineTroubleText(note), { actions: [{ label: "Try again", run: retryEngineNow }] });
+  }
+  clearTimeout(engineRetryT);
+  engineRetryT = setTimeout(startEngineWhenShown, wait);
 }
+// A page the Mac keeps hidden (another tab in front, the window asleep) may not get its GPU work done: start when shown.
+function startEngineWhenShown() {
+  engineRetryT = 0;
+  if (mode !== "pending") return;
+  if (document.visibilityState === "hidden") { document.addEventListener("visibilitychange", startEngineWhenShown, { once: true }); return; }
+  void startEngine();
+}
+function retryEngineNow() {
+  if (mode !== "pending") return;
+  engineLosses.length = 0;
+  clearTimeout(engineRetryT);
+  startEngineWhenShown();
+}
+let engineStarting = false;
 async function startEngine() {
+  if (engineStarting) return;
+  engineStarting = true;
   try {
     engineMod = await wait(import("/page/engine-view.js"), LOAD_MS);
     if (!engineMod) throw new Error("engine module timed out");
@@ -2738,7 +2772,8 @@ async function startEngine() {
       beforeBoardChange: (id) => host.motion?.invalidate(id),
       rebase: (id, scene, t) => (host.live ? host.live.rebase(id, scene, t) : false),
     });
-    if (mode !== "pending") { v.destroy(); return; }
+    if (mode !== "pending") { v.destroy(); engineStarting = false; return; }
+    engineNoticeShown = false;
     v.refreshFonts(sceneEnvironment);
     ev = v;
     mode = "engine";
@@ -2747,9 +2782,11 @@ async function startEngine() {
     announceRenderer();
     if (cam) ev.setCam(cam);
   } catch (err) {
+    engineStarting = false;
     engineFailed("engine did not start: " + (err && err.message || err));
     return;
   }
+  engineStarting = false;
   requestFlush();
   loadVisible();
   syncSel();

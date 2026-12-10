@@ -154,6 +154,8 @@ const pageSummary = (c: Client) => ({
   focused: isFocused(c),
   docRevision: c.state?.docRevision ?? null,
   renderer: c.state?.renderer ?? null,
+  // Why the engine is not drawing (a start that timed out, a lost GPU device): what to look at first when boards are blank.
+  ...(c.state?.rendererNote ? { rendererNote: c.state.rendererNote } : {}),
   page: c.state?.page ?? null,
   selection: c.state?.selection?.ids ?? [],
   lastInputAt: c.state?.lastInputAt ?? null,
