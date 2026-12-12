@@ -8,7 +8,7 @@ import { copyNodes, pasteNodes } from "../src/structure.ts";
 import { exportTargets, shutdownRenderer, type CanvasDoc } from "../src/engine.ts";
 import { applyPeerPreviews } from "../src/page/presence-client.js";
 import { boardsOf } from "../src/boards.ts";
-import { STICKERS, stickerGlyph } from "../src/page/whiteboard-model.js";
+import { STICKERS, TRAY_STICKERS, stickerGlyph } from "../src/page/whiteboard-model.js";
 
 const sticky: DocNode = { id: "note", type: "sticky", color: "yellow", width: 184, height: 184, content: "Draft",
   spans: [{ start: 0, end: 5, fontWeight: "700" }], author: { name: "Anna", id: "person" }, showAuthor: true, autoHeight: true };
@@ -29,6 +29,13 @@ test("board metadata includes frames with enabled sticky descendants", () => {
 test("sticker glyphs use the centered paths and scale with the seal", () => {
   assert.match(stickerGlyph("question"), /width="20" height="20".*stroke-width="2\.25".*d="M7\.27 7\.15a4\.86 4\.86 0 0 1 9\.45 1\.62c0 3\.24-4\.86 4\.32-4\.86 5\.94M11\.86 20\.11h\.02"/);
   assert.match(stickerGlyph("agree", 84), /width="40" height="40".*d="M5 13 9 17 19 7"/);
+});
+
+test("the tray offers Agree, Disagree and Explain this, and glyphs name their kind for the app's SF Symbols", () => {
+  assert.deepEqual(TRAY_STICKERS.map((kind) => STICKERS[kind].label), ["Agree", "Disagree", "Explain this"]);
+  assert.deepEqual(TRAY_STICKERS.map((kind) => STICKERS[kind].key), ["a", "d", "e"]);
+  assert.match(stickerGlyph("question"), /data-kind="question"/);
+  assert.match(stickerGlyph("nope"), /data-kind="agree"/);
 });
 
 test("a Disagree sticker with an X sits next to Agree, and each letter and number shortcut picks one sticker", () => {

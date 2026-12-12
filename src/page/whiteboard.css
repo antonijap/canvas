@@ -22,8 +22,8 @@
 .whiteboard-panel.sticker-tray,.vote-layer .vote-sheet{border:0;background:var(--c-popover);
   box-shadow:0 12px 30px color-mix(in srgb,var(--wb-shadow),transparent 20%)}
 .whiteboard-layer :is(.sticker-tray,.vote-sheet) button:focus-visible{outline-color:var(--c-fg)}
-.sticker-tray{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));width:452px;height:72px;padding:14px;
-  border-radius:36px;column-gap:calc(100% * 8 / 424);
+.sticker-tray{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:164px;height:72px;padding:14px;
+  border-radius:36px;column-gap:calc(100% * 8 / 136);
   bottom:max(var(--wb-bottom),var(--native-bottom,72px))}
 .whiteboard-layer .sticker-choice{position:relative;aspect-ratio:1;min-width:0;border-radius:50%;background:transparent;display:grid;place-items:center}
 .whiteboard-layer .sticker-seal{display:grid;place-items:center;box-sizing:border-box;width:var(--wb-seal-size);height:var(--wb-seal-size);border:2px solid var(--wb-white);border-radius:50%;background:var(--wb-sticker);color:var(--wb-white);box-shadow:0 3px 8px var(--wb-shadow)}
@@ -143,3 +143,15 @@
 .vote-progress .vote-avatar{position:relative;width:22px;height:22px;flex-basis:22px}
 .vote-done-check{position:absolute;right:-4px;bottom:-4px;display:grid;place-items:center;width:16px;height:16px;border:1px solid var(--c-popover);border-radius:50%;background:var(--wb-vote-done);color:var(--wb-white)}
 .vote-done-check svg{width:14px;height:14px}
+/* In the Mac app the seals draw SF Symbols (--sf-sticker-<kind>, set by main.swift); elsewhere the drawn path. */
+.whiteboard-layer .sticker-seal svg[data-kind]{-webkit-mask:var(--sf-mask) center/contain no-repeat;mask:var(--sf-mask) center/contain no-repeat}
+.whiteboard-layer .sticker-seal svg[data-kind="agree"]{--sf-mask:var(--sf-sticker-agree)}
+.whiteboard-layer .sticker-seal svg[data-kind="disagree"]{--sf-mask:var(--sf-sticker-disagree)}
+.whiteboard-layer .sticker-seal svg[data-kind="love"]{--sf-mask:var(--sf-sticker-love)}
+.whiteboard-layer .sticker-seal svg[data-kind="star"]{--sf-mask:var(--sf-sticker-star)}
+.whiteboard-layer .sticker-seal svg[data-kind="question"]{--sf-mask:var(--sf-sticker-question)}
+.whiteboard-layer .sticker-seal svg[data-kind="idea"]{--sf-mask:var(--sf-sticker-idea)}
+.whiteboard-layer .sticker-seal svg[data-kind="flag"]{--sf-mask:var(--sf-sticker-flag)}
+.whiteboard-layer .sticker-seal svg[data-kind="plus-one"]{--sf-mask:var(--sf-sticker-plus-one)}
+:root[data-sf-symbols] .whiteboard-layer .sticker-seal svg[data-kind]:not([data-kind="rocket"]){background:currentColor}
+:root[data-sf-symbols] .whiteboard-layer .sticker-seal svg[data-kind]:not([data-kind="rocket"]) path{display:none}

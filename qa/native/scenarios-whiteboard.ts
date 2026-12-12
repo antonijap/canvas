@@ -195,13 +195,13 @@ sc("sticker", "Sticker tool places an anchored seal in the Mac app", { covers: [
   await t.key("s", ["shift"]);
   await expectTool(t, "Sticker");
   await t.waitJs('document.querySelector("[data-sticker-tray]")?.offsetWidth', "sticker tray in the app");
-  await t.key("l");
+  await t.key("e");
   await t.click(p);
   await expectTool(t);
   await t.waitJs('window.canvasHost.sel !== null && !!document.querySelector("[data-sticker-seal]")', "seal in the app");
   const [id] = await t.pageSel();
   await t.waitDisk(() => t.node(id)?.type === "sticker", "the sticker on disk");
-  t.eq([t.node(id)?.kind, t.node(id)?.on?.layer, t.node(id)?.by?.name], ["love", "r_free", "Anna"], "saved sticker, anchor and author");
+  t.eq([t.node(id)?.kind, t.node(id)?.on?.layer, t.node(id)?.by?.name], ["question", "r_free", "Anna"], "saved sticker, anchor and author");
 
   await t.key(",", ["cmd"]);
   await t.waitState((s) => s.windows.some((w: any) => w.settings), "the Settings window");

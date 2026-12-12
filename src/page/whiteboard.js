@@ -1,6 +1,6 @@
 import { drawRect } from "./draw-logic.js";
 import { BADGE, SPARK, sparkAt, visibleArea } from "./spark-logic.js";
-import { STICKY_COLORS, STICKY_SIZE, STICKY_GAP, STICKERS, STICKER_SIZE, STICKER_MIN_ICON, stackStickers, stickerGlyph,
+import { STICKY_COLORS, STICKY_SIZE, STICKY_GAP, STICKERS, TRAY_STICKERS, STICKER_SIZE, STICKER_MIN_ICON, stackStickers, stickerGlyph,
   isStickyColor, isStickerKind, stickyOwner, whiteboardPerson, WHITEBOARD_PAINT } from "./whiteboard-model.js";
 
 const field = "input,textarea,select,[contenteditable]";
@@ -75,7 +75,7 @@ function start(host) {
   let tool = null, drag = null, point = null, pendingEdit = null;
   let color = get("color"), kind = get("sticker");
   if (!isStickyColor(color)) color = "yellow";
-  if (!isStickerKind(kind)) kind = "agree";
+  if (!TRAY_STICKERS.includes(kind)) kind = "agree";
   let byId = new Map(), stacks = new Map(), rendered = new Map();
   let open = null, pinned = false, popTimer = 0;
   let parentId = null;
@@ -119,7 +119,7 @@ function start(host) {
     stickerGhost.innerHTML = stickerGlyph(kind);
     preview();
   }
-  const choices = Object.entries(STICKERS).map(([key, art], index) => {
+  const choices = TRAY_STICKERS.map((key) => [key, STICKERS[key]]).map(([key, art], index) => {
     const number = String(index + 1), shortcut = art.key.toUpperCase();
     const b = button(art.label, "sticker-choice", () => choose(key));
     b.removeAttribute("title");

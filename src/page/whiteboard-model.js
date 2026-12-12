@@ -9,12 +9,15 @@ export const STICKERS = Object.freeze({
   disagree: { label: "Disagree", key: "d", color: "#C2362B", path: "M18 6 6 18M6 6l12 12" },
   love: { label: "Love it", key: "l", color: "#C83A62", path: "M20.8 9.3c0 4.2-8.8 9.6-8.8 9.6s-8.8-5.4-8.8-9.6a4.5 4.5 0 0 1 8.8-1 4.5 4.5 0 0 1 8.8 1Z" },
   star: { label: "Star", key: "s", color: "#9A6200", path: "m12 3.4 2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-3-5.5 3 1-6.2L3 10l6.2-.9Z" },
-  question: { label: "Question", key: "q", color: "#4C75C6", path: "M7.27 7.15a4.86 4.86 0 0 1 9.45 1.62c0 3.24-4.86 4.32-4.86 5.94M11.86 20.11h.02" },
+  question: { label: "Explain this", key: "e", color: "#4C75C6", path: "M7.27 7.15a4.86 4.86 0 0 1 9.45 1.62c0 3.24-4.86 4.32-4.86 5.94M11.86 20.11h.02" },
   idea: { label: "Idea", key: "i", color: "#7954CB", path: "M9 18.5h6m-5 3h4M9 15.5c0-3-3-3.3-3-7a6 6 0 1 1 12 0c0 3.7-3 4-3 7Z" },
   flag: { label: "Flag", key: "f", color: "#BA5422", path: "M5 20.78v-17m0 1c5-5 9 4 14 0v10c-5 4-9-5-14 0" },
   "plus-one": { label: "Plus one", key: "8", color: "#197D91", path: "M4 12h8m-4-4v8m8-6 4-2v8" },
   rocket: { label: "Rocket", key: "r", color: "#626D84", path: "M14 6c1.8-1.8 4-2.7 7-3-.3 3-1.2 5.2-3 7l-6 6-4-4 6-6Zm2.5 1.5h.01M9 10l-4 1-2 4 5-1m6 1-1 4-4 2 1-5m-6 3-1 2 2-1" },
 });
+
+// The tray offers these three; files keep and draw every kind above.
+export const TRAY_STICKERS = Object.freeze(["agree", "disagree", "question"]);
 
 export const WHITEBOARD_PAINT = Object.freeze({
   ink: "#18181B", authorInk: "#40384A", avatar: "#6554C0", white: "#FFFFFF", shadow: "#00000033", "vote-done": STICKERS.agree.color,
@@ -66,7 +69,7 @@ export function stackStickers(stickers) {
 export function stickerGlyph(kind, sealSize = STICKER_SIZE) {
   const art = isStickerKind(kind) ? STICKERS[kind] : STICKERS.agree;
   const size = sealSize * STICKER_MIN_ICON / STICKER_SIZE;
-  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="${art.path}"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" data-kind="${isStickerKind(kind) ? kind : "agree"}" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="${art.path}"/></svg>`;
 }
 
 export function stickyText(node) {

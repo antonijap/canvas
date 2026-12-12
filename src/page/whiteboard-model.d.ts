@@ -6,6 +6,7 @@ export type StickerArt = { label: string; key: string; color: string; path: stri
 export type Sticker = { id: string; kind: string; on: StickerAnchor; by: WhiteboardPerson | null; locked: boolean; x: number; y: number; parent?: string; missingTarget?: boolean };
 export const STICKY_COLORS: Readonly<Record<string, string>>;
 export const STICKERS: Readonly<Record<string, StickerArt>>;
+export const TRAY_STICKERS: readonly string[];
 export const WHITEBOARD_PAINT: Readonly<Record<"ink" | "authorInk" | "avatar" | "white" | "shadow", string>>;
 export const STICKY_SIZE: number;
 export const STICKY_PADDING: number;

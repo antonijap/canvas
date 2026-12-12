@@ -64,7 +64,7 @@ sc("sticker", "Sticker strip and toolbar popovers stay clear of comments and pla
           const seals = await t.ev<{ rect: DOMRect; pressed: boolean }[]>(`[...document.querySelectorAll("${tray} .sticker-choice")].map(b => ({
             rect: b.querySelector(".sticker-seal").getBoundingClientRect().toJSON(), pressed: b.getAttribute("aria-pressed") === "true",
           }))`);
-          t.eq(seals.length, 9, "nine sticker choices");
+          t.eq(seals.length, 3, "three sticker choices");
           t.eq(seals.filter(s => s.pressed).length, 1, "one chosen sticker");
           const label = `${width}px ${state}`, base = seals.find(s => !s.pressed)!.rect.width;
           for (const [i, { rect: r, pressed }] of seals.entries()) {
@@ -74,25 +74,27 @@ sc("sticker", "Sticker strip and toolbar popovers stay clear of comments and pla
             if (pressed) report(r.width <= base * 1.1 + 0.02, `${label}: chosen seal is ${r.width}px against ${base}px`);
           }
           if (width === 1560) {
-            report(popRect.width === 452 && popRect.height === 72, `${label}: strip is ${popRect.width} × ${popRect.height}px`);
+            report(popRect.width === 164 && popRect.height === 72, `${label}: strip is ${popRect.width} × ${popRect.height}px`);
             report(base === 40, `${label}: base seal is ${base}px`);
-            report(seals[4].rect.left - seals[3].rect.right === 8, `${label}: base seal gap differs from 8px`);
+            // Two neighbours that are not the chosen (scaled) seal.
+            const i = seals.findIndex((s, n) => n > 0 && !s.pressed && !seals[n - 1].pressed);
+            report(seals[i].rect.left - seals[i - 1].rect.right === 8, `${label}: base seal gap differs from 8px`);
           } else {
-            report(base < 40, `${label}: base seal did not shrink in the 360px canvas`);
-            report(seals[4].rect.left - seals[3].rect.right < 8, `${label}: base seal gap did not shrink`);
+            // The three-seal strip fits the 360px canvas at full size.
+            report(base <= 40, `${label}: base seal grew in the 360px canvas`);
           }
           return seals;
         };
         await inspect("default");
         await t.io.key("3");
-        t.ok(await t.ev(`document.querySelector('${tray} [data-kind="love"]').getAttribute("aria-pressed") === "true"`), "shortcut chooses Love");
+        t.ok(await t.ev(`document.querySelector('${tray} [data-kind="question"]').getAttribute("aria-pressed") === "true"`), "shortcut chooses Explain this");
         const chosen = await inspect("chosen");
         await shot("sticker-chosen");
         const { x, y, width: w, height: h } = chosen[2].rect;
         await t.io.move(x + w / 2, y + h / 2);
-        await t.waitFor(visible('[data-kind="love"] .sticker-choice-tip'), "hover tooltip");
+        await t.waitFor(visible('[data-kind="question"] .sticker-choice-tip'), "hover tooltip");
         const tip = await t.ev<{ padding: number; gap: number; line: number; cap: number; border: string; shadow: string }>(`(() => {
-          const tip = document.querySelector('[data-kind="love"] .sticker-choice-tip');
+          const tip = document.querySelector('[data-kind="question"] .sticker-choice-tip');
           const probe = document.createElement("span");
           probe.style.cssText = "position:absolute;width:1lh;height:1cap";
           tip.append(probe);
@@ -361,13 +363,13 @@ sc("sticker", "Sticker placement stacks and follows the target", { covers: ["sti
   for (let i = 0; i < 2; i++) {
     await t.ev('window.canvasHost.emit("cmd", { cmd: "draw", type: "sticker" })');
     await t.waitFor('document.querySelector("[data-sticker-tray]")?.offsetWidth', "sticker tray");
-    await t.io.key(i ? "l" : "3");
+    await t.io.key(i ? "e" : "3");
     await t.io.click(p.x, p.y);
     await t.flush();
   }
   await t.waitFor('document.querySelector("[data-sticker-count]")?.textContent === "2"', "one seal with a count of two");
   const [id] = await t.sel();
-  t.eq([t.node(id)?.type, t.node(id)?.kind, t.node(id)?.on?.layer], ["sticker", "love", "r_free"], "saved sticker and anchor");
+  t.eq([t.node(id)?.type, t.node(id)?.kind, t.node(id)?.on?.layer], ["sticker", "question", "r_free"], "saved sticker and anchor");
   const previous = await t.rect(id);
   await t.select(["r_free"]);
   await t.io.key("ArrowRight", { shift: true });

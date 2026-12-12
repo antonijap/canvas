@@ -136,12 +136,12 @@ sc("tools", "bottom tool palette geometry, sticky flyouts, selection and Hide UI
     await t.key("s", ["shift"]);
     await expectSelected("Sticker");
     await expectFlyout("[data-sticker-tray]");
-    // In the sticker tray, letters pick a sticker (R is Rocket); O is no sticker, so it switches tools.
+    // In the sticker tray, letters pick a sticker (E is Explain this); O is no sticker, so it switches tools.
     await t.key("o");
     await expectSelected("Ellipse");
     await clickTool("Sticker");
     await expectSelected("Sticker");
-    // S is Star in the tray: leave it first.
+    // Leave the tray first: S picks no sticker there.
     await t.key("Escape");
     await t.key("s");
     await expectSelected("Sticky");
