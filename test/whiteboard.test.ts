@@ -26,17 +26,17 @@ test("board metadata includes frames with enabled sticky descendants", () => {
   assert.deepEqual(boardsOf(doc).map(board => board.stickyScopes), [["board", "nested"], ["loose"]]);
 });
 
-test("sticker art scales, draws its mark raised, and keeps each copy's gradients apart", () => {
-  const art = stickerArt("agree", 84, "a/b");
+test("sticker art scales, is cut to its own shape, and keeps each copy's clip path apart", () => {
+  const art = stickerArt("agree", 84, "a/b"), { shape, fill } = STICKERS.agree;
   assert.match(art, /width="84" height="84"/);
-  assert.equal(art.match(/d="M5 13 9 17 19 7"/g)?.length, 4, "three layers of depth under the face");
-  const ids = [...art.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(ids.length, 5);
-  assert.ok(ids.every((id) => id.startsWith("st-a_b-agree-")));
-  for (const [, used] of art.matchAll(/url\(#([^)]+)\)/g)) assert.ok(ids.includes(used), used);
+  assert.equal(art.split(shape).length - 1, 4, "shadow, coloured edge, grain clip and outline follow one shape");
+  assert.ok(art.includes(`fill="${fill}" stroke="${fill}"`), "the die-cut edge has the sticker's colour");
+  assert.deepEqual([...art.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]), ["st-a_b-agree"]);
+  assert.match(art, /url\(#st-a_b-agree\)/);
+  assert.equal(stickerArt("agree", 84, "a/b"), art, "the grain is the same every time");
 });
 
-test("the tray offers Agree, Disagree and Explain this, and glyphs name their kind for the app's SF Symbols", () => {
+test("the tray offers Agree, Disagree and Explain this, and an unknown kind draws as Agree", () => {
   assert.deepEqual(TRAY_STICKERS.map((kind) => STICKERS[kind].label), ["Agree", "Disagree", "Explain this"]);
   assert.deepEqual(TRAY_STICKERS.map((kind) => STICKERS[kind].key), ["a", "d", "e"]);
   assert.match(stickerArt("question"), /data-kind="question"/);
@@ -45,7 +45,7 @@ test("the tray offers Agree, Disagree and Explain this, and glyphs name their ki
 
 test("a Disagree sticker with an X sits next to Agree, and each letter and number shortcut picks one sticker", () => {
   assert.deepEqual(Object.keys(STICKERS).slice(0, 2), ["agree", "disagree"]);
-  assert.match(stickerArt("disagree"), /d="M18 6 6 18M6 6l12 12"/);
+  assert.ok(stickerArt("disagree").includes(STICKERS.disagree.shape));
   assert.deepEqual(validateNode({ ...sticker, kind: "disagree" }), []);
   const keys = Object.values(STICKERS).map((art) => art.key);
   const numbers = Object.keys(STICKERS).map((_, i) => String(i + 1));
@@ -113,7 +113,7 @@ test("SVG exports the authored note and each sticker on it, including either sti
   assert.match(all.svg!, /Draft/);
   assert.match(all.svg!, /Anna/);
   assert.match(all.svg!, /Love it/);
-  assert.match(first.svg!, /M20\.8 9\.3c0 4\.2/);
+  assert.ok(first.svg!.includes(STICKERS.love.shape));
   assert.equal(all.svg!.match(/data-kind="love"/g)?.length, 2);
   assert.equal(first.rect.width, 42);
   assert.equal(second.rect.pageX, first.rect.pageX);

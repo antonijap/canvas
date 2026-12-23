@@ -8,7 +8,7 @@ import { resolveInPackage } from "../../../cloud/core/files/confine.ts";
 import type { CanvasDoc } from "../docfile.ts";
 import { resolveProps, type Theme } from "../resolve.ts";
 import type { Json, DocNode } from "../schema.ts";
-import { stickerArt, stickerData, stickyFrame, STICKERS, STICKER_SHADOW, STICKER_SIZE, type Sticker } from "../../page/whiteboard-model.js";
+import { stickerArt, stickerData, stickyFrame, STICKERS, STICKER_SIZE, type Sticker } from "../../page/whiteboard-model.js";
 import { iconArt } from "./icons.ts";
 import { caseCss, hasParagraphs, markerColor, paragraphPlan, paragraphStarts, wordStarts } from "../../page/text-paras.js";
 // Pure colour math shared with the engine's page (the one import from outside this folder).
@@ -445,7 +445,7 @@ function svgPaint(n: DocNode, s: Style): { fill: string; defs: string; stroke: s
 }
 
 function stickerHtml({ id, kind }: Sticker, position: string): string {
-  return `<div data-id="${esc(id)}" data-t="sticker" data-name="${esc(STICKERS[kind].label)}" style="${position};width:${STICKER_SIZE}px;height:${STICKER_SIZE}px;border-radius:50%;box-shadow:${STICKER_SHADOW}">${stickerArt(kind, STICKER_SIZE, id)}</div>`;
+  return `<div data-id="${esc(id)}" data-t="sticker" data-name="${esc(STICKERS[kind].label)}" style="${position};width:${STICKER_SIZE}px;height:${STICKER_SIZE}px">${stickerArt(kind, STICKER_SIZE, id)}</div>`;
 }
 
 function appendedStickers(id: string, o: HtmlOptions): string {

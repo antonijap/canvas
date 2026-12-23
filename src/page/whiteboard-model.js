@@ -4,16 +4,26 @@ export const STICKY_COLORS = Object.freeze({
   blue: "#A9D2F2", green: "#B0E2C5", gray: "#D9D9DE",
 });
 
+// Each sticker is drawn in an 84 unit square: `shape` is its closed outline, `line` adds inner lines and `solid` dark fills.
 export const STICKERS = Object.freeze({
-  agree: { label: "Agree", key: "a", color: "#20864E", path: "M5 13 9 17 19 7" },
-  disagree: { label: "Disagree", key: "d", color: "#C2362B", path: "M18 6 6 18M6 6l12 12" },
-  love: { label: "Love it", key: "l", color: "#C83A62", path: "M20.8 9.3c0 4.2-8.8 9.6-8.8 9.6s-8.8-5.4-8.8-9.6a4.5 4.5 0 0 1 8.8-1 4.5 4.5 0 0 1 8.8 1Z" },
-  star: { label: "Star", key: "s", color: "#9A6200", path: "m12 3.4 2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-3-5.5 3 1-6.2L3 10l6.2-.9Z" },
-  question: { label: "Explain this", key: "e", color: "#4C75C6", path: "M7.27 7.15a4.86 4.86 0 0 1 9.45 1.62c0 3.24-4.86 4.32-4.86 5.94M11.86 20.11h.02" },
-  idea: { label: "Idea", key: "i", color: "#7954CB", path: "M9 18.5h6m-5 3h4M9 15.5c0-3-3-3.3-3-7a6 6 0 1 1 12 0c0 3.7-3 4-3 7Z" },
-  flag: { label: "Flag", key: "f", color: "#BA5422", path: "M5 20.78v-17m0 1c5-5 9 4 14 0v10c-5 4-9-5-14 0" },
-  "plus-one": { label: "Plus one", key: "8", color: "#197D91", path: "M4 12h8m-4-4v8m8-6 4-2v8" },
-  rocket: { label: "Rocket", key: "r", color: "#626D84", path: "M14 6c1.8-1.8 4-2.7 7-3-.3 3-1.2 5.2-3 7l-6 6-4-4 6-6Zm2.5 1.5h.01M9 10l-4 1-2 4 5-1m6 1-1 4-4 2 1-5m-6 3-1 2 2-1" },
+  agree: { label: "Agree", key: "a", color: "#20864E", fill: "#2DBE58", tilt: -6,
+    shape: "M11.5 46.5 21 36.5Q23 34.5 25 36.3L34.5 45.5 58.5 16.5Q60.5 14.2 62.8 16.2L72.5 24.5Q74.5 26.3 72.8 28.5L37.5 69.5Q35.3 72 32.8 69.7L11.7 50Q9.8 48.3 11.5 46.5Z" },
+  disagree: { label: "Disagree", key: "d", color: "#C2362B", fill: "#F5264F", tilt: 7,
+    shape: "M25.7 13.3 42 29.6 58.3 13.3Q60.5 11.2 62.7 13.3L70.7 21.3Q72.8 23.5 70.7 25.7L54.4 42 70.7 58.3Q72.8 60.5 70.7 62.7L62.7 70.7Q60.5 72.8 58.3 70.7L42 54.4 25.7 70.7Q23.5 72.8 21.3 70.7L13.3 62.7Q11.2 60.5 13.3 58.3L29.6 42 13.3 25.7Q11.2 23.5 13.3 21.3L21.3 13.3Q23.5 11.2 25.7 13.3Z" },
+  love: { label: "Love it", key: "l", color: "#C83A62", fill: "#FF6FA5", tilt: -8,
+    shape: "M42 72C30 64 10.5 50 10.5 31.5C10.5 20.5 18.5 13 27.5 13C34 13 39 16.5 42 22C45 16.5 50 13 56.5 13C65.5 13 73.5 20.5 73.5 31.5C73.5 50 54 64 42 72Z", line: "M19 31Q19.5 22.5 27 21.5" },
+  star: { label: "Star", key: "s", color: "#9A6200", fill: "#FFD91F", tilt: 8,
+    shape: "M44.7 11.5 51.8 27.5 69 29.4Q73.5 30 70.2 33.2L57.5 44.8 61 61.8Q61.8 66.2 57.8 64L42 55.3 26.2 64Q22.2 66.2 23 61.8L26.5 44.8 13.8 33.2Q10.5 30 15 29.4L32.2 27.5 39.3 11.5Q42 7.5 44.7 11.5Z", line: "M39 33 36.5 38M45 33 47.5 38" },
+  question: { label: "Explain this", key: "e", color: "#4C75C6", fill: "#2E9BFF", tilt: -7,
+    shape: "M20 29A22 22 0 1 1 55.5 46.2Q49.5 50.5 49.5 54.5Q49.5 57.5 46.5 57.5H37.5Q34.5 57.5 34.5 54.5C34.5 43 48.5 40 48.5 29A6.5 6.5 0 0 0 35.5 29Q35.5 32.5 32 32.5H23.5Q20 32.5 20 29ZM50 69A8 8 0 1 1 34 69A8 8 0 1 1 50 69Z" },
+  idea: { label: "Idea", key: "i", color: "#7954CB", fill: "#FFE14A", tilt: 6,
+    shape: "M31 54C31 46 18.5 43 18.5 29.5A23.5 23.5 0 0 1 65.5 29.5C65.5 43 53 46 53 54V65Q53 74 42 74Q31 74 31 65Z", line: "M31 55H53M31 64H53M36 54V38L42 43 48 38V54" },
+  flag: { label: "Flag", key: "f", color: "#BA5422", fill: "#FF8A2B", tilt: 5,
+    shape: "M16 15.5A5 5 0 0 1 26 14.5C40 7 50 23 67.5 14.5Q70.5 13.2 70.5 16.5V45.5Q70.5 48 68 49.3C50 57.5 40 42 26 49.5V71A5 5 0 0 1 16 71Z", line: "M26 14.5V49.5" },
+  "plus-one": { label: "Plus one", key: "8", color: "#197D91", fill: "#1CC8C8", tilt: -6,
+    shape: "M19.5 27.5H29.5V37.5H39.5V47.5H29.5V57.5H19.5V47.5H9.5V37.5H19.5ZM48 24.5 60 15.5Q62 14 64.5 14H68Q71 14 71 17V67Q71 70 68 70H60Q57 70 57 67V34L52.5 37Q50 38.5 48.5 36L46.5 28.5Q45.8 26 48 24.5Z" },
+  rocket: { label: "Rocket", key: "r", color: "#626D84", fill: "#C99BFF", tilt: 32,
+    shape: "M42 7C54 16 58.5 28 57 42L67 52.5Q69 54.5 69 57V63.5Q69 66.5 66 65L54 59.5H50L42 76 34 59.5H30L18 65Q15 66.5 15 63.5V57Q15 54.5 17 52.5L27 42C25.5 28 30 16 42 7Z", line: "M27 42Q27.5 52 30 59.5H54Q56.5 52 57 42M49 32A7 7 0 1 1 35 32A7 7 0 1 1 49 32Z", solid: "M37 59.5H47L42 69Z" },
 });
 
 // The tray offers these three; files keep and draw every kind above.
@@ -26,7 +36,6 @@ export const STICKY_SIZE = 184;
 export const STICKY_PADDING = 16;
 export const STICKER_SIZE = 42;
 export const STICKY_GAP = 16;
-export const STICKER_SHADOW = "0 1px 1px #00000038,0 4px 6px -1px #00000038,0 9px 16px -4px #00000047";
 export const isStickyColor = (key) => typeof key === "string" && Object.hasOwn(STICKY_COLORS, key);
 export const isStickerKind = (key) => typeof key === "string" && Object.hasOwn(STICKERS, key);
 export const isTextLayer = (type) => type === "text" || type === "sticky";
@@ -55,35 +64,33 @@ export function stickerData(node) {
     x: Number.isFinite(node.x) ? node.x : 0, y: Number.isFinite(node.y) ? node.y : 0 };
 }
 
-const mix = (hex, to, amount) => "#" + [1, 3, 5].map((i) => {
-  const from = parseInt(hex.slice(i, i + 2), 16), end = parseInt(to.slice(i, i + 2), 16);
-  return Math.round(from + (end - from) * amount).toString(16).padStart(2, "0");
-}).join("").toUpperCase();
-// Bold marks read from across the canvas; the detailed drawings keep a line that leaves their shape open.
-const STICKER_STROKE = { agree: 4.4, disagree: 4.4, question: 3.7, "plus-one": 3.2 };
+const STICKER_INK = "#35093F";
+// Ink specks that thicken toward the lower right, the same on every sticker. A fixed seed keeps exports identical.
+const STICKER_GRAIN = (() => {
+  let seed = 7, out = "";
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2600; i++) {
+    const x = 8 + next() * 68, y = 8 + next() * 68, depth = (x * 0.55 + y * 0.45 - 40) / 32;
+    if (next() < depth ** 1.6 && depth > 0) out += `M${x.toFixed(1)} ${y.toFixed(1)}h0`;
+  }
+  return out;
+})();
 
 /**
- * A sticker as one SVG: a white die-cut edge, a domed glossy face and a raised mark. The canvas, shares and exports all
- * draw this. `uid` names this copy's gradients: each copy on a page needs its own, as gradients in a hidden copy may not paint.
+ * A sticker as one SVG: a die-cut edge in the sticker's colour, a dark outline and grain shading. The canvas, shares and
+ * exports all draw this. `uid` names this copy's clip path: each copy on a page needs its own, as one in a hidden copy may not paint.
  */
 export function stickerArt(kind, size = STICKER_SIZE, uid = "art") {
-  const key = isStickerKind(kind) ? kind : "agree", { color, path } = STICKERS[key];
+  const key = isStickerKind(kind) ? kind : "agree", { fill, tilt, shape, line, solid } = STICKERS[key];
   const id = "st-" + String(uid).replace(/[^\w-]/g, "_") + "-" + key;
-  const deep = mix(color, "#000000", 0.42), stroke = STICKER_STROKE[key] ?? 2.5;
-  const stop = (at, paint, alpha) => `<stop offset="${at}" stop-color="${paint}"${alpha === undefined ? "" : ` stop-opacity="${alpha}"`}/>`;
-  const down = (name, stops) => `<linearGradient id="${id}-${name}" x1="0" y1="0" x2="0" y2="1">${stops}</linearGradient>`;
-  const mark = (dy, paint) => `<path d="${path}" transform="translate(0 ${dy})" stroke="${paint}"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 84 84" data-kind="${key}" fill="none"><defs>`
-    + down("rim", stop(0, "#FFFFFF") + stop(0.6, "#FAFAFC") + stop(1, "#CFCFD8"))
-    + `<radialGradient id="${id}-face" cx="0.4" cy="0.22" r="0.85">${stop(0, mix(color, "#FFFFFF", 0.42)) + stop(0.45, color) + stop(1, deep)}</radialGradient>`
-    + `<radialGradient id="${id}-glow" cx="0.5" cy="1" r="0.5">${stop(0, mix(color, "#FFFFFF", 0.6), 0.6) + stop(1, color, 0)}</radialGradient>`
-    + down("gloss", stop(0, "#FFFFFF", 0.72) + stop(1, "#FFFFFF", 0.04))
-    + `<linearGradient id="${id}-mark" gradientUnits="userSpaceOnUse" x1="0" y1="3" x2="0" y2="21">${stop(0, "#FFFFFF") + stop(0.55, "#FFFFFF") + stop(1, mix(color, "#FFFFFF", 0.78))}</linearGradient></defs>`
-    + `<circle cx="42" cy="42" r="42" fill="url(#${id}-rim)"/><circle cx="42" cy="42" r="36.5" fill="${deep}"/>`
-    + `<circle cx="42" cy="41.2" r="35.7" fill="url(#${id}-face)"/><circle cx="42" cy="41.2" r="35.7" fill="url(#${id}-glow)"/>`
-    + `<ellipse cx="42" cy="21.5" rx="25" ry="14" fill="url(#${id}-gloss)"/>`
-    + `<g transform="translate(18 17.5) scale(2)" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">`
-    + mark(2, deep) + mark(1.4, deep) + mark(0.8, deep) + mark(0, `url(#${id}-mark)`) + "</g></svg>";
+  const edge = `d="${shape}" stroke-width="13"`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 84 84" overflow="visible" data-kind="${key}" fill="none" stroke-linecap="round" stroke-linejoin="round">`
+    + `<defs><clipPath id="${id}"><path d="${shape}"/></clipPath></defs>`
+    + `<g transform="translate(0 2.4)" opacity="0.2"><path transform="rotate(${tilt} 42 42)" ${edge} fill="#000000" stroke="#000000"/></g>`
+    + `<g transform="rotate(${tilt} 42 42)"><path ${edge} fill="${fill}" stroke="${fill}"/>`
+    + `<path d="${STICKER_GRAIN}" clip-path="url(#${id})" stroke="${STICKER_INK}" stroke-width="0.9"/>`
+    + (solid ? `<path d="${solid}" fill="${STICKER_INK}"/>` : "")
+    + `<path d="${shape}${line ?? ""}" stroke="${STICKER_INK}" stroke-width="3"/></g></svg>`;
 }
 
 export function stickyText(node) {

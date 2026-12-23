@@ -1,6 +1,6 @@
 import { drawRect } from "./draw-logic.js";
 import { BADGE, SPARK, sparkAt, visibleArea } from "./spark-logic.js";
-import { STICKY_COLORS, STICKY_SIZE, STICKY_GAP, STICKERS, TRAY_STICKERS, STICKER_SHADOW, STICKER_SIZE, stickerArt,
+import { STICKY_COLORS, STICKY_SIZE, STICKY_GAP, STICKERS, TRAY_STICKERS, STICKER_SIZE, stickerArt,
   isStickyColor, isStickerKind, stickyOwner, whiteboardPerson, WHITEBOARD_PAINT } from "./whiteboard-model.js";
 
 const field = "input,textarea,select,[contenteditable]";
@@ -32,7 +32,6 @@ function start(host) {
   const { view } = host;
   const layer = el("div", "whiteboard-layer");
   layer.style.setProperty("--wb-seal-size", STICKER_SIZE + "px");
-  layer.style.setProperty("--wb-seal-shadow", STICKER_SHADOW);
   for (const [key, paint] of Object.entries(WHITEBOARD_PAINT)) layer.style.setProperty("--wb-" + key, paint);
   view.append(layer);
   function updateInsets() {

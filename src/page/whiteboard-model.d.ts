@@ -2,7 +2,7 @@ import type { DocNode } from "../../cloud/core/schema.ts";
 
 export type WhiteboardPerson = { name: string; id: string };
 export type StickerAnchor = { layer: string; x: number; y: number };
-export type StickerArt = { label: string; key: string; color: string; path: string };
+export type StickerArt = { label: string; key: string; color: string; fill: string; tilt: number; shape: string; line?: string; solid?: string };
 export type Sticker = { id: string; kind: string; on: StickerAnchor; by: WhiteboardPerson | null; locked: boolean; x: number; y: number; parent?: string; missingTarget?: boolean };
 export const STICKY_COLORS: Readonly<Record<string, string>>;
 export const STICKERS: Readonly<Record<string, StickerArt>>;
@@ -12,7 +12,6 @@ export const STICKY_SIZE: number;
 export const STICKY_PADDING: number;
 export const STICKER_SIZE: number;
 export const STICKY_GAP: number;
-export const STICKER_SHADOW: string;
 export function isStickyColor(key: unknown): key is string;
 export function isStickerKind(key: unknown): key is string;
 export function isTextLayer(type: unknown): boolean;
