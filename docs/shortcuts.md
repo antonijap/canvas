@@ -5,6 +5,8 @@ The same keys work in Canvas.app and the browser version. Settings > Shortcuts s
 | Keys | Action |
 |---|---|
 | Space + drag | Pan |
+| V or Escape | Put the sticker tool away; it stays on after each sticker |
+| Space (tap) | Play or stop the board's motion |
 | Cmd + scroll, pinch | Zoom |
 | Cmd + `+` / Cmd + `-` | Zoom in / out |
 | Shift + `+` / Shift + `-` | Zoom 2x about the middle of the view |

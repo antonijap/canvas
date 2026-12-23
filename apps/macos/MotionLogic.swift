@@ -7,7 +7,7 @@ struct MotionAnimation: Identifiable {
 
     private static func title(_ value: String) -> String {
         switch value {
-        case "boardHover": "Board hover"
+        case "boardHover": "On play"
         case "translateX": "Move X"
         case "translateY": "Move Y"
         case "scaleX": "Scale X"

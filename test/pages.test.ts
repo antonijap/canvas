@@ -362,3 +362,17 @@ describe("hunt-1 #9 (Codex follow-up)", () => {
     fs.unwatchFile(p3);
   });
 });
+
+test("a board plays when anything in it moves, its components included", () => {
+  const motion = [{ id: "m", on: "boardHover", tracks: [{ prop: "opacity", to: 0, duration: 100 }] }];
+  const board = (id: string, children: object[]) => ({ id, type: "frame", x: 0, y: 0, width: 10, height: 10, children });
+  const metas = boardsOf({ version: "2.21", children: [
+    board("moves", [{ id: "a", type: "rectangle", motion }]),
+    board("still", [{ id: "b", type: "rectangle", motion: [] }]),
+    board("hidden", [{ id: "c", type: "frame", enabled: false, children: [{ id: "d", type: "rectangle", motion }] }]),
+    { ...board("part", [{ id: "e", type: "rectangle", motion }]), reusable: true },
+    { ...board("outer", [{ id: "f", type: "ref", ref: "part" }]), reusable: true },
+    board("uses", [{ id: "g", type: "ref", ref: "outer" }]),
+  ] } as any);
+  assert.deepEqual(metas.filter((m) => m.plays).map((m) => m.id), ["moves", "part", "outer", "uses"]);
+});

@@ -53,7 +53,7 @@ struct AppSettings: Equatable {
     var openView = OpenView.restore
     var scrollZooms = false
     var boardLabels = true
-    var playHoverMotion = true
+    var playHoverMotion = false
     /// The name on the comments made here (Settings > General). Starts as the Mac's full user name; empty: the server says "Me".
     var commentName = ""
     var showWhiteboardName = true
@@ -93,7 +93,8 @@ struct AppSettings: Equatable {
         let has = { (name: String) in d.object(forKey: k(name)) != nil }
         if let v = d.string(forKey: k("openView")).flatMap(OpenView.init) { s.openView = v }
         if has("scrollZooms") { s.scrollZooms = d.bool(forKey: k("scrollZooms")) }
-        if has("playHoverMotion") { s.playHoverMotion = d.bool(forKey: k("playHoverMotion")) }
+        // Its own key: this used to be on for everyone and saved as "playHoverMotion". Space and the play button play motion now.
+        if has("motionOnHover") { s.playHoverMotion = d.bool(forKey: k("motionOnHover")) }
         if has("boardLabels") { s.boardLabels = d.bool(forKey: k("boardLabels")) }
         s.commentName = d.string(forKey: k("commentName")) ?? NSFullUserName()
         if has("showWhiteboardName") { s.showWhiteboardName = d.bool(forKey: k("showWhiteboardName")) }
@@ -121,7 +122,7 @@ struct AppSettings: Equatable {
         let k = { (name: String) in AppSettings.prefix + name }
         d.set(openView.rawValue, forKey: k("openView"))
         d.set(scrollZooms, forKey: k("scrollZooms"))
-        d.set(playHoverMotion, forKey: k("playHoverMotion"))
+        d.set(playHoverMotion, forKey: k("motionOnHover"))
         d.set(boardLabels, forKey: k("boardLabels"))
         d.set(commentName, forKey: k("commentName"))
         d.set(showWhiteboardName, forKey: k("showWhiteboardName"))

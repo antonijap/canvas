@@ -281,37 +281,10 @@ DispatchQueue.global(qos: .userInitiated).async {
   }
 }
 
-/// CSS variables with each sticker kind's SF Symbol as a PNG mask, set on the page's root.
-func stickerSymbolsScript() -> String {
-  let symbols = ["agree": "checkmark", "disagree": "xmark", "question": "questionmark", "love": "heart.fill",
-                 "star": "star.fill", "idea": "lightbulb.fill", "flag": "flag.fill", "plus-one": "plus"]
-  var vars: [String] = []
-  for (kind, name) in symbols.sorted(by: { $0.key < $1.key }) {
-    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 64, weight: .bold)) else { continue }
-    let side = 96
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
-                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    // About the share of the seal the drawn paths cover (a little more, as SF glyphs are lighter).
-    let s = symbol.size, k = CGFloat(side) * 0.8 / max(s.width, s.height)
-    let w = s.width * k, h = s.height * k
-    symbol.draw(in: NSRect(x: (CGFloat(side) - w) / 2, y: (CGFloat(side) - h) / 2, width: w, height: h))
-    NSGraphicsContext.restoreGraphicsState()
-    guard let png = rep.representation(using: .png, properties: [:]) else { continue }
-    vars.append("--sf-sticker-\(kind):url(data:image/png;base64,\(png.base64EncodedString()))")
-  }
-  guard !vars.isEmpty else { return "" }
-  return "(() => { const r = document.documentElement; r.style.cssText += \(JSONText.string(vars.joined(separator: ";"))); r.dataset.sfSymbols = ''; })();"
-}
-
 let config = WKWebViewConfiguration()
 config.websiteDataStore = .default() // the camera position per file lives in localStorage
 // Board motion plays its sounds on hover (src/page/sound.js), without a click first.
 config.mediaTypesRequiringUserActionForPlayback = []
-// Sticker seals draw SF Symbols in the app (src/page/whiteboard.css); shares and exports keep their drawn paths.
-config.userContentController.addUserScript(WKUserScript(source: stickerSymbolsScript(), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 
 let model = CanvasModel(configuration: config, base: base)
 // Updates: the release manifest at launch and every 6 hours, release builds only (Updater.swift).

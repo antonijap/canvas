@@ -1704,7 +1704,7 @@ addEventListener("keydown", (e) => {
 // Settings the app owns (Canvas > Settings, apps/macos/SettingsLogic.swift): the shell sends them as {cmd: "prefs"}
 // (with the snapping ones, whenever the page says snapHello) and the page keeps a copy, so the next load starts with
 // them. A browser has the defaults.
-const PREF_DEFAULTS = { whiteboardName: ${JSON.stringify(cleanName(process.env.CANVAS_COMMENT_NAME)).replace(/</g, "\\u003c")}, boardLabels: true, openView: "restore", scrollZooms: false, playHoverMotion: true, agentCursor: true, agentCursorSpeed: 1, snapshotMB: 200 };
+const PREF_DEFAULTS = { whiteboardName: ${JSON.stringify(cleanName(process.env.CANVAS_COMMENT_NAME)).replace(/</g, "\\u003c")}, boardLabels: true, openView: "restore", scrollZooms: false, playHoverMotion: false, agentCursor: true, agentCursorSpeed: 1, snapshotMB: 200 };
 let prefs = Object.assign({}, PREF_DEFAULTS, native ? store.get("canvas:prefs") || {} : {});
 document.documentElement.classList.toggle("no-labels", !prefs.boardLabels);
 function setPrefs(p) {
@@ -1961,7 +1961,8 @@ function placeLabels() {
     lb.want = (!b.meta.type || b.meta.type === "frame") && sw >= (lb.shown || b === selBoard ? LABEL_HIDE_W : LABEL_MIN_W) && sx < VW && sx + sw > 0 && sy > 0 && ly < VH;
     if (!lb.want) continue;
     if (!lb.tw) lb.tw = labelWidth(b.meta.name) + (lb.cmp ? CMP_ICON : 0);
-    lb.r = { x: sx, y: ly, w: Math.min(lb.tw, Math.floor(sw)) };
+    // A board with motion keeps room for its play button at the right end of the title row (/page/motion.js).
+    lb.r = { x: sx, y: ly, w: Math.min(lb.tw, Math.max(0, Math.floor(sw) - (b.meta.plays && sw >= 48 ? 26 : 0))) };
     cand.push(b);
   }
   cand.sort(labelPrio);
@@ -2396,7 +2397,7 @@ function putBox(box, w) {
 }
 function placeHoverBox() {
   const board = hovId && (boards.has(hovId) ? hovId : ev?.boardOf(hovId));
-  const suppressed = host.motion?.canHover(board) && (board === hovBody || board === host.motion.outlineBoard);
+  const suppressed = !!board && (board === host.motion?.outlineBoard || (board === hovBody && host.motion?.canHover(board)));
   putBox(hovBox, suppressed ? null : hovWorld);
 }
 function placeOverlays() {
@@ -2571,6 +2572,7 @@ function setDoc(d) {
     }
     if (b.idx !== idx) { b.idx = idx; reordered = true; }
     if (b.meta.x !== meta.x || b.meta.y !== meta.y) labelsVer++;
+    if (b.meta.plays !== meta.plays) labelsVer++;
     b.meta = meta;
     if (!b.measured) setBoardSize(b, meta.width || 400, meta.height || 400);
     if (b.lbl.el.textContent !== (meta.name || "")) { b.lbl.el.textContent = meta.name || ""; b.lbl.tw = 0; labelsVer++; }
@@ -4182,7 +4184,7 @@ addEventListener("keydown", (e) => {
   if (e.code === "Space" && !e.metaKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
     // Hand mode: Space held means drag pans and nothing is picked.
-    if (!space) { space = true; view.classList.add("hand"); clearHover(); }
+    if (!space) { space = true; spaceTap = performance.now(); view.classList.add("hand"); clearHover(); }
     return;
   }
   // Undo/redo of the document (text fields returned above and keep their own). In the app the Edit menu owns
@@ -4240,8 +4242,13 @@ function fitAll(o) {
   if (x0 === Infinity) return;
   fitRect({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, 70, 1, o);
 }
+// Space let go quickly with nothing done in between is a tap: it plays the board's motion (/page/motion.js).
+const SPACE_TAP_MS = 350;
+let spaceTap = 0;
+for (const type of ["pointerdown", "wheel", "paste", "blur"]) addEventListener(type, () => { spaceTap = 0; }, { capture: true, passive: true });
+addEventListener("keydown", (e) => { if (e.code !== "Space") spaceTap = 0; }, true);
 const endHand = () => { if (!space) return; space = false; view.classList.remove("hand"); queueHover(); };
-addEventListener("keyup", (e) => { if (e.code === "Space") { if (space || spaceKept) e.preventDefault(); setKeepParent(false); spaceKept = false; endHand(); } });
+addEventListener("keyup", (e) => { if (e.code === "Space") { if (space || spaceKept) e.preventDefault(); setKeepParent(false); spaceKept = false; const tap = space && spaceTap && performance.now() - spaceTap < SPACE_TAP_MS; spaceTap = 0; endHand(); if (tap) host.emit("spaceTap"); } });
 addEventListener("blur", () => { setKeepParent(false); spaceKept = false; endHand(); });
 document.getElementById("fit").onclick = () => fitSelectionOrPage();
 document.getElementById("z100").onclick = () => { endTween(true); const cx = view.clientWidth / 2, cy = view.clientHeight / 2; cam = { z: 1, x: cx - (cx - cam.x) / cam.z, y: cy - (cy - cam.y) / cam.z }; applyCam(); };

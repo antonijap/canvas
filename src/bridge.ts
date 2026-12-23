@@ -183,7 +183,7 @@ const SHELL_OPS = new Set(["tabs", "open", "close", "theme.get", "theme.set", "s
  * refuses them, and the normal app has no code for them.
  */
 export const isQaOp = (op: string, env: NodeJS.ProcessEnv = process.env): boolean => env.CANVAS_QA === "1" && /^qa\.[a-z]+$/.test(op);
-const PAGE_OPS = new Set(["select", "deselect", "fit", "zoom", "pan", "highlight", "clear_highlights", "measure", "navigate", "toast_fallback", "gloss", "freeze", "thaw", "page", "shader_frame", "video_frame"]);
+const PAGE_OPS = new Set(["select", "deselect", "fit", "zoom", "pan", "motion", "highlight", "clear_highlights", "measure", "navigate", "toast_fallback", "gloss", "freeze", "thaw", "page", "shader_frame", "video_frame"]);
 
 const str = (v: unknown, name: string, max = 500): string => {
   if (typeof v !== "string" || !v || v.length > max) throw new BridgeError("invalid", `${name} must be a non-empty string of at most ${max} characters`);
@@ -246,6 +246,7 @@ function cleanArgs(op: string, a: Json): Json {
       padding: opt(a.padding, (x) => num(x, "padding", 0, 500)) ?? 70,
       maxZoomPercent: opt(a.maxZoomPercent, (x) => num(x, "maxZoomPercent", 2, 800)) ?? 400,
     };
+    case "motion": return { id: str(a.id, "id", 200), stop: a.stop === true };
     case "zoom": {
       const anchor = a.anchor;
       return {

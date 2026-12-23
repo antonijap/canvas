@@ -10,7 +10,7 @@ struct MotionLogicTests {
             ["prop": "scale", "ease": [0.1, 0.2, 0.3, 0.4]],
         ]]
         let motion = MotionAnimation(value)
-        precondition(motion?.id == "hover" && motion?.trigger == "Board hover")
+        precondition(motion?.id == "hover" && motion?.trigger == "On play")
         precondition(motion?.tracks == [
             "Move X, 180 ms, Ease out", "Opacity, 420 ms, Spring", "Rotate, Until settled, Spring", "Scale, 300 ms, Cubic bezier",
         ])

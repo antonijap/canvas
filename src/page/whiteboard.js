@@ -1,6 +1,6 @@
 import { drawRect } from "./draw-logic.js";
 import { BADGE, SPARK, sparkAt, visibleArea } from "./spark-logic.js";
-import { STICKY_COLORS, STICKY_SIZE, STICKY_GAP, STICKERS, TRAY_STICKERS, STICKER_SIZE, STICKER_MIN_ICON, stackStickers, stickerGlyph,
+import { STICKY_COLORS, STICKY_SIZE, STICKY_GAP, STICKERS, TRAY_STICKERS, STICKER_SHADOW, STICKER_SIZE, stickerArt,
   isStickyColor, isStickerKind, stickyOwner, whiteboardPerson, WHITEBOARD_PAINT } from "./whiteboard-model.js";
 
 const field = "input,textarea,select,[contenteditable]";
@@ -32,6 +32,7 @@ function start(host) {
   const { view } = host;
   const layer = el("div", "whiteboard-layer");
   layer.style.setProperty("--wb-seal-size", STICKER_SIZE + "px");
+  layer.style.setProperty("--wb-seal-shadow", STICKER_SHADOW);
   for (const [key, paint] of Object.entries(WHITEBOARD_PAINT)) layer.style.setProperty("--wb-" + key, paint);
   view.append(layer);
   function updateInsets() {
@@ -59,7 +60,6 @@ function start(host) {
   tray.dataset.whiteboardUi = "";
   tray.setAttribute("role", "group");
   tray.setAttribute("aria-label", "Stickers");
-  tray.style.setProperty("--wb-glyph-ratio", STICKER_MIN_ICON / STICKER_SIZE);
   tray.hidden = true;
   const controls = el("div", "whiteboard-panel sticky-controls");
   controls.dataset.stickyControls = "";
@@ -76,7 +76,7 @@ function start(host) {
   let color = get("color"), kind = get("sticker");
   if (!isStickyColor(color)) color = "yellow";
   if (!TRAY_STICKERS.includes(kind)) kind = "agree";
-  let byId = new Map(), stacks = new Map(), rendered = new Map();
+  let byId = new Map(), rendered = new Map();
   let open = null, pinned = false, popTimer = 0;
   let parentId = null;
 
@@ -115,8 +115,7 @@ function start(host) {
     kind = kindKey;
     remember("sticker", kind);
     mark(choices, kind, "kind");
-    stickerGhost.style.setProperty("--wb-sticker", STICKERS[kind].color);
-    stickerGhost.innerHTML = stickerGlyph(kind);
+    stickerGhost.innerHTML = stickerArt(kind, STICKER_SIZE, "ghost");
     preview();
   }
   const choices = TRAY_STICKERS.map((key) => [key, STICKERS[key]]).map(([key, art], index) => {
@@ -127,8 +126,7 @@ function start(host) {
     b.dataset.stickerKey = number;
     b.setAttribute("aria-keyshortcuts", shortcut === number ? number : number + " " + shortcut);
     const seal = el("span", "sticker-seal");
-    seal.style.setProperty("--wb-sticker", art.color);
-    seal.innerHTML = stickerGlyph(key, 40);
+    seal.innerHTML = stickerArt(key, STICKER_SIZE, "tray");
     const tip = el("span", "sticker-choice-tip", art.label);
     tip.setAttribute("aria-hidden", "true");
     tip.append(el("kbd", "whiteboard-key", shortcut));
@@ -158,7 +156,8 @@ function start(host) {
   function add(node, parent, place = scope()) {
     const writing = request("/api/structure", { page: place.page, op: "add", nodes: [node], place: { parent }, allowOverlap: true })
       .then((data) => {
-        if (!current(place)) return;
+        // A placed sticker is not selected: the tool stays on, ready for the next one.
+        if (node.type === "sticker" || !current(place)) return;
         host.setSelection(data.select);
         if (node.type === "sticky") {
           pendingEdit = { id: data.select[0], ...scope() };
@@ -381,7 +380,6 @@ function start(host) {
     add({ type: "sticker", name: art.label, kind, x: p.x - (pr?.x ?? 0) - STICKER_SIZE / 2, y: p.y - (pr?.y ?? 0) - STICKER_SIZE / 2, layoutPosition: "absolute",
       on: { layer: id, x: round(clamp((p.x - rect.x) / rect.w, 0, 1)), y: round(clamp((p.y - rect.y) / rect.h, 0, 1)) },
       ...(me ? { by: me } : {}) }, parent);
-    reset();
   }
 
   function positionOf(sticker) {
@@ -419,21 +417,17 @@ function start(host) {
     clearTimeout(popTimer);
     if (!pinned) popTimer = setTimeout(closePopover, 100);
   }
-  function showPopover(key) {
+  function showPopover(id) {
     clearTimeout(popTimer);
-    const group = stacks.get(key);
-    if (!group) return;
+    const sticker = byId.get(id);
+    if (!sticker) return;
     rendered.get(open)?.setAttribute("aria-expanded", "false");
-    open = key;
-    rendered.get(key)?.setAttribute("aria-expanded", "true");
-    const title = el("div", "sticker-popover-title", STICKERS[group[0].kind].label + " · " + group.length);
-    const list = group.map((sticker) => {
-      const row = el("div", "sticker-by");
-      const name = sticker.by?.name ?? "Anonymous";
-      row.append(el("span", "sticker-avatar", sticker.by ? Array.from(name)[0].toUpperCase() : ""), el("span", "", name));
-      return row;
-    });
-    popover.replaceChildren(title, ...list);
+    open = id;
+    rendered.get(id)?.setAttribute("aria-expanded", "true");
+    const row = el("div", "sticker-by");
+    const name = sticker.by?.name ?? "Anonymous";
+    row.append(el("span", "sticker-avatar", sticker.by ? Array.from(name)[0].toUpperCase() : ""), el("span", "", name));
+    popover.replaceChildren(el("div", "sticker-popover-title", STICKERS[sticker.kind].label), row);
     popover.hidden = false;
     positionSeals();
   }
@@ -443,65 +437,50 @@ function start(host) {
   function syncSeals(d) {
     const all = d?.boards?.flatMap((board) => board.stickers ?? []) ?? [];
     if (!all.length && !byId.size) return;
-    stacks = stackStickers(all);
     held.clear();
-    byId = new Map([...stacks.values()].flatMap((group) => group.map((s) => [s.id, group[0]])));
-    for (const [key, b] of rendered) if (!stacks.has(key)) { b.remove(); rendered.delete(key); }
-    for (const [key, group] of stacks) {
-      const [first] = group;
-      const art = STICKERS[first.kind];
-      let b = rendered.get(key);
-      const title = art.label + (group.length > 1 ? " (" + group.length + ")" : "");
-      if (!b) {
-        b = button(title, "sticker-seal sticker-placed", () => {
-          if (sealDragged) { sealDragged = false; return; }
-          if (tool || host.votes?.active()) return;
-          const items = stacks.get(key);
-          if (!items) return;
-          const pick = [...items].reverse().find((item) => !item.locked);
-          if (pick) host.selectId(pick.id);
-          if (open === key && pinned) closePopover();
-          else { pinned = true; showPopover(key); }
-        });
-        b.dataset.stickerSeal = "";
-        b.dataset.whiteboardUi = "";
-        b.setAttribute("aria-expanded", "false");
-        b.style.setProperty("--wb-sticker", art.color);
-        b.innerHTML = stickerGlyph(first.kind);
-        b.addEventListener("pointerenter", () => { if (!tool && !host.votes?.active() && (!pinned || open === key)) showPopover(key); });
-        b.addEventListener("pointerleave", laterClose);
-        b.addEventListener("pointerdown", (e) => sealDown(e, key, b));
-        b.addEventListener("pointermove", sealMove);
-        b.addEventListener("pointerup", sealUp);
-        b.addEventListener("pointercancel", () => { if (sealDrag) { sealDrag = null; positionSeals(); } });
-        b.addEventListener("focus", () => { if (!tool && !pinned) showPopover(key); });
-        b.addEventListener("blur", laterClose);
-        rendered.set(key, b);
-        sealLayer.append(b);
-      }
-      b.dataset.stickerLayer = first.id;
-      b.title = title;
-      b.setAttribute("aria-label", title);
-      let count = b.querySelector("[data-sticker-count]");
-      if (group.length > 1) {
-        if (!count) { count = el("span", "sticker-count"); count.dataset.stickerCount = ""; b.append(count); }
-        count.textContent = String(group.length);
-      } else count?.remove();
+    byId = new Map(all.map((sticker) => [sticker.id, sticker]));
+    for (const [id, b] of rendered) if (byId.get(id)?.kind !== b.dataset.kind) { b.remove(); rendered.delete(id); }
+    for (const [id, sticker] of byId) {
+      if (rendered.has(id)) continue;
+      const b = button(STICKERS[sticker.kind].label, "sticker-seal sticker-placed", () => {
+        if (sealDragged) { sealDragged = false; return; }
+        if (tool || host.votes?.active()) return;
+        const item = byId.get(id);
+        if (!item) return;
+        if (!item.locked) host.selectId(id);
+        if (open === id && pinned) closePopover();
+        else { pinned = true; showPopover(id); }
+      });
+      b.dataset.stickerSeal = "";
+      b.dataset.stickerLayer = id;
+      b.dataset.kind = sticker.kind;
+      b.dataset.whiteboardUi = "";
+      b.setAttribute("aria-expanded", "false");
+      b.innerHTML = stickerArt(sticker.kind, STICKER_SIZE, id);
+      b.addEventListener("pointerenter", () => { if (!tool && !host.votes?.active() && (!pinned || open === id)) showPopover(id); });
+      b.addEventListener("pointerleave", laterClose);
+      b.addEventListener("pointerdown", (e) => sealDown(e, id, b));
+      b.addEventListener("pointermove", sealMove);
+      b.addEventListener("pointerup", sealUp);
+      b.addEventListener("pointercancel", () => { if (sealDrag) { sealDrag = null; positionSeals(); } });
+      b.addEventListener("focus", () => { if (!tool && !pinned) showPopover(id); });
+      b.addEventListener("blur", laterClose);
+      rendered.set(id, b);
+      sealLayer.append(b);
     }
-    if (open && stacks.has(open)) showPopover(open);
+    if (open && byId.has(open)) showPopover(open);
     else if (open) closePopover();
     positionSeals();
   }
 
   // A seal moves like a layer: press and drag it, and it sticks where it is let go, on the layer under the pointer.
-  // Every unlocked sticker in its stack moves, in one write and one undo step.
   let sealDrag = null, sealDragged = false;
-  const held = new Map(); // stack key -> world point, shown until the file says where the stickers went
-  function sealDown(e, key, b) {
+  const held = new Map(); // sticker id -> world point, shown until the file says where the sticker went
+  function sealDown(e, id, b) {
     if (e.button !== 0 || tool || host.readOnly || host.hand || host.votes?.active()) return;
     e.stopPropagation();
     sealDragged = false;
-    sealDrag = { key, b, x: e.clientX, y: e.clientY, moved: false };
+    sealDrag = { id, b, x: e.clientX, y: e.clientY, moved: false };
     try { b.setPointerCapture(e.pointerId); } catch {}
   }
   function sealMove(e) {
@@ -525,8 +504,8 @@ function start(host) {
     sealLayer.style.display = popover.style.display = "none";
     const target = anchorTarget(e);
     [sealLayer.style.display, popover.style.display] = shown;
-    const items = (stacks.get(d.key) ?? []).filter((item) => !item.locked);
-    if (!target || !items.length) {
+    const item = byId.get(d.id);
+    if (!target || !item || item.locked) {
       if (!target) host.toast("Drop a sticker on a layer");
       positionSeals();
       return;
@@ -534,30 +513,25 @@ function start(host) {
     const { id, rect } = target;
     const p = world(local(e));
     const on = { layer: id, x: round(clamp((p.x - rect.x) / rect.w, 0, 1)), y: round(clamp((p.y - rect.y) / rect.h, 0, 1)) };
-    const each = {};
-    for (const item of items) {
-      const chain = host.chainOf(item.id);
-      const parent = chain.length > 1 ? chain[chain.length - 2] : null;
-      const pr = parent && host.worldRectOf(parent);
-      each[item.id] = { on, x: p.x - (pr?.x ?? 0) - STICKER_SIZE / 2, y: p.y - (pr?.y ?? 0) - STICKER_SIZE / 2 };
-    }
-    held.set(d.key, p);
+    const parent = host.chainOf(d.id).at(-2), pr = parent && host.worldRectOf(parent);
+    held.set(d.id, p);
     positionSeals();
-    const writing = request("/api/update", { ids: Object.keys(each), props: {}, each })
-      .catch((error) => { held.delete(d.key); positionSeals(); host.toast("Could not move the sticker. " + error.message); });
+    const props = { on, x: p.x - (pr?.x ?? 0) - STICKER_SIZE / 2, y: p.y - (pr?.y ?? 0) - STICKER_SIZE / 2 };
+    const writing = request("/api/update", { id: d.id, props })
+      .catch((error) => { held.delete(d.id); positionSeals(); host.toast("Could not move the sticker. " + error.message); });
     host.trackWrite(writing);
   }
 
   function positionSeals() {
     if (!host.cam || !rendered.size) return;
-    for (const [key, b] of rendered) {
-      if (sealDrag?.moved && sealDrag.key === key) continue;
-      const r = held.get(key) ?? positionOf(stacks.get(key)[0]);
+    for (const [id, b] of rendered) {
+      if (sealDrag?.moved && sealDrag.id === id) continue;
+      const r = held.get(id) ?? positionOf(byId.get(id));
       b.hidden = !r;
-      if (!r) { if (open === key) closePopover(); continue; }
+      if (!r) { if (open === id) closePopover(); continue; }
       const p = screen(r.x, r.y);
       at(b, p.x - STICKER_SIZE / 2, p.y - STICKER_SIZE / 2);
-      if (open === key) {
+      if (open === id) {
         const width = popover.offsetWidth, height = popover.offsetHeight;
         at(popover, clamp(p.x + 22, 4, Math.max(4, view.clientWidth - width - 4)), clamp(p.y - 16, 4, Math.max(4, view.clientHeight - height - 4)));
       }
@@ -569,6 +543,7 @@ function start(host) {
     const key = e.key.toLowerCase();
     if (host.votes?.capturing() && key !== "escape") return;
     if (key === "escape" && (tool || open)) { reset(); closePopover(); }
+    else if (key === "v" && !e.shiftKey && tool) reset();
     else if (key === "s" && e.shiftKey) activate("sticker");
     else if (tool === "sticker" && !e.shiftKey) {
       const choice = choices.find((b) => b.dataset.stickerKey === key || STICKERS[b.dataset.kind].key === key);
@@ -626,7 +601,9 @@ function start(host) {
   addEventListener("blur", () => { if (drag) reset(); });
 
   host.on("cmd", (c) => {
-    if (c.cmd === "draw" && (c.type === "sticky" || c.type === "sticker")) activate(c.type);
+    // The sticker tool stays on, so its toolbar button also puts it away.
+    if (c.cmd === "draw" && c.type === "sticker" && tool === "sticker") reset();
+    else if (c.cmd === "draw" && (c.type === "sticky" || c.type === "sticker")) activate(c.type);
     if (c.cmd === "cancelDraw") reset();
     if (c.cmd === "insets") { updateInsets(); requestAnimationFrame(preview); }
   });

@@ -144,6 +144,10 @@ if (host) {
     const target = seek?.board ?? desired;
     if (active && target && (active.board !== target || (preview && !active.preview))) stop();
     if (!active && target) start(target);
+    if (!active && preview && !seek && rejected) {
+      desired = null; preview = false;
+      host.toast?.("This board's motion can't play here");
+    }
     if (!active) return;
     if (seek) {
       if (!seek.dirty && active.phase === "seek") return;
@@ -261,6 +265,15 @@ if (host) {
       wake();
     },
     clearSeek() { if (seek) this.cancel(); },
+    /** The board playing now, from its play button, Space or the timeline. */
+    get playingBoard() { return host.timeline?.playing ? host.timeline.board : preview ? desired : active?.preview ? active.board : null; },
+    /** Play the board's motion once, or stop it. The open timeline plays it when it shows this board. */
+    toggle(board) {
+      if (host.timeline?.board === board) host.timeline.playPause();
+      else if (this.playingBoard === board) this.cancel();
+      else this.preview(board);
+      syncButtons();
+    },
     /** How the board's hover motion plays here: { mode, skipped, fallback }, or null when it is not drawn. */
     plan(board) {
       const ev = host.engineView, e = ev?.engine, source = ev?.motionSource(board);
@@ -296,6 +309,73 @@ if (host) {
     },
   };
   const cancel = () => host.motion.cancel();
+
+  // A play button at the right end of the title row of each board with motion. Space plays the same way.
+  const buttons = new Map(), layer = document.createElement("div");
+  layer.className = "motion-buttons";
+  host.view.append(layer);
+  const art = {
+    play: '<path d="M4 2.7c0-.7.7-1.1 1.3-.8l5 3.3c.5.4.5 1.2 0 1.6l-5 3.3c-.6.3-1.3-.1-1.3-.8z"/>',
+    stop: '<rect x="2.75" y="2.75" width="6.5" height="6.5" rx="1.4"/>',
+  };
+  function makeButton(id) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "motion-play";
+    el.dataset.board = id;
+    el.addEventListener("pointerdown", e => e.stopPropagation());
+    el.addEventListener("click", () => { el.blur(); host.motion.toggle(id); });
+    layer.append(el);
+    const item = { el, state: null, at: "" };
+    buttons.set(id, item);
+    return item;
+  }
+  function syncButtons() {
+    if (!host.cam) return;
+    const { x, y, z } = host.cam, w = host.view.clientWidth, h = host.view.clientHeight, playingNow = host.motion.playingBoard;
+    for (const [id, item] of buttons) if (!host.boards.get(id)?.meta.plays) { item.el.remove(); buttons.delete(id); }
+    if (!anyPlays) return;
+    for (const [id, b] of host.boards) {
+      if (!b.meta.plays) continue;
+      const right = (b.meta.x + b.w) * z + x, top = b.meta.y * z + y;
+      const show = !!host.engineView && !b.gone && Math.min(b.w, b.h) * z >= 48 && right > 0 && right - b.w * z < w && top > 0 && top < h + 24;
+      const item = buttons.get(id) ?? (show ? makeButton(id) : null);
+      if (!item) continue;
+      if (item.el.hidden === show) item.el.hidden = !show;
+      if (!show) continue;
+      const at = `translate(${Math.round(right - 20)}px,${Math.round(top - 24)}px)`;
+      if (item.at !== at) item.el.style.transform = item.at = at;
+      const state = playingNow === id ? "stop" : "play";
+      if (item.state === state) continue;
+      item.state = state;
+      item.el.innerHTML = `<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="currentColor">${art[state]}</svg>`;
+      item.el.title = state === "stop" ? "Stop motion" : "Play motion (Space)";
+      item.el.setAttribute("aria-label", item.el.title);
+    }
+  }
+  let anyPlays = false, pointer = null;
+  const readBoards = () => { anyPlays = !!host.doc?.boards.some(b => b.plays); syncButtons(); };
+  host.on("document", readBoards);
+  for (const event of ["motionSprites", "motionState", "render", "page"]) host.on(event, () => syncButtons());
+  host.beforeFrame(syncButtons);
+  readBoards();
+  host.view.addEventListener("pointermove", e => { pointer = { x: e.clientX, y: e.clientY }; });
+  host.view.addEventListener("pointerleave", () => { pointer = null; });
+
+  /** What Space plays: the open timeline, what plays already, the selection's board, the one under the pointer, or the only one in view. */
+  function spaceBoard() {
+    if (host.timeline?.board) return host.timeline.board;
+    if (host.motion.playingBoard) return host.motion.playingBoard;
+    const ev = host.engineView, plays = id => !!id && !!host.boards.get(id)?.meta.plays;
+    if (!ev) return null;
+    const picked = host.selection().map(id => host.boards.has(id) ? id : ev.boardOf(id)).find(plays);
+    if (picked) return picked;
+    const under = pointer && (host.titleAt(pointer.x, pointer.y) ?? ev.engine.boardAt?.(pointer.x - host.viewBox.l, pointer.y - host.viewBox.t));
+    if (plays(under)) return under;
+    const shown = [...buttons].filter(([, item]) => !item.el.hidden);
+    return shown.length === 1 ? shown[0][0] : null;
+  }
+  host.on("spaceTap", () => { const board = spaceBoard(); if (board) host.motion.toggle(board); });
   for (const event of ["page", "tab"]) host.on(event, cancel);
   host.on("prefs", p => { if (!p.playHoverMotion) cancel(); });
   host.on("cmd", c => { if (c.cmd === "motionPreview") host.motion.preview(c.id); });
@@ -303,7 +383,7 @@ if (host) {
   reduce.addEventListener("change", () => {
     if (active) wake();
   });
-  host.view.addEventListener("pointerdown", cancel, true);
+  host.view.addEventListener("pointerdown", e => { if (!e.target.closest?.(".motion-play")) cancel(); }, true);
   host.view.addEventListener("pointerleave", () => setHover(null));
   window.__motion = Object.assign(stats, {
     record() { trace = []; },

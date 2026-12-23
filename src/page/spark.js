@@ -267,6 +267,8 @@ function start(host) {
     } catch { return 0; }
   }
 
+  // Stickers are reactions, not something to ask an agent about.
+  const onlyStickers = (sel) => sel.length > 0 && sel.every((id) => host.whiteboard?.isSticker(id));
   let lastSel = "";
   function place() {
     const cam = host.cam;
@@ -321,7 +323,7 @@ function start(host) {
     const s = w ? L.toScreen(w, cam) : null;
     const at = s && L.sparkAt(s, a);
     const running = key ? runFor(key) : null;
-    const showSpark = at && !hide && (!running || comp.open);
+    const showSpark = at && !hide && !onlyStickers(sel) && (!running || comp.open);
     spark.style.display = showSpark && !NATIVE ? "flex" : "none";
     if (showSpark && NATIVE) glass.push({ id: "spark", kind: "spark", x: at.x + VB.x, y: at.y + VB.y, active: comp.open, dot: !comp.open && !!threadOf(key), tip: "Ask about this" });
     else if (showSpark) {
@@ -733,7 +735,7 @@ function start(host) {
   addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
     if (typing(e.target) || (host.textEdit && host.textEdit.active)) return;
-    if (!ids().length || busy()) return;
+    if (!ids().length || onlyStickers(ids()) || busy()) return;
     e.preventDefault();
     comp.open ? focusField() : openComp();
   });

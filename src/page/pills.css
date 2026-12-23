@@ -1,7 +1,7 @@
 /* Text gets back the area lost to the two rounded corners. */
 :where(.wd .st-btn, .wd .ch-btn, .wc-btn, .wd-size, .ch-tip, .sk-tip, .sk-cap, .ac-tag,
        .cm-key, .cm-hint,
-       .whiteboard-hint, .whiteboard-key, .sticker-choice-tip, .sticker-count, .vote-count,
+       .whiteboard-hint, .whiteboard-key, .sticker-choice-tip, .vote-count,
        #sidebar-menu kbd, #scaleBadge, #msg, #msg button, #wtoast, #wtoast button, [data-bottom-toast]) {
   --pill-corner: 999px;
   --pill-radius: min(var(--pill-corner), var(--pill-height) * .5px);

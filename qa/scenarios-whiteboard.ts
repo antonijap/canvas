@@ -356,34 +356,38 @@ sc("sticky", "Sticky click, live edit, Tab and undo", { covers: ["sticky:create"
   t.ok(t.node(lower)!.y > note.y, "the handle adds the next sticky below");
 });
 
-sc("sticker", "Sticker placement stacks and follows the target", { covers: ["sticker:place", "sticker:stack", "sticker:anchor"], skip: { visual: "Measures the seal, the stack count and its movement with the layer." } }, async (t: T) => {
+sc("sticker", "The sticker tool stays on, each sticker keeps its place and follows the target", { covers: ["sticker:place", "sticker:persist", "sticker:anchor"], skip: { visual: "Measures the stickers and their movement with the layer." } }, async (t: T) => {
   await t.focus("lay_nest");
   await t.ev('window.canvasCmd({ cmd: "prefs", prefs: { whiteboardName: "Anna" } })');
   const p = await t.center("r_free");
-  for (let i = 0; i < 2; i++) {
-    await t.ev('window.canvasHost.emit("cmd", { cmd: "draw", type: "sticker" })');
-    await t.waitFor('document.querySelector("[data-sticker-tray]")?.offsetWidth', "sticker tray");
-    await t.io.key(i ? "e" : "3");
-    await t.io.click(p.x, p.y);
-    await t.flush();
-  }
-  await t.waitFor('document.querySelector("[data-sticker-count]")?.textContent === "2"', "one seal with a count of two");
-  const [id] = await t.sel();
-  t.eq([t.node(id)?.type, t.node(id)?.kind, t.node(id)?.on?.layer], ["sticker", "question", "r_free"], "saved sticker and anchor");
-  const previous = await t.rect(id);
+  const seals = "[...document.querySelectorAll('[data-sticker-seal]')]";
+  await t.ev('window.canvasHost.emit("cmd", { cmd: "draw", type: "sticker" })');
+  await t.waitFor('document.querySelector("[data-sticker-tray]")?.offsetWidth', "sticker tray");
+  await t.io.key("1");
+  for (const dx of [-6, 6]) { await t.io.click(p.x + dx, p.y); await t.flush(); }
+  await t.waitFor(`${seals}.length === 2`, "two stickers of one kind, each its own");
+  t.ok(await t.ev('!!document.querySelector("[data-sticker-tray]").offsetWidth && !document.querySelector(".sticker-ghost").hidden'), "the tool stays on after placing");
+  t.eq(await t.sel(), [], "placing selects nothing");
+  await t.io.key("Escape");
+  await t.waitFor('!document.querySelector("[data-sticker-tray]").offsetWidth', "Escape puts the tool away");
+  const id = await t.ev<string>(`${seals}[1].dataset.stickerLayer`);
+  t.eq([t.node(id)?.type, t.node(id)?.kind, t.node(id)?.on?.layer], ["sticker", "agree", "r_free"], "saved sticker and anchor");
+  await t.select([id]);
+  await t.frames();
+  t.ok(await t.ev('getComputedStyle(document.querySelector(".sk-spark")).display === "none"'), "a selected sticker has no agent button");
   await t.select(["r_free"]);
+  await t.waitFor('getComputedStyle(document.querySelector(".sk-spark")).display !== "none"', "a layer still has it");
+  const previous = await t.rect(id);
   await t.io.key("ArrowRight", { shift: true });
   await t.flush();
   await t.waitFor(`window.canvasHost.worldRectOf(${JSON.stringify(id)})?.x > 0`, "the sticker to be drawn");
-  t.near((await t.rect(id)).x - previous.x, 10, 1, "the seal moved with its target");
+  t.near((await t.rect(id)).x - previous.x, 10, 1, "the sticker moved with its target");
   const seal = await t.center(id);
   await t.io.move(seal.x, seal.y);
   await t.waitFor('document.querySelector(".sticker-popover:not([hidden])")?.textContent.includes("Anna")', "placed-by popover");
   await t.undo();
-  await t.select([id]);
   await t.undo();
-  t.eq(t.node(id), null, "undo removes the second sticker");
-  await t.waitFor('!document.querySelector("[data-sticker-count]")', "stack collapses back to one");
+  await t.waitFor(`${seals}.length === 1`, "undo removes the second sticker");
 });
 
 sc("sticky", "Sticky drag sizes the note and long text grows it", { covers: ["sticky:create", "sticky:resize", "sticky:style"], skip: { visual: "Measures the note and text after a real drag and edit." } }, async (t: T) => {
@@ -488,7 +492,7 @@ sc("whiteboard-review", "DOM sticker placement anchors to the sticky layer", {
   await t.waitFor('document.querySelector("[data-sticker-tray]")?.offsetWidth', "the sticker tray");
   await t.io.click(at.x, at.y);
   await t.flush();
-  const [id] = await t.sel();
+  const [id] = Object.values(t.node("lay_nest")!.children ?? []).filter(n => n.type === "sticker").map(n => n.id!);
   t.eq(t.node(id)?.on?.layer, note, "the sticker stores the real sticky id");
   await t.open();
   await t.focus("lay_nest");

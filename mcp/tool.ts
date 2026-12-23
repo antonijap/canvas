@@ -24,7 +24,7 @@ export function errorText(e: unknown): string {
 }
 
 const WINDOW_TOOLS = new Set([
-  "open_file", "launch_canvas", "close_tab", "screenshot_view", "fit_view", "pan_view", "set_zoom",
+  "open_file", "launch_canvas", "close_tab", "screenshot_view", "fit_view", "pan_view", "set_zoom", "play_motion",
   "select_nodes", "clear_selection", "highlight_nodes", "clear_highlights", "wait_for_selection",
   "get_selection", "reveal_widget", "notify_user", "get_viewport", "set_active_page", "list_tabs",
   "get_current_file", "get_theme", "set_theme",

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { checkMotion, normalizeMotionFallbacks, UPDATE_MOTION_HOST } from "../../cloud/core/motion.ts";
 import { buildIndex, expand, findNode, layoutBoxes, loadDoc, resolveDocPath, revisionOf, stateHashOf, type CanvasDoc, type DocNode, type Json } from "../../src/engine.ts";
 import { motionFields, motionReport } from "../../src/doc/motion-report.ts";
-import { api, ensureServer, resolveFile, ToolError } from "../client.ts";
+import { api, cmd, ensureServer, resolveFile, ToolError } from "../client.ts";
 import { renderNode } from "../render.ts";
 import * as S from "../schemas.ts";
 import { Raw, tool } from "../tool.ts";
@@ -139,6 +139,12 @@ export function register(server: McpServer) {
     return { nodeId: id, revision: fileRevision, nodes, count: nodes.reduce((n, r) => n + r.animations.length, 0), ...plays, ...(clips.length ? { sounds: clips } : {}), ...(warnings.length ? { warnings } : {}),
       ...(cloudRefusals?.length ? { cloudRefusals } : {}) };
   }, { readOnlyHint: true });
+  tool(server, "play_motion", "Play a board's motion once in the open window, as its play button or Space does, or stop it. nodeId is the board or any layer in it. The board must be in view (fit_view). Use render_motion to look at frames yourself.", {
+    file: S.file,
+    client: S.client,
+    nodeId: z.string().min(1).max(200),
+    stop: z.boolean().optional(),
+  }, async a => (await cmd({ op: "motion", args: { id: a.nodeId, stop: a.stop }, client: a.client, file: a.file })).result);
   tool(server, "render_motion", "Render a motion filmstrip as PNG using explicit times in milliseconds. Fits layout once and then poses each frame. Uses the selected node's resting box as the crop. Shows only what the app plays: skipped layers stay at rest and are listed with the reason. The answer lists the board's sound clips with their times and, per frame, the clips sounding then; audio: true also mixes the clips (volume, trims, fades) into a stereo WAV file from 0 ms to the last frame or the last clip's end, whichever is later, and returns its path.", {
     file: S.file,
     nodeId: z.string().min(1),

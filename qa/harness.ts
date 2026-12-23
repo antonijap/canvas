@@ -164,7 +164,7 @@ export const allIds = (doc: { children: AnyNode[] }) => { const out: string[] = 
 // ---------------------------------------------------------------- scenarios
 
 /** covers: catalog pairs "feature:case" (qa/features.yaml). skip: shared checks this scenario opts out of, and why. */
-type ScenarioOptions = { covers: string[]; skip?: OptOut; renderer?: "dom"; hostedCloud?: true };
+export type ScenarioOptions = { covers: string[]; skip?: OptOut; renderer?: "dom"; hostedCloud?: true };
 export type Scenario = ScenarioOptions & { name: string; area: string; run: (t: T) => Promise<void>; kind: "scripted" | "matrix" };
 export const scenarios: Scenario[] = [];
 export const sc = (area: string, name: string, opts: ScenarioOptions, run: (t: T) => Promise<void>) => { scenarios.push({ area, name, run, ...opts, kind: "scripted" }); };

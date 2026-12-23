@@ -252,6 +252,17 @@ const ops = {
     const f = await host.fitRect(union(items.map((i) => i.r)), a.padding, a.maxZoomPercent / 100);
     return { ...camState(), fitted: items.map((i) => i.id), flight: (f && f.flight) || "instant", page: host.page || null };
   },
+  /** Play a board's motion once, or stop it: what its play button does. */
+  async motion(a) {
+    const board = host.boards.has(a.id) ? a.id : host.engineView?.boardOf(a.id) ?? host.chainOf(a.id)[0];
+    if (!host.boards.has(board)) throw fail("not_found", 'Node "' + a.id + '" is not on the page that shows');
+    if (a.stop) { host.motion?.cancel(); return { board, playing: false }; }
+    if (!host.boards.get(board).meta.plays) throw fail("invalid", "That board has no motion");
+    if (host.motion.playingBoard !== board) host.motion.toggle(board);
+    await sleep(60);
+    if (host.motion.playingBoard !== board) throw fail("unsupported", "The motion did not start. Zoom in until the board is at least 48 px on screen, with the window in front");
+    return { board, playing: true };
+  },
   async zoom(a) {
     const c = host.cam, z = Math.min(MAX_ZOOM, Math.max(0.02, a.percent / 100)), ar = area();
     let ax = ar.x + ar.w / 2, ay = ar.y + ar.h / 2;

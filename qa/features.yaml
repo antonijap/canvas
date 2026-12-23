@@ -42,10 +42,10 @@ features:
     cases: [create, resize, edit, style, next, author, undo, cloud, handles, author-removal, compact-controls, ghost-clearance]
 
   - id: sticker
-    name: Anchored stickers and stacked seals
+    name: Anchored stickers placed one after another
     area: canvas
     driven: [page, native, mcp]
-    cases: [place, stack, anchor, author, cloud, dom-anchor, strip-layout, ghost-clearance]
+    cases: [place, persist, anchor, author, cloud, dom-anchor, strip-layout, ghost-clearance]
 
   - id: vote
     name: Whiteboard voting
@@ -74,7 +74,7 @@ features:
     name: Hover motion uses cached sprite boards and returns to rest
     area: canvas
     driven: [page]
-    cases: [composite, rest, suppression, redraw]
+    cases: [composite, rest, suppression, redraw, play]
   - id: motion-timeline
     name: Board motion timeline edits, scrubs, plays sound clips, and sleeps after closing
     area: canvas

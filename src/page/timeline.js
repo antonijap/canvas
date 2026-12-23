@@ -17,7 +17,7 @@ const easings = { linear: "Linear", ease: "Ease", easeIn: "Ease in", easeOut: "E
 const modes = [["easeOut", "Ease out"], ["easeInOut", "In out"], ["spring", "Spring"], ["curve", "Curve"]];
 const defaultCurve = [0.25, 0.1, 0.25, 1];
 const defaultSpring = { stiffness: 320, damping: 18, mass: 1 };
-const triggers = [["boardHover", "On board hover"], ["hover", "On layer hover", true], ["press", "On press", true], ["appear", "On appear", true]];
+const triggers = [["boardHover", "On play"], ["hover", "On layer hover", true], ["press", "On press", true], ["appear", "On appear", true]];
 const leaves = ["reverse", "reset", "hold"].map(value => [value, "On leave: " + value]);
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 const digits = (v, places = 3) => Number(v.toFixed(places)).toString();
@@ -94,16 +94,16 @@ function curveGraph(ease) {
   const low = Math.min(0, ...samples, points[1] ?? 0, points[3] ?? 0);
   const high = Math.max(1, ...samples, points[1] ?? 1, points[3] ?? 1);
   const x = p => 8 + 240 * p, y = p => 82 - 72 * ((p - low) / (high - low));
-  graph.append(svg("path", { d: `M8 ${y(1)}H248`, fill: "none", stroke: "#ffffff1a" }));
+  graph.append(svg("path", { d: `M8 ${y(1)}H248`, fill: "none", style: "stroke:var(--mt-rule)" }));
   for (let i = 0; i < points.length; i += 2) {
-    graph.append(svg("path", { d: `M${x(i / 2)} ${y(i / 2)}L${x(points[i])} ${y(points[i + 1])}`, stroke: "#a1a1aa", fill: "none" }));
+    graph.append(svg("path", { d: `M${x(i / 2)} ${y(i / 2)}L${x(points[i])} ${y(points[i + 1])}`, style: "stroke:var(--mt-secondary)", fill: "none" }));
   }
   graph.append(svg("polyline", {
     points: samples.map((v, i) => `${digits(x(i / 96))},${digits(y(v))}`).join(" "),
     fill: "none", stroke: "currentColor", "stroke-width": 1.25, "vector-effect": "non-scaling-stroke",
   }));
   for (let i = 0; i < points.length; i += 2) {
-    graph.append(svg("circle", { cx: x(points[i]), cy: y(points[i + 1]), r: 4, fill: "#a1a1aa", stroke: "#232326", class: "mt-handle", "data-handle": i }));
+    graph.append(svg("circle", { cx: x(points[i]), cy: y(points[i + 1]), r: 4, style: "fill:var(--mt-secondary);stroke:var(--mt-bg)", class: "mt-handle", "data-handle": i }));
   }
   return { graph, low, high };
 }
@@ -681,6 +681,7 @@ function installTimeline(host) {
     play.setAttribute("aria-label", frame ? "Pause timeline" : "Play timeline");
     play.title = play.getAttribute("aria-label");
     play.replaceChildren(icon(frame ? "pause" : "play"));
+    host.emit("motionState");
   }
   function pause() {
     host.sound?.stop("timeline");
@@ -734,6 +735,12 @@ function installTimeline(host) {
   }
 
   play.onclick = playPause;
+  // The canvas play button and Space (/page/motion.js) run the timeline while it is open.
+  host.timeline = {
+    get board() { return open && length ? model?.board ?? null : null; },
+    get playing() { return !!frame; },
+    playPause,
+  };
   close.onclick = dismiss;
   loop.onclick = () => { loopPreview = !loopPreview; loop.setAttribute("aria-pressed", String(loopPreview)); };
   trigger.select.onchange = () => {

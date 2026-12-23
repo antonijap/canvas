@@ -629,7 +629,8 @@ sc("move", "sticker from the bottom toolbar moves by dragging its seal, alone an
     await t.io.key("2");
     await t.io.click(p.x + p.w * 0.3, p.y + p.h * 0.3);
     await t.flush();
-    const [id] = await t.sel();
+    await t.io.key("Escape"); // the tool stays on after placing
+    const id = await t.waitFor<string>(`[...document.querySelectorAll('[data-sticker-seal]')].map(b => b.dataset.stickerLayer).find(id => id !== ${JSON.stringify(last)})`, "the placed sticker");
     last = id;
     t.eq(t.node(id)?.on?.layer, target, `sticker anchored on ${target}`);
     const on0 = t.node(id)!.on;

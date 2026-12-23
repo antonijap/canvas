@@ -119,7 +119,7 @@ Three tiers, so most tools work with the app closed.
 |---|---|
 | Disk (no page needed) | `get_document_summary`, `get_fonts`, `list_installed_fonts`, `lookup_nodes`, `inspect_node`, `resolve_link`, `render_node` (headless Chromium), `export_nodes` (PNG at a scale or a store preset, SVG; headless Chromium), `set_node_props`, `move_board`, `scale_nodes`, components (`swap_instance`, `reset_overrides`, `push_overrides`), `add_nodes`, `delete_nodes`, `duplicate_nodes`, `group_nodes`, `ungroup_nodes`, `reorder_nodes`, auto layout (`add_auto_layout`, `remove_auto_layout`, `place_nodes`; they use the open page's measurements when there is one), `undo`, `redo`, pages (`list_pages`, `create_page`, `rename_page`, `delete_page`, `move_boards_to_page`, `set_active_page`), widgets (`list_widgets`, `list_widget_kinds`, `add_widget`, `update_widget`, `remove_widget`, `widget_action`, `refresh_widget`), shaders (`list_shader_presets`, `list_shaders`, `create_shader`, `update_shader`, `export_shader`), videos (`list_videos`, `add_video`, `video_frame`), variations (`make_variations`, `list_variations`, `keep_variation`, `discard_variations`, `get_product_brief`, `set_product_brief`, `get_design_context`, `check_variation`, `mark_variation`), comments (`list_comments`, `add_comment`, `reply_comment`, `resolve_comment`) |
 | Live state (a page is open) | `get_selection`, `wait_for_selection`, `get_events`, `get_viewport`, `canvas_status`, `get_current_file`, `list_tabs`, `get_theme` |
-| Commands (page or app answers) | `select_nodes`, `clear_selection`, `highlight_nodes`, `clear_highlights`, `fit_view`, `set_zoom`, `pan_view`, `open_file`, `close_tab`, `set_theme`, `launch_canvas`, `screenshot_view`, `reveal_widget`, `notify_user`, `finish_work` |
+| Commands (page or app answers) | `select_nodes`, `clear_selection`, `highlight_nodes`, `clear_highlights`, `fit_view`, `set_zoom`, `pan_view`, `play_motion`, `open_file`, `close_tab`, `set_theme`, `launch_canvas`, `screenshot_view`, `reveal_widget`, `notify_user`, `finish_work` |
 
 Errors read `code: message Hint: ...`. Codes: `no_server`, `no_app`, `no_page`, `no_shell`, `stale_revision`, `not_found`, `ambiguous`, `unsupported`, `timeout`, `client_gone`, `invalid`. `stale_revision` means the file changed since the agent read it: read again and redo.
 
@@ -144,6 +144,7 @@ Canvas shortcuts in the app and browser:
 | Keys | Action |
 |---|---|
 | Space + drag | Pan (hand) |
+| Space (tap) | Play or stop the motion of the selected board, the one under the pointer, or the only one in view; its play button above the top right corner does the same |
 | Cmd + scroll, pinch | Zoom |
 | Cmd + `+` / Cmd + `-` | Zoom in / out |
 | Shift + `+` / Shift + `-` | Zoom in / out 2x about the middle of the view (`src/page/navigate.js`) |

@@ -21,7 +21,7 @@ const numOr = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v :
 /** `stickyScopes`: the board and frames containing enabled stickies, including on boards that are offscreen.
  * `layoutGuides`: the frames in the board (itself included) that have layout guides (metadata.canvasLayoutGuides,
  * src/page/layout-guides-logic.js), with their guides; the page draws them over the canvas. */
-export type BoardMeta = { id: string; name: string; type: string; x: number; y: number; width?: number; height?: number; motion?: true; key: string; stickers?: Sticker[]; stickyScopes?: string[]; guides?: { axis: "x" | "y"; at: number }[]; thumbnail?: true; layoutGuides?: { id: string; guides: LayoutGuide[] }[] };
+export type BoardMeta = { id: string; name: string; type: string; x: number; y: number; width?: number; height?: number; motion?: true; plays?: true; key: string; stickers?: Sticker[]; stickyScopes?: string[]; guides?: { axis: "x" | "y"; at: number }[]; thumbnail?: true; layoutGuides?: { id: string; guides: LayoutGuide[] }[] };
 
 /** A board's ruler guides, when it has any: well-formed ones only. */
 function guidesOf(n: Record<string, any>): { guides?: { axis: "x" | "y"; at: number }[] } {
@@ -36,17 +36,30 @@ function hasRef(n: DocNode): boolean {
   return Array.isArray(n.children) && (n.children as DocNode[]).some(hasRef);
 }
 
+const hasMotion = (motion: unknown) => Array.isArray(motion) && motion.some((a) => a?.on === "boardHover" && Array.isArray(a.tracks) && a.tracks.length > 0);
+
 /** Per board object: a digest of its content, whether it uses components, and a digest of the components it holds. */
-type BoardFacts = { stickers: Sticker[]; stickyScopes: string[]; digest: string; hasRef: boolean; comps: string; layoutGuides: { id: string; guides: LayoutGuide[] }[] };
+type BoardFacts = { moves: boolean; refs: string[]; parts: { id: string; moves: boolean; refs: string[] }[]; stickers: Sticker[]; stickyScopes: string[]; digest: string; hasRef: boolean; comps: string; layoutGuides: { id: string; guides: LayoutGuide[] }[] };
 const facts = boardCache<BoardFacts>();
 function factsOf(n: DocNode): BoardFacts {
   let f = facts.get(n);
   if (f) return f;
   const components: DocNode[] = [];
   const stickers: Sticker[] = [];
+  const parts = new Map<DocNode, { id: string; moves: boolean; refs: string[] }>();
+  const whole = { moves: false, refs: [] as string[] };
   const stickyScopes = new Set<string>();
   const layoutGuides: { id: string; guides: LayoutGuide[] }[] = [];
   walk({ children: [n] } as CanvasDoc, (c, parent, ancestors) => {
+    if (c.reusable === true) parts.set(c, { id: String(c.id), moves: false, refs: [] });
+    if (c.enabled !== false && ancestors.every((a) => a.enabled !== false)) {
+      // What plays when the board's motion runs, here and in each component it holds.
+      const moves = hasMotion(c.motion) || (c.type === "ref" && Object.values((c.descendants ?? {}) as Record<string, DocNode>).some((d) => hasMotion(d?.motion)));
+      for (const into of [whole, ...[...ancestors, c].flatMap((a) => parts.get(a) ?? [])]) {
+        if (moves) into.moves = true;
+        if (c.type === "ref" && c.ref) into.refs.push(String(c.ref));
+      }
+    }
     const sticker = stickerData(c);
     if (sticker && ancestors.every((a) => a.enabled !== false)) {
       stickers.push(parent?.id ? { ...sticker, parent: parent.id } : sticker);
@@ -61,7 +74,7 @@ function factsOf(n: DocNode): BoardFacts {
       if (g.length) layoutGuides.push({ id: String(c.id), guides: g });
     }
   });
-  f = { stickers, stickyScopes: [...stickyScopes], digest: sha1(JSON.stringify(n)), hasRef: hasRef(n), comps: components.length ? sha1(JSON.stringify(components)) : "", layoutGuides };
+  f = { ...whole, parts: [...parts.values()], stickers, stickyScopes: [...stickyScopes], digest: sha1(JSON.stringify(n)), hasRef: hasRef(n), comps: components.length ? sha1(JSON.stringify(components)) : "", layoutGuides };
   facts.set(n, f);
   return f;
 }
@@ -82,6 +95,12 @@ export function boardsOf(doc: CanvasDoc): BoardMeta[] {
   const shared = sha1(JSON.stringify([doc.variables ?? {}, doc.themes ?? {}, doc.fonts ?? []]));
   const all = doc.children.map((n) => (n && typeof n === "object" ? factsOf(n) : undefined));
   const layers = all.some((f) => f?.stickers.length) ? buildIndex(doc) : null;
+  // Components that move, by themselves or through a component they use.
+  const parts = all.flatMap((f) => f?.parts ?? []), moving = new Set(parts.filter((p) => p.moves).map((p) => p.id));
+  for (let size = -1; moving.size && size !== moving.size;) {
+    size = moving.size;
+    for (const p of parts) if (p.refs.some((id) => moving.has(id))) moving.add(p.id);
+  }
   const comps = sha1(all.map((f) => f?.comps ?? "").join(","));
   return doc.children
     .map((n, i) => ({ n, f: all[i] }))
@@ -95,6 +114,7 @@ export function boardsOf(doc: CanvasDoc): BoardMeta[] {
       width: numOr(n.width),
       height: numOr(n.height),
       ...(Array.isArray(n.motion) && n.motion.length ? { motion: true as const } : {}),
+      ...(f!.moves || f!.refs.some((id) => moving.has(id)) ? { plays: true as const } : {}),
       key: sha1(`${shared}:${f!.hasRef ? comps : ""}:${f!.digest}`),
       ...(f!.stickers.length ? { stickers: f!.stickers.map((s) => layers?.has(s.on.layer.split("/")[0]) ? s : { ...s, missingTarget: true }) } : {}),
       ...(f!.stickyScopes.length ? { stickyScopes: f!.stickyScopes } : {}),

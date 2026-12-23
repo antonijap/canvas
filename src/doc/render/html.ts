@@ -8,7 +8,7 @@ import { resolveInPackage } from "../../../cloud/core/files/confine.ts";
 import type { CanvasDoc } from "../docfile.ts";
 import { resolveProps, type Theme } from "../resolve.ts";
 import type { Json, DocNode } from "../schema.ts";
-import { stackStickers, stickerData, stickerGlyph, stickyFrame, STICKERS, STICKER_SIZE, WHITEBOARD_PAINT, type Sticker } from "../../page/whiteboard-model.js";
+import { stickerArt, stickerData, stickyFrame, STICKERS, STICKER_SHADOW, STICKER_SIZE, type Sticker } from "../../page/whiteboard-model.js";
 import { iconArt } from "./icons.ts";
 import { caseCss, hasParagraphs, markerColor, paragraphPlan, paragraphStarts, wordStarts } from "../../page/text-paras.js";
 // Pure colour math shared with the engine's page (the one import from outside this folder).
@@ -21,7 +21,7 @@ type Style = Record<string, string>;
 const css = (s: Style) => Object.entries(s).map(([k, v]) => `${k}:${v}`).join(";");
 
 type ParentCtx = { layout: "horizontal" | "vertical" | "none"; root?: boolean };
-export type HtmlOptions = { doc: CanvasDoc; baseDir: string; theme: Theme; warnings: string[]; assetUrl?: (abs: string) => string; layerNames?: boolean; layerIds?: boolean; offline?: boolean; whiteboard?: { seals: Map<string, Sticker[][]>; attached: Set<string> }; canvasView?: boolean };
+export type HtmlOptions = { doc: CanvasDoc; baseDir: string; theme: Theme; warnings: string[]; assetUrl?: (abs: string) => string; layerNames?: boolean; layerIds?: boolean; offline?: boolean; whiteboard?: { seals: Map<string, Sticker[]>; attached: Set<string> }; canvasView?: boolean };
 
 const sizing = (v: unknown): { mode: "fixed" | "fit" | "fill"; value?: number } => {
   if (typeof v === "number") return { mode: "fixed", value: v };
@@ -444,21 +444,14 @@ function svgPaint(n: DocNode, s: Style): { fill: string; defs: string; stroke: s
   return { fill: c ?? "none", defs: "", stroke };
 }
 
-function stickerHtml(group: Sticker[], position: string): string {
-  const { id, kind } = group[0];
-  const art = STICKERS[kind], white = WHITEBOARD_PAINT.white, ink = WHITEBOARD_PAINT.ink;
-  const count = group.length > 1 ? `<div data-id="${esc(id)}/:count" style="position:absolute;top:-4px;right:-5px;min-width:16px;height:16px;border-radius:8px;background:${ink};color:${white};font:600 11px/16px system-ui;text-align:center">${group.length}</div>` : "";
-  return `<div data-id="${esc(id)}" data-t="sticker" data-name="${esc(art.label)}" style="${position};width:${STICKER_SIZE}px;height:${STICKER_SIZE}px;box-sizing:border-box;border-radius:50%;background:${art.color};color:${white};box-shadow:inset 0 0 0 2px ${white},0 3px 8px ${WHITEBOARD_PAINT.shadow};display:grid;place-items:center">${stickerGlyph(kind)}${count}</div>`;
+function stickerHtml({ id, kind }: Sticker, position: string): string {
+  return `<div data-id="${esc(id)}" data-t="sticker" data-name="${esc(STICKERS[kind].label)}" style="${position};width:${STICKER_SIZE}px;height:${STICKER_SIZE}px;border-radius:50%;box-shadow:${STICKER_SHADOW}">${stickerArt(kind, STICKER_SIZE, id)}</div>`;
 }
 
 function appendedStickers(id: string, o: HtmlOptions): string {
-  return (o.whiteboard?.seals.get(id) ?? []).map((group) => {
-    const { x, y } = group[0].on;
-    const position = `position:absolute;left:calc(${x * 100}% - ${STICKER_SIZE / 2}px);top:calc(${y * 100}% - ${STICKER_SIZE / 2}px);z-index:1`;
-    const seal = stickerHtml(group, position);
-    // Each design node can be exported by id. The aliases have the seal's box and are transparent during a board export.
-    const aliases = group.slice(1).map((s) => `<div data-id="${esc(s.id)}" data-sticker-alias="${esc(group[0].id)}" style="${position};width:${STICKER_SIZE}px;height:${STICKER_SIZE}px"></div>`).join("");
-    return seal + aliases;
+  return (o.whiteboard?.seals.get(id) ?? []).map((sticker) => {
+    const { x, y } = sticker.on;
+    return stickerHtml(sticker, `position:absolute;left:calc(${x * 100}% - ${STICKER_SIZE / 2}px);top:calc(${y * 100}% - ${STICKER_SIZE / 2}px);z-index:1`);
   }).join("");
 }
 
@@ -472,7 +465,7 @@ export function nodeHtml(raw: DocNode, parent: ParentCtx, o: HtmlOptions, famili
     if (!sticker || o.whiteboard?.attached.has(sticker.id)) return "";
     if (o.canvasView) return `<div data-id="${esc(sticker.id)}" data-t="sticker" style="position:absolute;width:0;height:0;pointer-events:none"></div>`;
     const { x: left, y: top } = sticker;
-    return stickerHtml([sticker], parent.root ? "position:relative" : `position:absolute;left:${left}px;top:${top}px`);
+    return stickerHtml(sticker, parent.root ? "position:relative" : `position:absolute;left:${left}px;top:${top}px`);
   }
   const n = resolved.type === "sticky" ? stickyFrame(resolved) : resolved;
   const body = renderNodeHtml(n, resolved, parent, o, families, activeTheme);
@@ -722,14 +715,14 @@ function whiteboardExport(roots: DocNode[], doc: CanvasDoc): HtmlOptions["whiteb
   if (!all.size) return undefined;
   const seen = new Set<string>();
   visit(roots, (node) => { if (node.type !== "sticker") seen.add(String(node.id)); });
-  const seals = new Map<string, Sticker[][]>(), attached = new Set<string>();
-  for (const group of stackStickers(all.values()).values()) {
-    const id = group[0].on.layer;
+  const seals = new Map<string, Sticker[]>(), attached = new Set<string>();
+  for (const sticker of all.values()) {
+    const id = sticker.on.layer;
     if (!seen.has(id)) continue;
     const existing = seals.get(id);
-    if (existing) existing.push(group);
-    else seals.set(id, [group]);
-    for (const member of group) attached.add(member.id);
+    if (existing) existing.push(sticker);
+    else seals.set(id, [sticker]);
+    attached.add(sticker.id);
   }
   return { seals, attached };
 }

@@ -34,7 +34,7 @@ async function invoke(name: string, shape: any, args: any) {
 }
 
 test("background refuses every window-only tool before its handler", async () => {
-  for (const name of ["open_file", "launch_canvas", "close_tab", "screenshot_view", "fit_view", "pan_view", "set_zoom", "select_nodes", "clear_selection", "highlight_nodes", "clear_highlights", "wait_for_selection", "get_selection", "reveal_widget", "notify_user", "get_viewport", "set_active_page", "list_tabs", "get_current_file", "get_theme", "set_theme"]) {
+  for (const name of ["open_file", "launch_canvas", "close_tab", "screenshot_view", "fit_view", "pan_view", "set_zoom", "play_motion", "select_nodes", "clear_selection", "highlight_nodes", "clear_highlights", "wait_for_selection", "get_selection", "reveal_widget", "notify_user", "get_viewport", "set_active_page", "list_tabs", "get_current_file", "get_theme", "set_theme"]) {
     const { out, ran } = await invoke(name, {}, {});
     assert.equal(ran, false, name);
     assert.equal(out.isError, true, name);

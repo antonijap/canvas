@@ -197,9 +197,11 @@ sc("sticker", "Sticker tool places an anchored seal in the Mac app", { covers: [
   await t.waitJs('document.querySelector("[data-sticker-tray]")?.offsetWidth', "sticker tray in the app");
   await t.key("e");
   await t.click(p);
+  await t.waitJs('!!document.querySelector("[data-sticker-seal]")', "sticker in the app");
+  await expectTool(t, "Sticker"); // it stays on for the next one
+  await t.key("Escape");
   await expectTool(t);
-  await t.waitJs('window.canvasHost.sel !== null && !!document.querySelector("[data-sticker-seal]")', "seal in the app");
-  const [id] = await t.pageSel();
+  const id = await t.js<string>('return document.querySelector("[data-sticker-seal]").dataset.stickerLayer');
   await t.waitDisk(() => t.node(id)?.type === "sticker", "the sticker on disk");
   t.eq([t.node(id)?.kind, t.node(id)?.on?.layer, t.node(id)?.by?.name], ["question", "r_free", "Anna"], "saved sticker, anchor and author");
 
@@ -212,8 +214,8 @@ sc("sticker", "Sticker tool places an anchored seal in the Mac app", { covers: [
   await t.waitState((s) => !s.windows.some((w: any) => w.settings), "Settings closed");
   await t.key("s", ["shift"]);
   await t.click(p);
-  await t.waitJs(`window.canvasHost.sel !== ${JSON.stringify(id)} && !!window.canvasHost.sel`, "second sticker selected");
-  const [anonymous] = await t.pageSel();
+  await t.waitJs('document.querySelectorAll("[data-sticker-seal]").length === 2', "second sticker placed");
+  const anonymous = await t.js<string>(`return [...document.querySelectorAll("[data-sticker-seal]")].map(b => b.dataset.stickerLayer).find(id => id !== ${JSON.stringify(id)})`);
   await t.waitDisk(() => t.node(anonymous)?.type === "sticker", "anonymous sticker saved");
   t.eq(t.node(anonymous)?.by, undefined, "no name written on new stickers when the switch is off");
   await t.key("s");

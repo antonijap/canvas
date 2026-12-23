@@ -26,7 +26,7 @@ export const STICKY_SIZE = 184;
 export const STICKY_PADDING = 16;
 export const STICKER_SIZE = 42;
 export const STICKY_GAP = 16;
-export const STICKER_MIN_ICON = 20;
+export const STICKER_SHADOW = "0 1px 1px #00000038,0 4px 6px -1px #00000038,0 9px 16px -4px #00000047";
 export const isStickyColor = (key) => typeof key === "string" && Object.hasOwn(STICKY_COLORS, key);
 export const isStickerKind = (key) => typeof key === "string" && Object.hasOwn(STICKERS, key);
 export const isTextLayer = (type) => type === "text" || type === "sticky";
@@ -55,21 +55,35 @@ export function stickerData(node) {
     x: Number.isFinite(node.x) ? node.x : 0, y: Number.isFinite(node.y) ? node.y : 0 };
 }
 
-export function stackStickers(stickers) {
-  const stacks = new Map();
-  for (const sticker of stickers) {
-    const key = sticker.missingTarget ? sticker.id : JSON.stringify([sticker.on.layer, sticker.kind]);
-    const stack = stacks.get(key);
-    if (stack) stack.push(sticker);
-    else stacks.set(key, [sticker]);
-  }
-  return stacks;
-}
+const mix = (hex, to, amount) => "#" + [1, 3, 5].map((i) => {
+  const from = parseInt(hex.slice(i, i + 2), 16), end = parseInt(to.slice(i, i + 2), 16);
+  return Math.round(from + (end - from) * amount).toString(16).padStart(2, "0");
+}).join("").toUpperCase();
+// Bold marks read from across the canvas; the detailed drawings keep a line that leaves their shape open.
+const STICKER_STROKE = { agree: 4.4, disagree: 4.4, question: 3.7, "plus-one": 3.2 };
 
-export function stickerGlyph(kind, sealSize = STICKER_SIZE) {
-  const art = isStickerKind(kind) ? STICKERS[kind] : STICKERS.agree;
-  const size = sealSize * STICKER_MIN_ICON / STICKER_SIZE;
-  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" data-kind="${isStickerKind(kind) ? kind : "agree"}" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="${art.path}"/></svg>`;
+/**
+ * A sticker as one SVG: a white die-cut edge, a domed glossy face and a raised mark. The canvas, shares and exports all
+ * draw this. `uid` names this copy's gradients: each copy on a page needs its own, as gradients in a hidden copy may not paint.
+ */
+export function stickerArt(kind, size = STICKER_SIZE, uid = "art") {
+  const key = isStickerKind(kind) ? kind : "agree", { color, path } = STICKERS[key];
+  const id = "st-" + String(uid).replace(/[^\w-]/g, "_") + "-" + key;
+  const deep = mix(color, "#000000", 0.42), stroke = STICKER_STROKE[key] ?? 2.5;
+  const stop = (at, paint, alpha) => `<stop offset="${at}" stop-color="${paint}"${alpha === undefined ? "" : ` stop-opacity="${alpha}"`}/>`;
+  const down = (name, stops) => `<linearGradient id="${id}-${name}" x1="0" y1="0" x2="0" y2="1">${stops}</linearGradient>`;
+  const mark = (dy, paint) => `<path d="${path}" transform="translate(0 ${dy})" stroke="${paint}"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 84 84" data-kind="${key}" fill="none"><defs>`
+    + down("rim", stop(0, "#FFFFFF") + stop(0.6, "#FAFAFC") + stop(1, "#CFCFD8"))
+    + `<radialGradient id="${id}-face" cx="0.4" cy="0.22" r="0.85">${stop(0, mix(color, "#FFFFFF", 0.42)) + stop(0.45, color) + stop(1, deep)}</radialGradient>`
+    + `<radialGradient id="${id}-glow" cx="0.5" cy="1" r="0.5">${stop(0, mix(color, "#FFFFFF", 0.6), 0.6) + stop(1, color, 0)}</radialGradient>`
+    + down("gloss", stop(0, "#FFFFFF", 0.72) + stop(1, "#FFFFFF", 0.04))
+    + `<linearGradient id="${id}-mark" gradientUnits="userSpaceOnUse" x1="0" y1="3" x2="0" y2="21">${stop(0, "#FFFFFF") + stop(0.55, "#FFFFFF") + stop(1, mix(color, "#FFFFFF", 0.78))}</linearGradient></defs>`
+    + `<circle cx="42" cy="42" r="42" fill="url(#${id}-rim)"/><circle cx="42" cy="42" r="36.5" fill="${deep}"/>`
+    + `<circle cx="42" cy="41.2" r="35.7" fill="url(#${id}-face)"/><circle cx="42" cy="41.2" r="35.7" fill="url(#${id}-glow)"/>`
+    + `<ellipse cx="42" cy="21.5" rx="25" ry="14" fill="url(#${id}-gloss)"/>`
+    + `<g transform="translate(18 17.5) scale(2)" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">`
+    + mark(2, deep) + mark(1.4, deep) + mark(0.8, deep) + mark(0, `url(#${id}-mark)`) + "</g></svg>";
 }
 
 export function stickyText(node) {

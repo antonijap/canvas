@@ -86,8 +86,7 @@ sc("sticky", "Sticky text presence and stickers replicate on a Cloud file", {
     await local.io.key("s", { shift: true });
     await local.io.click(center.x + 65, center.y - 65);
     await local.flush();
-    const [seal] = await local.sel();
-    await peer.waitFor('document.querySelector("[data-sticker-seal]:not([hidden])")', "sticker drawn on the peer");
+    const seal = await peer.waitFor<string>('document.querySelector("[data-sticker-seal]:not([hidden])")?.dataset.stickerLayer', "sticker drawn on the peer");
     t.eq([peer.node(seal)?.type, peer.node(seal)?.on?.layer, peer.node(seal)?.by?.name], ["sticker", id, "Anna"], "sticker saved with its anchor and name");
   } finally {
     await Promise.allSettled([localTab?.close(), peerChrome?.stop()]);

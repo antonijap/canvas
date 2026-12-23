@@ -1,8 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { RECORDER_JS } from "./frames.ts";
-import { sc, type T } from "./harness.ts";
+import { sc as scenario, type ScenarioOptions, type T } from "./harness.ts";
 import { gradientPng, sleep } from "./lib.ts";
+
+// Hover playback is a setting that is off by default; these scenarios exercise it on.
+const sc = (area: string, name: string, opts: ScenarioOptions, run: (t: T) => Promise<void>) => scenario(area, name, opts, async (t) => {
+  if (area === "hover-motion") await t.ev(`window.canvasCmd({cmd:"prefs",prefs:{playHoverMotion:true}})`);
+  await run(t);
+});
 
 const hoverBoard = (id: string, x: number, children: object[]) => ({
   type: "frame", id, name: id, x, y: 10000, width: 220, height: 130, layout: "none", fill: "#203040", children,
@@ -30,6 +36,44 @@ async function moveToHoverTitle(t: T, id: string) {
   await t.io.move(title.x, title.y);
   await t.frames();
 }
+
+scenario("hover-motion", "the play button and a tap of Space play a board's motion, hovering does not", {
+  covers: ["hover-motion:play"],
+  skip: { visual: "Checks the play button's state and playback." },
+}, async (t: T) => {
+  const id = "qa_play_board";
+  await t.page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  await t.a.post("/api/structure", { file: t.file, op: "add", page: "layout", place: { parent: null }, nodes: [
+    hoverBoard(id, 10000, [{ ...hoverLayer("qa_play_mover"), motion: hoverSlide }]),
+    hoverBoard("qa_still_board", 10300, [hoverLayer("qa_still_layer")]),
+  ] });
+  await t.waitFor("window.canvasHost.boards.has('qa_still_board')", "the boards");
+  await t.focus(id);
+  const button = `document.querySelector('.motion-play[data-board="${id}"]:not([hidden])')`;
+  await t.waitFor(button, "the play button");
+  t.eq(await t.ev("document.querySelectorAll('.motion-play[data-board=\"qa_still_board\"]').length"), 0, "a still board has no play button");
+  await moveToHoverTarget(t, id);
+  await sleep(150);
+  t.eq(await t.ev("window.__motion.sprites"), 0, "hovering plays nothing");
+  const stopped = async (what: string) => t.waitFor(`window.__motion.sprites === 0 && ${button}.title.startsWith("Play")`, what, 2500);
+  const at = await t.ev<{ x: number; y: number }>(`(() => { const r = ${button}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await t.io.click(at.x, at.y);
+  await t.waitFor(`window.__motion.sprites === 1 && ${button}.title === "Stop motion"`, "the button plays the board");
+  await stopped("the motion ends and the button offers play again");
+  await t.io.click(at.x, at.y);
+  await t.waitFor("window.__motion.sprites === 1", "a second play");
+  await t.io.click(at.x, at.y);
+  await stopped("the button stops it");
+  await moveToHoverTarget(t, id);
+  await t.io.key(" ");
+  await t.waitFor("window.__motion.sprites === 1", "Space plays the board under the pointer");
+  await stopped("Space playback ends");
+  await t.select(["qa_play_mover"]);
+  await t.waitFor("window.canvasHost.timeline.board === 'qa_play_board'", "the timeline for the selected layer");
+  await t.ev("document.activeElement?.blur()");
+  await t.io.key(" ");
+  await t.waitFor(`window.canvasHost.timeline.playing && ${button}.title === "Stop motion"`, "Space runs the open timeline");
+});
 
 sc("hover-motion", "the hover box stays hidden through the leave animation", {
   covers: ["hover-motion:suppression"],

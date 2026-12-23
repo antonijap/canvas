@@ -59,6 +59,7 @@ export async function idleMotion(tab: Tab, cpu = false): Promise<Idle> {
 }
 
 export async function hoverMotion(tab: Tab): Promise<Hover> {
+  await tab.ev(`window.canvasCmd({cmd:"prefs",prefs:{playHoverMotion:true}})`); // off by default
   const r = await tab.screenRect(MOTION_HERO);
   if (!r) throw new Error("Motion fixture hero was not laid out");
   await tab.ev("window.__motion.record()");
