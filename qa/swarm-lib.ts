@@ -51,7 +51,7 @@ export type SwarmOpts = {
 
 export const USAGE = `pnpm qa:swarm [flags]
 
-Starts exploratory QA agents (Claude Code and Codex) against scratch Canvas servers. Without --go it only
+Starts exploratory QA agents (Claude Code, or Codex) against scratch Canvas servers. Without --go it only
 prints the plan and the exact prompts and spawns nothing, so a bare run spends no tokens.
 
   --go                   really spawn the agents (without it: dry run)
@@ -59,7 +59,7 @@ prints the plan and the exact prompts and spawns nothing, so a bare run spends n
   --agents N             how many finder agents (default 10, at most ${MAX_AGENTS})
   --area <area>          only this catalog area (qa/features.yaml)
   --persona <id>         only this persona: ${PERSONAS.map((p) => p.id).join(", ")}
-  --harness <h>          claude, codex or mix (default mix: alternate)
+  --harness <h>          claude, codex or mix, which alternates (default claude)
   --minutes M            wall-clock time box per finder (default 20); the process is killed after it
   --verify-minutes M     time box per verifier (default the smaller of M and 10)
   --budget-usd D         Claude spend cap per finder (default 3; verifiers get half). Codex has no cap but the time box
@@ -68,7 +68,7 @@ prints the plan and the exact prompts and spawns nothing, so a bare run spends n
 `;
 
 export function parseSwarmArgs(argv: string[]): SwarmOpts {
-  const o: SwarmOpts = { go: false, dryRun: false, agents: 10, area: null, persona: null, harness: "mix", minutes: 20, verifyMinutes: NaN, budgetUsd: 3, claudeModel: "sonnet", codexModel: null, help: false };
+  const o: SwarmOpts = { go: false, dryRun: false, agents: 10, area: null, persona: null, harness: "claude", minutes: 20, verifyMinutes: NaN, budgetUsd: 3, claudeModel: "sonnet", codexModel: null, help: false };
   const val = (i: number, flag: string) => {
     const v = argv[i + 1];
     if (v === undefined || v.startsWith("--")) throw new Error(`${flag} needs a value`);

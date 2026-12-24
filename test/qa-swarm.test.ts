@@ -27,7 +27,7 @@ describe("swarm flags", () => {
     const o = parseSwarmArgs([]);
     assert.equal(o.go, false);
     assert.equal(o.agents, 10);
-    assert.equal(o.harness, "mix");
+    assert.equal(o.harness, "claude");
     assert.equal(o.minutes, 20);
     assert.equal(o.verifyMinutes, 10);
     assert.equal(o.claudeModel, "sonnet");
@@ -55,7 +55,9 @@ describe("swarm flags", () => {
     assert.match(out, /^DRY RUN: nothing is spawned/m);
     assert.match(out, /a01-designer-select/);
     assert.match(out, /\$ claude -p --model sonnet/);
-    assert.match(out, /\$ codex exec/);
+    assert.doesNotMatch(out, /\$ codex exec/, "Codex only when asked for");
+    const mixed = execFileSync(process.execPath, [path.join(ROOT, "qa/swarm.ts"), "--agents", "2", "--area", "select", "--harness", "mix"], { encoding: "utf8", env: { ...process.env, PATH: "/nonexistent" } });
+    assert.match(mixed, /\$ codex exec/);
     assert.match(out, /a02-agent-select/);
     assert.match(out, /## Persona: Agent-heavy user/);
   });
@@ -64,7 +66,7 @@ describe("swarm flags", () => {
 describe("swarm plan", () => {
   test("the first agents cover distinct areas up to the agent limit, personas take turns, harnesses alternate", () => {
     const areas = [...new Set(cat.features.map((f) => f.area))];
-    const plan = buildPlan(parseSwarmArgs(["--agents", String(MAX_AGENTS)]), cat.features);
+    const plan = buildPlan(parseSwarmArgs(["--agents", String(MAX_AGENTS), "--harness", "mix"]), cat.features);
     assert.equal(plan.length, MAX_AGENTS);
     const firstAreas = areas.slice(0, MAX_AGENTS);
     assert.deepEqual(new Set(plan.slice(0, firstAreas.length).map((p) => p.area)), new Set(firstAreas));

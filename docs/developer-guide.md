@@ -627,7 +627,7 @@ It needs the engine build (`engine/pkg`, or `CANVAS_ENGINE_PKG`). A text recogni
 
 ### Agent swarm
 
-`pnpm qa:swarm` sends exploratory testers (Claude Code and Codex) at Canvas. It runs only when you type it, and **without `--go` it is a dry run**: it prints the plan and every exact prompt and command line, and spawns nothing, so a bare run spends no tokens.
+`pnpm qa:swarm` sends exploratory testers at Canvas: Claude Code, or Codex too with `--harness mix` or `--harness codex`. It runs only when you type it, and **without `--go` it is a dry run**: it prints the plan and every exact prompt and command line, and spawns nothing, so a bare run spends no tokens.
 
 ```sh
 pnpm qa:swarm                                         # dry run: 10 agents, plan and prompts
