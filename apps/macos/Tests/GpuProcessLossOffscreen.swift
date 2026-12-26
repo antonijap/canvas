@@ -1,7 +1,7 @@
 // Run: node qa/gpu-loss-e2e.ts (starts a scratch server and passes the page's URL).
 // WebKit ends its GPU process when it crashes or stops answering, and `navigator.gpu` in the open document never
 // gives out an adapter again. Loads the page as the app does, in a window off screen, kills that view's own GPU
-// process twice and checks that the page draws again each time, at the camera it had.
+// process twice and checks that the page draws again each time, at the page and camera it had.
 import AppKit
 import WebKit
 
@@ -44,7 +44,11 @@ struct GpuProcessLossOffscreen {
 
     @MainActor static func run(_ view: WKWebView) async {
         await drawn(view, "the page draws")
-        let camera = "const c = window.canvasHost.cam; return [c.x, c.y, c.z].map((n) => n.toFixed(2)).join(' ')"
+        // A page shown the way an agent shows one, which is not remembered: the reload must not leave it.
+        let shown = await js("const h = window.canvasHost, p = h.pages.find((p) => p.id !== h.page); if (!p) return 'no second page'; await h.setPage(p.id); return h.page === p.id", view)
+        guard shown == "1" else { print("FAIL could not show another page: \(shown)"); exit(EXIT_FAILURE) }
+        await drawn(view, "a page an agent opened draws")
+        let camera = "const c = window.canvasHost.cam; return [c.x, c.y, c.z].map((n) => n.toFixed(2)).join(' ') + ' ' + window.canvasHost.page"
         for round in 1...2 {
             let before = await js(camera, view)
             guard let pid = (view.value(forKey: "_gpuProcessIdentifier") as? NSNumber)?.int32Value, pid > 1 else {
@@ -59,7 +63,7 @@ struct GpuProcessLossOffscreen {
             }
             await drawn(view, "the page draws again after its GPU process ended, round \(round)")
             let after = await js(camera, view)
-            print(before == after ? "PASS the camera stays" : "FAIL the camera moved: \(before) -> \(after)")
+            print(before == after ? "PASS the page and camera stay" : "FAIL the page or camera changed: \(before) -> \(after)")
             if before != after { exit(EXIT_FAILURE) }
         }
     }

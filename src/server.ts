@@ -1602,13 +1602,18 @@ const overlayNode = ${overlayNode};
 let cam = null;
 let restoredCam = false;
 const pageKey = "canvas:page:" + file;
-let activePage = store.get(pageKey) || null;
+// The page that showed when the document loaded itself again (reloadForGpu), for this load only: one an agent opened is
+// not the person's choice, so it is never remembered, and the reload must not leave it either.
+const GPU_PAGE = "canvas:gpu-page:" + file;
+let reloadedPage = null;
+try { reloadedPage = sessionStorage.getItem(GPU_PAGE); sessionStorage.removeItem(GPU_PAGE); } catch {}
+let activePage = reloadedPage || store.get(pageKey) || null;
 // The page this viewer had last time. Until the document's real page list is known (it may arrive after the
 // 800 ms grace below), or while a page list arrives without it (another process rewriting the sidecar has the
 // file aside for a moment), a fallback page shows; the remembered one is opened once it exists (pickPage).
 // Only the person's own choice is remembered: picking a page, or working on the one shown. A page an agent shows
 // (the bridge) or a stand-in is never written over it.
-let wantPage = activePage, rememberedPage = activePage;
+let wantPage = activePage, rememberedPage = store.get(pageKey) || activePage;
 function rememberPage() {
   wantPage = null;
   if (activePage && rememberedPage !== activePage) { rememberedPage = activePage; store.set(pageKey, activePage); }
@@ -2739,6 +2744,7 @@ function reloadForGpu(note) {
   // Without the record nothing would stop a reload loop.
   try { sessionStorage.setItem(GPU_RELOADS, JSON.stringify([...reloads, now].slice(-8))); } catch { return false; }
   console.warn("[canvas] " + note + "; loading the page again");
+  try { if (activePage) sessionStorage.setItem(GPU_PAGE, activePage); } catch {}
   location.reload();
   return true;
 }
