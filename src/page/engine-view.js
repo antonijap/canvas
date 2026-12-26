@@ -1360,10 +1360,22 @@ export function engineRestartDelay(losses, now) {
 export const recentEngineFailures = (losses, now) => losses.filter((t) => now - t < ENGINE_RESTART_WINDOW_MS).length;
 
 /**
- * Only a browser with no WebGPU device at all draws with the DOM. Canvas.app always has one, so for the app every
- * failure is passing and is tried again.
+ * Only a browser with no WebGPU device at all draws with the DOM. The Mac behind Canvas.app always has one, so in the
+ * app a page without one lost it (engineNeedsReload).
  */
 export const engineUnsupported = (note, native) => !native && /no WebGPU|No compatible WebGPU device/.test(note || "");
+
+/**
+ * Whether the app's page must load again to draw. When WebKit's GPU process ends (it crashed, or WebKit stopped it
+ * because it did not answer in time), `navigator.gpu` in the open document never gives out an adapter again, however
+ * often it is asked; a new document gets one. `reloads`: the times (ms) of earlier reloads for this. The first goes at
+ * once, later ones wait 1, 4, 16, then 60 s after the last, so a file that ends the process each time cannot loop.
+ */
+export function engineNeedsReload(note, native, reloads, now) {
+  if (!native || !/No compatible WebGPU device/.test(note || "")) return false;
+  const recent = reloads.filter((t) => now - t < ENGINE_RESTART_WINDOW_MS);
+  return !recent.length || now - Math.max(...recent) >= Math.min(60_000, 1000 * 4 ** (recent.length - 1));
+}
 
 /** The notice the page shows while the engine keeps failing: what happened, in plain words, and what helps. */
 export function engineTroubleText(note) {

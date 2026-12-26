@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 // @ts-expect-error: a browser module without types
-import { boardsToReorder, contentKey, sceneTextAndKey, cssColorToHex, DECODE_CONCURRENCY, decodedBytes, DECODER_SRC, engineModuleUrl, ENGINE_NOTICE_AFTER, ENGINE_RESTART_WINDOW_MS, ENGINE_RETRY_MAX_MS, engineRestartDelay, engineTroubleText, engineUnsupported, recentEngineFailures, FULL_IMAGE_SIDE, hash53, IMAGE_BUDGET, IMAGE_CAPS, imageCapFor, imageRetryDelay, imageUnavailable, indexScene, inSlices, MAX_IMAGE_SIDE, PARK_MAX_BOARDS, PARK_MAX_NODES, parkedToEvict, PLACE_SLICE_IDLE_MS, PLACE_SLICE_MS, placeOrder, planImageDecodes, raiseInOrder, SMALL_IMAGE_SIDE, useInView, withTimeout } from "../src/page/engine-view.js";
+import { boardsToReorder, contentKey, sceneTextAndKey, cssColorToHex, DECODE_CONCURRENCY, decodedBytes, DECODER_SRC, engineModuleUrl, engineNeedsReload, ENGINE_NOTICE_AFTER, ENGINE_RESTART_WINDOW_MS, ENGINE_RETRY_MAX_MS, engineRestartDelay, engineTroubleText, engineUnsupported, recentEngineFailures, FULL_IMAGE_SIDE, hash53, IMAGE_BUDGET, IMAGE_CAPS, imageCapFor, imageRetryDelay, imageUnavailable, indexScene, inSlices, MAX_IMAGE_SIDE, PARK_MAX_BOARDS, PARK_MAX_NODES, parkedToEvict, PLACE_SLICE_IDLE_MS, PLACE_SLICE_MS, placeOrder, planImageDecodes, raiseInOrder, SMALL_IMAGE_SIDE, useInView, withTimeout } from "../src/page/engine-view.js";
 
 describe("cssColorToHex (the engine background follows the page's canvas colour)", () => {
   test("rgb, rgba and hex forms", () => {
@@ -126,6 +126,20 @@ describe("GPU device loss (hunt 5: one loss used to mean the DOM renderer for th
     assert.ok(engineUnsupported("engine did not start: No compatible WebGPU device", false));
     assert.ok(!engineUnsupported("engine did not start: No compatible WebGPU device", true));
     assert.ok(!engineUnsupported("engine did not start: the engine did not start within 15 s", false));
+  });
+  // WebKit's GPU process ended: navigator.gpu gave no adapter again in that document, so every retry failed and the
+  // boards stayed blank until Reload Page. qa/gpu-loss-e2e.ts shows it in a real web view.
+  test("the app's page loads again when its document lost WebGPU for good, waiting longer each time", () => {
+    const gone = "engine did not start: No compatible WebGPU device", now = 1_000_000;
+    assert.ok(engineNeedsReload(gone, true, [], now), "the first at once");
+    assert.ok(!engineNeedsReload(gone, false, [], now), "a browser without WebGPU draws with the DOM");
+    assert.ok(!engineNeedsReload("GPU device lost: unknown", true, [], now), "a new device may still come");
+    assert.ok(!engineNeedsReload("engine did not start: the engine did not start within 15 s", true, [], now));
+    assert.ok(!engineNeedsReload(gone, true, [now - 500], now));
+    assert.ok(engineNeedsReload(gone, true, [now - 1000], now));
+    const many = Array.from({ length: 8 }, (_, i) => now - 70_000 + i * 1000);
+    assert.ok(!engineNeedsReload(gone, true, many, now - 10_000), "a page that keeps losing it does not loop");
+    assert.ok(engineNeedsReload(gone, true, many, now), "and never gives up");
   });
   test("the notice names what happened in plain words", () => {
     assert.match(engineTroubleText("engine did not start: the engine did not start within 15 s"), /in time/);

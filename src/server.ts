@@ -2723,7 +2723,24 @@ function engineFailed(note) {
     say("Using the fallback renderer. " + note);
     return;
   }
+  if (reloadForGpu(note)) return;
   engineLost(note);
+}
+// WebKit's GPU process ended and this document cannot reach the new one: load the page again (engineNeedsReload). The
+// camera, the page shown and the undo history outlast that, a half-typed text does not: while a field has the
+// keyboard the retries go on, and the first one after it is left reloads.
+const GPU_RELOADS = "canvas:gpu-reloads";
+function reloadForGpu(note) {
+  let reloads = [];
+  try { reloads = JSON.parse(sessionStorage.getItem(GPU_RELOADS)) || []; } catch {}
+  const now = Date.now(), at = document.activeElement;
+  if (!engineMod || !engineMod.engineNeedsReload(note, native, reloads, now)) return false;
+  if (at && (at.isContentEditable || at.matches("input, textarea"))) return false;
+  // Without the record nothing would stop a reload loop.
+  try { sessionStorage.setItem(GPU_RELOADS, JSON.stringify([...reloads, now].slice(-8))); } catch { return false; }
+  console.warn("[canvas] " + note + "; loading the page again");
+  location.reload();
+  return true;
 }
 function engineLost(note) {
   const now = performance.now();
@@ -2755,6 +2772,7 @@ function startEngineWhenShown() {
 function retryEngineNow() {
   if (mode !== "pending") return;
   engineLosses.length = 0;
+  try { sessionStorage.removeItem(GPU_RELOADS); } catch {}
   clearTimeout(engineRetryT);
   startEngineWhenShown();
 }
